@@ -35,7 +35,7 @@
     {{-- Tab navigation --}}
     <div x-data="{ activeTab: 'calendar' }" class="space-y-6">
         <div class="flex gap-2 border-b border-slate-700/60 pb-0 overflow-x-auto">
-            @foreach([['calendar','Calendar'],['accounts','Accounts'],['hashtags','Hashtags'],['trends','Trends'],['settings','Settings']] as [$tab,$label])
+            @foreach([['calendar','Calendar'],['accounts','Connect'],['hashtags','Hashtags'],['trends','Trends'],['settings','Credentials']] as [$tab,$label])
             <button @click="activeTab = '{{ $tab }}'"
                 :class="activeTab === '{{ $tab }}' ? 'border-b-2 border-violet-500 text-white' : 'text-slate-400 hover:text-slate-200'"
                 class="px-4 py-2 text-sm font-medium transition-colors -mb-px whitespace-nowrap">{{ $label }}</button>
@@ -228,21 +228,14 @@
                         };
                         if (cred.fields.bearer_token) payload.bearer_token = cred.fields.bearer_token;
 
-                        const res = await fetch('/dashboard/api/social-credentials', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
-                            body: JSON.stringify(payload)
-                        });
-                        const data = await res.json();
-                        if (!res.ok) {
-                            cred.last_test_error = data.error || 'Verification failed';
-                            cred.status = 'needs_attention';
-                        } else {
-                            cred.status = data.status;
-                            cred.platform_user = data.platform_user || null;
-                            cred.validated_at = data.tested_at;
-                            cred.last_test_error = null;
-                        }
+                        // Use the shared apiPost helper — it now surfaces real backend
+                        // errors and gracefully handles non-JSON responses (no more
+                        // "Unexpected token '<'" crashes on session-expired pages).
+                        const data = await apiPost('/dashboard/api/social-credentials', payload);
+                        cred.status = data.status;
+                        cred.platform_user = data.platform_user || null;
+                        cred.validated_at = data.tested_at;
+                        cred.last_test_error = null;
                     } catch (e) {
                         cred.last_test_error = e.message;
                         cred.status = 'needs_attention';

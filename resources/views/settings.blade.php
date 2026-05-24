@@ -636,12 +636,19 @@ function settingsApp() {
             await this.loadCustomPlatforms();
             await this.loadMcpServers();
 
-            // Auto-test configured providers so status badges reflect reality
-            const autoTest = [];
-            if (this.config.openai_configured)    autoTest.push('openai');
-            if (this.config.anthropic_configured)  autoTest.push('anthropic');
-            if (this.config.gemini_configured)     autoTest.push('gemini');
-            for (const p of autoTest) { this.testConnection(p); }
+            // Auto-test on first load per session only (prevents rate-limit churn
+            // from page reloads). User can always click the ⚡ Test button manually.
+            try {
+                const lastTested = sessionStorage.getItem('settings_auto_test_at');
+                if (! lastTested) {
+                    const autoTest = [];
+                    if (this.config.openai_configured)    autoTest.push('openai');
+                    if (this.config.anthropic_configured) autoTest.push('anthropic');
+                    if (this.config.gemini_configured)    autoTest.push('gemini');
+                    for (const p of autoTest) { this.testConnection(p); }
+                    sessionStorage.setItem('settings_auto_test_at', String(Date.now()));
+                }
+            } catch (e) { /* sessionStorage might be unavailable */ }
         },
 
         markChanged() {

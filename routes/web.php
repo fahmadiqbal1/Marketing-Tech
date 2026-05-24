@@ -141,7 +141,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
     Route::prefix('api')->group(function () {
 
         // ── Polling / read endpoints ─────────────────────────────────────────────
-        Route::middleware('throttle:' . config('dashboard.throttle_read', 120) . ',1')->group(function () {
+        Route::middleware('throttle:300,1')->group(function () {
             Route::get('/stats',                       [DashboardController::class, 'apiStats']);
             Route::get('/workflows',                   [DashboardController::class, 'apiWorkflows']);
             Route::get('/workflows/{id}',              [DashboardController::class, 'apiWorkflowDetail']);
@@ -173,7 +173,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
         });
 
         // ── Write / action endpoints ──────────────────────────────────────────────
-        Route::middleware('throttle:' . config('dashboard.throttle_write', 60) . ',1')->group(function () {
+        Route::middleware('throttle:200,1')->group(function () {
             Route::post('/campaigns',                           [DashboardController::class,      'apiCreateCampaign']);
             Route::post('/campaigns/{id}/pause',               [DashboardController::class,      'apiPauseCampaign']);
             Route::post('/campaigns/{id}/resume',              [DashboardController::class,      'apiResumeCampaign']);
@@ -230,7 +230,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
         });
 
         // ── Heavy / expensive operations ──────────────────────────────────────────
-        Route::middleware('throttle:' . config('dashboard.throttle_heavy', 30) . ',1')->group(function () {
+        Route::middleware('throttle:60,1')->group(function () {
             Route::post('/knowledge/github', [DashboardController::class, 'apiKnowledgeGitHub']);
 
             // Social media — heavy ops
