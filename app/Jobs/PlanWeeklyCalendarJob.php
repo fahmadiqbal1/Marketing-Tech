@@ -114,18 +114,49 @@ class PlanWeeklyCalendarJob implements ShouldQueue
                 // Compliance evaluation — surface results on the approval card.
                 $complianceResult = $compliance->evaluate($caption, $business, $post['platform']);
 
+                // Synthetic AgentJob (one per draft) so the variation has a
+                // real parent and IterationEngine can attribute real-world
+                // performance back to the planner's output.
+                $syntheticJob = \App\Models\AgentJob::create([
+                    'id'                => (string) Str::uuid(),
+                    'business_id'       => $business->id,
+                    'agent_type'        => 'planner',
+                    'agent_class'       => __CLASS__,
+                    'instruction'       => Str::limit("Weekly planner draft for {$post['platform']}: {$caption}", 200),
+                    'short_description' => Str::limit("Planner draft: {$post['platform']} {$when->toDateString()}", 80),
+                    'status'            => 'completed',
+                    'started_at'        => now(),
+                    'completed_at'      => now(),
+                    'metadata'          => ['source' => 'weekly_planner'],
+                ]);
+
+                $variation = \App\Models\ContentVariation::create([
+                    'id'              => (string) Str::uuid(),
+                    'agent_job_id'    => $syntheticJob->id,
+                    'variation_label' => 'A',
+                    'content'         => $caption,
+                    'metadata'        => [
+                        'source'   => 'weekly_planner',
+                        'platform' => $post['platform'],
+                        'hashtags' => $post['hashtags'] ?? [],
+                    ],
+                    'is_winner'       => true,   // single variation per job → winner by default
+                    'created_at'      => now(),
+                ]);
+
                 ContentCalendar::create([
-                    'id'                 => (string) Str::uuid(),
-                    'business_id'        => $business->id,
-                    'title'              => Str::limit($post['title'] ?? $caption ?: 'Untitled', 200),
-                    'platform'           => $post['platform'],
-                    'content_type'       => $post['content_type'] ?? 'post',
-                    'draft_content'      => $caption,
-                    'status'             => 'scheduled',
-                    'moderation_status'  => 'pending_approval',
-                    'scheduled_at'       => $when,
-                    'hashtags'           => $post['hashtags'] ?? [],
-                    'metadata'           => [
+                    'id'                   => (string) Str::uuid(),
+                    'business_id'          => $business->id,
+                    'title'                => Str::limit($post['title'] ?? $caption ?: 'Untitled', 200),
+                    'platform'             => $post['platform'],
+                    'content_type'         => $post['content_type'] ?? 'post',
+                    'draft_content'        => $caption,
+                    'status'               => 'scheduled',
+                    'moderation_status'    => 'pending_approval',
+                    'scheduled_at'         => $when,
+                    'hashtags'             => $post['hashtags'] ?? [],
+                    'content_variation_id' => $variation->id,
+                    'metadata'             => [
                         'source'      => 'weekly_planner',
                         'planner_run' => now()->toIso8601String(),
                         'rationale'   => $post['rationale'] ?? null,

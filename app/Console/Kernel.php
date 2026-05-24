@@ -48,6 +48,13 @@ class Kernel extends ConsoleKernel
                 Log::error('calendar:plan-weekly failed');
             });
 
+        // Pull real performance metrics from each platform every 6 hours.
+        // Feeds IterationEngineService — closes the learning loop.
+        $schedule->job(new \App\Jobs\FetchSocialMetrics())
+            ->everySixHours()
+            ->withoutOverlapping(60)
+            ->name('fetch_social_metrics');
+
         // Prune old workflow logs — daily at 2am
         $schedule->call(function () {
             WorkflowLog::where('logged_at', '<', now()->subDays(30))->delete();

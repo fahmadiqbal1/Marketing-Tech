@@ -29,8 +29,9 @@ class FetchSocialMetrics implements ShouldQueue
 
     public function handle(SocialPlatformService $social, IterationEngineService $iteration): void
     {
-        // Published entries with an external_post_id, published in the last 30 days
-        $entries = ContentCalendar::where('status', 'published')
+        // Bypass tenant scope here — we need to iterate all businesses' posts.
+        $entries = ContentCalendar::withoutGlobalScopes()
+            ->where('status', 'published')
             ->whereNotNull('external_post_id')
             ->where('published_at', '>=', now()->subDays(30))
             ->get();
@@ -46,7 +47,12 @@ class FetchSocialMetrics implements ShouldQueue
 
         foreach ($entries as $entry) {
             try {
-                $account = SocialAccount::connected()->forPlatform($entry->platform)->first();
+                // Tenant-correct: only use the account that belongs to this entry's business.
+                $account = SocialAccount::withoutGlobalScopes()
+                    ->where('business_id', $entry->business_id)
+                    ->where('platform', $entry->platform)
+                    ->where('is_connected', true)
+                    ->first();
 
                 if (! $account) {
                     continue;
