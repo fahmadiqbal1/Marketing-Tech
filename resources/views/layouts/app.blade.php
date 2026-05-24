@@ -439,13 +439,11 @@
         const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
         const text = await response.text();
         let data = {};
-        try {
-            data = text ? JSON.parse(text) : {};
-        } catch {
-            throw new Error(text || `Request failed with status ${response.status}`);
-        }
+        try { data = text ? JSON.parse(text) : {}; }
+        catch { throw new Error(text || `Request failed with status ${response.status}`); }
         if (!response.ok) {
-            throw new Error(data.message || `Request failed with status ${response.status}`);
+            const validation = data.errors ? Object.values(data.errors).flat().join(' · ') : null;
+            throw new Error(data.error || validation || data.message || `Request failed with status ${response.status}`);
         }
         return data;
     }
@@ -461,9 +459,20 @@
             body: JSON.stringify(data),
         });
         const text = await response.text();
-        const payload = text ? JSON.parse(text) : {};
+        let payload = {};
+        try { payload = text ? JSON.parse(text) : {}; } catch (e) { /* non-JSON */ }
         if (!response.ok) {
-            throw new Error(payload.message || `Request failed with status ${response.status}`);
+            // Surface the real reason: Laravel validation → payload.errors;
+            // our controllers → payload.error; legacy → payload.message.
+            const validation = payload.errors
+                ? Object.values(payload.errors).flat().join(' · ')
+                : null;
+            throw new Error(
+                payload.error
+             || validation
+             || payload.message
+             || (text && text.length < 300 ? text : `Request failed with status ${response.status}`)
+            );
         }
         return payload;
     }
@@ -479,9 +488,11 @@
             body: JSON.stringify(data),
         });
         const text = await response.text();
-        const payload = text ? JSON.parse(text) : {};
+        let payload = {};
+        try { payload = text ? JSON.parse(text) : {}; } catch (e) { /* non-JSON */ }
         if (!response.ok) {
-            throw new Error(payload.message || `Request failed with status ${response.status}`);
+            const validation = payload.errors ? Object.values(payload.errors).flat().join(' · ') : null;
+            throw new Error(payload.error || validation || payload.message || `Request failed with status ${response.status}`);
         }
         return payload;
     }
@@ -497,9 +508,11 @@
             body: JSON.stringify(data),
         });
         const text = await response.text();
-        const payload = text ? JSON.parse(text) : {};
+        let payload = {};
+        try { payload = text ? JSON.parse(text) : {}; } catch (e) { /* non-JSON */ }
         if (!response.ok) {
-            throw new Error(payload.message || `Request failed with status ${response.status}`);
+            const validation = payload.errors ? Object.values(payload.errors).flat().join(' · ') : null;
+            throw new Error(payload.error || validation || payload.message || `Request failed with status ${response.status}`);
         }
         return payload;
     }
@@ -513,9 +526,11 @@
             },
         });
         const text = await response.text();
-        const payload = text ? JSON.parse(text) : {};
+        let payload = {};
+        try { payload = text ? JSON.parse(text) : {}; } catch (e) { /* non-JSON */ }
         if (!response.ok) {
-            throw new Error(payload.message || `Request failed with status ${response.status}`);
+            const validation = payload.errors ? Object.values(payload.errors).flat().join(' · ') : null;
+            throw new Error(payload.error || validation || payload.message || `Request failed with status ${response.status}`);
         }
         return payload;
     }
