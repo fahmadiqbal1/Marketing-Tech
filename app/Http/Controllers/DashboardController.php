@@ -1680,8 +1680,23 @@ class DashboardController extends Controller
             $this->credentials->store('twitter', 'SOCIAL_TWITTER_BEARER_TOKEN', $validated['bearer_token']);
         }
 
-        // Re-inject into config so the verify call below uses the freshly saved values
-        app(\App\Providers\SocialCredentialServiceProvider::class)->boot();
+        // Push the freshly-saved values into config() for the rest of THIS request
+        // (the OAuth redirect handlers read services.*.client_id from config).
+        // Subsequent requests pick them up via SocialCredentialServiceProvider::boot().
+        $configKeys = [
+            'instagram' => ['client_id' => 'services.instagram.client_id', 'client_secret' => 'services.instagram.client_secret'],
+            'twitter'   => ['client_id' => 'services.twitter.client_id',   'client_secret' => 'services.twitter.client_secret'],
+            'linkedin'  => ['client_id' => 'services.linkedin.client_id',  'client_secret' => 'services.linkedin.client_secret'],
+            'facebook'  => ['client_id' => 'services.facebook.client_id',  'client_secret' => 'services.facebook.client_secret'],
+            'tiktok'    => ['client_id' => 'services.tiktok.client_key',   'client_secret' => 'services.tiktok.client_secret'],
+            'youtube'   => ['client_id' => 'services.youtube.client_id',   'client_secret' => 'services.youtube.client_secret'],
+        ][$platform] ?? null;
+        if ($configKeys) {
+            config([
+                $configKeys['client_id']     => $validated['client_id'],
+                $configKeys['client_secret'] => $validated['client_secret'],
+            ]);
+        }
 
         return $this->apiVerifySocialCredentials($request, $platform);
     }
