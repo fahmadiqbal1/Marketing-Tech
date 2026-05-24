@@ -1022,13 +1022,39 @@ class DashboardController extends Controller
             if ($orgsResponse->ok()) {
                 foreach ($orgsResponse->json('elements', []) as $acl) {
                     $orgUrn = $acl['organization'] ?? null;
-                    if ($orgUrn) {
-                        $organizations[] = ['urn' => $orgUrn, 'name' => $acl['organizationName'] ?? $orgUrn];
+                    if (! $orgUrn) continue;
+
+                    // Resolve a human-readable name. organizationAcls returns just the URN;
+                    // hit /v2/organizations/{id} to get localizedName. Fail open to the URN.
+                    $orgId   = (int) str_replace('urn:li:organization:', '', $orgUrn);
+                    $orgName = $orgUrn;
+                    if ($orgId > 0) {
+                        $orgDetail = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+                            ->withHeaders(['X-Restli-Protocol-Version' => '2.0.0'])
+                            ->timeout(8)
+                            ->get("https://api.linkedin.com/v2/organizations/{$orgId}");
+                        if ($orgDetail->ok()) {
+                            $orgName = $orgDetail->json('localizedName') ?? $orgDetail->json('vanityName') ?? $orgUrn;
+                        }
                     }
+
+                    $organizations[] = ['urn' => $orgUrn, 'id' => $orgId, 'name' => $orgName];
                 }
             }
 
-            $defaultOrgUrn = $organizations[0]['urn'] ?? null;
+            // Prefer the org whose name fuzzy-matches the business name (e.g.
+            // "Aviva Healthcare" tenant → "Aviva Healthcare" LinkedIn page).
+            // Fall back to first in list. Owner can switch via the picker.
+            $business      = \Illuminate\Support\Facades\Auth::user()->business;
+            $businessName  = mb_strtolower($business?->name ?? '');
+            $defaultOrgUrn = null;
+            foreach ($organizations as $org) {
+                if ($businessName && stripos(mb_strtolower($org['name']), $businessName) !== false) {
+                    $defaultOrgUrn = $org['urn'];
+                    break;
+                }
+            }
+            $defaultOrgUrn ??= $organizations[0]['urn'] ?? null;
 
             $account = SocialAccount::updateOrCreate(
                 ['platform' => 'linkedin', 'handle' => $userId ?? $name],

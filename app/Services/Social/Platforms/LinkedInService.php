@@ -252,10 +252,13 @@ class LinkedInService implements SocialPlatformInterface
     public function testConnection(SocialAccount $account): array
     {
         try {
+            // OIDC userinfo — matches the modern openid+profile+email scopes.
+            // The legacy /v2/me endpoint requires deprecated r_liteprofile and
+            // returns "Not enough permissions: me.GET.NO_VERSION" for new apps.
             $response = Http::timeout(10)
                 ->withToken($account->access_token)
-                ->get('https://api.linkedin.com/v2/me');
-            if ($response->successful() && $response->json('id')) {
+                ->get('https://api.linkedin.com/v2/userinfo');
+            if ($response->successful() && $response->json('sub')) {
                 return ['healthy' => true, 'error' => null];
             }
             return ['healthy' => false, 'error' => 'LinkedIn: ' . ($response->json('message') ?? $response->status())];
