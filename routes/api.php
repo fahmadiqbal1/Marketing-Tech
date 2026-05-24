@@ -16,9 +16,11 @@ use App\Services\Supervisor\SupervisorService;
 | Telegram Webhook — no auth, verified by HMAC secret header
 |--------------------------------------------------------------------------
 */
-Route::post('/webhook/telegram', [TelegramController::class, 'webhook'])
+// Tenant-keyed: {businessSlug} resolves to the specific business that owns the bot.
+Route::post('/webhook/telegram/{businessSlug}', [TelegramController::class, 'webhook'])
     ->name('telegram.webhook')
-    ->middleware('throttle:100,1');
+    ->where('businessSlug', '[a-z0-9-]+')
+    ->middleware('throttle:200,1');
 
 /*
 |--------------------------------------------------------------------------
@@ -26,10 +28,6 @@ Route::post('/webhook/telegram', [TelegramController::class, 'webhook'])
 |--------------------------------------------------------------------------
 */
 Route::middleware('auth:sanctum')->group(function () {
-
-    // Telegram webhook management
-    Route::post('/webhook/telegram/register', [TelegramController::class, 'register']);
-    Route::get('/webhook/telegram/info',      [TelegramController::class, 'info']);
 
     Route::prefix('v1')->group(function () {
 

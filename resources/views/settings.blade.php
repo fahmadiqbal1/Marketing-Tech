@@ -430,54 +430,98 @@
         </div>
     </div>
 
-    {{-- ── Telegram Integration ─────────────────────────────────────── --}}
-    <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Telegram Integration</h2>
-    <div class="stat-card mb-8">
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div>
+    {{-- ── Telegram Bot (per-business, fully live) ──────────────────── --}}
+    <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Telegram Bot</h2>
+    <div class="stat-card mb-8" x-data="telegramBotPanel()" x-init="load()">
+        {{-- Status row --}}
+        <div class="flex flex-wrap items-center gap-2 mb-4 text-xs">
+            <template x-if="loading">
+                <span class="text-slate-500">Loading…</span>
+            </template>
+            <template x-if="!loading && !status.has_token">
+                <span class="bg-slate-700 text-slate-300 px-2 py-0.5 rounded">Not configured</span>
+            </template>
+            <template x-if="!loading && status.has_token && !status.webhook_registered">
+                <span class="bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded">Token saved — webhook not registered</span>
+            </template>
+            <template x-if="!loading && status.has_token && status.webhook_registered">
+                <span class="bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded">Live · @<span x-text="status.bot_username || 'unknown'"></span></span>
+            </template>
+            <template x-if="status.webhook_last_error">
+                <span class="bg-red-500/20 text-red-400 px-2 py-0.5 rounded" x-text="'Last error: ' + status.webhook_last_error"></span>
+            </template>
+        </div>
+
+        {{-- Step 1: token --}}
+        <p class="text-xs text-slate-400 mb-3">
+            1. Open Telegram, message <a href="https://t.me/BotFather" target="_blank" rel="noopener" class="text-violet-400 hover:underline">@BotFather</a> →
+            <code class="bg-slate-900 px-1 rounded">/newbot</code> → name your bot → it gives you a token like <code class="bg-slate-900 px-1 rounded">123:AAF…</code>.
+            Paste that here.
+        </p>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+            <div class="lg:col-span-2">
                 <label class="text-xs text-slate-400 mb-1 block">Bot Token</label>
                 <div class="relative">
-                    <input :type="showKey.telegram ? 'text' : 'password'" x-model="sysForm.TELEGRAM_BOT_TOKEN"
-                           @input="markChanged()"
-                           placeholder="1234567890:AAF..."
+                    <input :type="showToken ? 'text' : 'password'" x-model="form.bot_token"
+                           placeholder="123456789:AAF..."
                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
-                    <button type="button" @click="showKey.telegram = !showKey.telegram"
+                    <button type="button" @click="showToken = !showToken"
                             class="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300 transition-colors">
-                        <svg x-show="!showKey.telegram" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                        <svg x-show="showKey.telegram" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
+                        <span x-show="!showToken">👁</span>
+                        <span x-show="showToken">🙈</span>
                     </button>
                 </div>
             </div>
             <div>
-                <label class="text-xs text-slate-400 mb-1 block">Admin Chat ID</label>
-                <input type="text" x-model="sysForm.TELEGRAM_ADMIN_CHAT_ID"
-                       @input="markChanged()"
-                       placeholder="123456789"
+                <label class="text-xs text-slate-400 mb-1 block">Allowed Chat IDs <span class="text-slate-600">(comma-separated)</span></label>
+                <input type="text" x-model="allowedChatIdsRaw"
+                       placeholder="123456789, 987654321"
                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
+                <p class="text-xs text-slate-500 mt-1">DM <a href="https://t.me/userinfobot" target="_blank" rel="noopener" class="text-violet-400 hover:underline">@userinfobot</a> to find yours.</p>
             </div>
         </div>
-        <div class="flex gap-3 mt-4">
-            <button @click="saveSysSettings()" :disabled="saving.system"
-                    class="px-4 py-2 bg-brand-600/80 hover:bg-brand-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
-                <span x-show="saving.system" class="inline-block animate-spin text-sm">↻</span>
-                <span x-text="saving.system ? 'Saving...' : 'Save Telegram Config'"></span>
+        <div class="flex gap-2 flex-wrap mb-4">
+            <button @click="save()" :disabled="busy.save || !form.bot_token"
+                    class="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
+                <span x-show="busy.save" class="inline-block animate-spin text-sm">↻</span>
+                <span x-text="busy.save ? 'Verifying with Telegram…' : (status.has_token ? 'Update token' : 'Save & verify')"></span>
             </button>
-            <button @click="testConnection('telegram')" :disabled="testing.telegram"
-                    class="px-3 py-2 border border-brand-500/40 text-brand-400 text-sm rounded-lg hover:bg-brand-500/10 transition disabled:opacity-50"
-                    title="Test Telegram bot token">
-                <span x-show="!testing.telegram">⚡ Test</span>
-                <span x-show="testing.telegram" class="inline-block animate-spin">↻</span>
+            <button @click="register()" :disabled="busy.register || !status.has_token"
+                    class="px-4 py-2 border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
+                <span x-show="busy.register" class="inline-block animate-spin text-sm">↻</span>
+                <span x-text="busy.register ? 'Registering…' : (status.webhook_registered ? 'Re-register webhook' : 'Register webhook')"></span>
             </button>
-            <button @click="registerWebhook()" :disabled="saving.webhook"
-                    class="px-4 py-2 border border-slate-600 hover:border-slate-500 text-slate-300 text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
-                <span x-show="saving.webhook" class="inline-block animate-spin text-sm">↻</span>
-                <span x-text="saving.webhook ? 'Registering...' : 'Register Webhook'"></span>
+            <button @click="test()" :disabled="busy.test || !status.has_token || !status.allowed_chat_ids?.length"
+                    class="px-4 py-2 border border-slate-600 hover:border-slate-500 text-slate-200 text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2"
+                    :title="!status.allowed_chat_ids?.length ? 'Save at least one allowed chat ID first' : 'Send a test message'">
+                <span x-show="busy.test" class="inline-block animate-spin text-sm">↻</span>
+                <span x-text="busy.test ? 'Sending…' : 'Send test message'"></span>
+            </button>
+            <button @click="disconnect()" :disabled="busy.disconnect || !status.has_token"
+                    class="px-3 py-2 border border-red-500/30 text-red-400 hover:bg-red-500/10 text-xs rounded-lg transition disabled:opacity-50">
+                Disconnect
             </button>
         </div>
-        <p x-show="webhookResult" class="mt-2 text-xs text-slate-400" x-text="webhookResult"></p>
-        <div x-show="testResult.telegram" class="text-xs rounded-lg px-3 py-2 mt-2"
-             :class="testResult.telegram?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'">
-            <span x-text="(testResult.telegram?.success ? '✓ ' : '✗ ') + (testResult.telegram?.message || '') + (testResult.telegram?.latency_ms ? ' (' + testResult.telegram.latency_ms + 'ms)' : '')"></span>
+
+        {{-- Webhook URL — read-only, copy-to-clipboard --}}
+        <div x-show="status.expected_webhook_url" class="bg-slate-900/60 rounded-lg p-3 mb-3">
+            <div class="flex items-center justify-between mb-1">
+                <span class="text-xs uppercase tracking-wider text-slate-500">Your webhook URL (set automatically)</span>
+                <button @click="copyWebhookUrl()" class="text-xs text-violet-400 hover:text-violet-300">
+                    <span x-show="!copied">Copy</span><span x-show="copied">✓ Copied</span>
+                </button>
+            </div>
+            <code class="block text-xs text-slate-300 break-all" x-text="status.expected_webhook_url"></code>
+            <p x-show="status.webhook_current_url && status.webhook_current_url !== status.expected_webhook_url"
+               class="text-xs text-amber-400 mt-2">
+                Telegram currently points at: <code x-text="status.webhook_current_url"></code>. Click "Re-register webhook" to fix.
+            </p>
+        </div>
+
+        {{-- Inline result message (success or error from last action) --}}
+        <div x-show="message" class="text-xs rounded-lg px-3 py-2"
+             :class="messageOk ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'">
+            <span x-text="(messageOk ? '✓ ' : '✗ ') + message"></span>
         </div>
     </div>
 
@@ -534,7 +578,6 @@ function settingsApp() {
         },
         sysForm: {
             APP_URL: '', APP_ENV: '', QUEUE_CONNECTION: '', CACHE_STORE: '',
-            TELEGRAM_BOT_TOKEN: '', TELEGRAM_ADMIN_CHAT_ID: '',
             DB_CONNECTION: '', DB_HOST: '', DB_PORT: '', DB_DATABASE: '',
         },
         // Snapshot of sysForm on load — used for discard
@@ -542,17 +585,16 @@ function settingsApp() {
         hasChanges: false,
 
         // API key show/hide toggles
-        showKey: { openai: false, anthropic: false, gemini: false, telegram: false },
+        showKey: { openai: false, anthropic: false, gemini: false },
 
         // Inline field validation errors
         fieldErrors: {
             openai_key: '', anthropic_key: '', gemini_key: '', app_url: '',
         },
 
-        saving:     { openai: false, anthropic: false, gemini: false, system: false, webhook: false, customPlatform: false, mcp: false },
-        testing:    { openai: false, anthropic: false, gemini: false, telegram: false },
-        testResult: { openai: null, anthropic: null, gemini: null, telegram: null },
-        webhookResult: '',
+        saving:     { openai: false, anthropic: false, gemini: false, system: false, customPlatform: false, mcp: false },
+        testing:    { openai: false, anthropic: false, gemini: false },
+        testResult: { openai: null, anthropic: null, gemini: null },
         sysWarning: '',
         sysSuccess: '',
         customPlatforms: [],
@@ -599,7 +641,6 @@ function settingsApp() {
             if (this.config.openai_configured)    autoTest.push('openai');
             if (this.config.anthropic_configured)  autoTest.push('anthropic');
             if (this.config.gemini_configured)     autoTest.push('gemini');
-            if (this.sysForm.TELEGRAM_BOT_TOKEN && !this.sysForm.TELEGRAM_BOT_TOKEN.includes('*')) autoTest.push('telegram');
             for (const p of autoTest) { this.testConnection(p); }
         },
 
@@ -803,21 +844,127 @@ function settingsApp() {
             this.saving.system = false;
         },
 
-        async registerWebhook() {
-            this.saving.webhook = true;
-            try {
-                const r = await apiPost('/dashboard/api/settings/telegram/webhook');
-                this.webhookResult = r.output || (r.success ? 'Webhook registered.' : 'Failed.');
-                showToast(r.success ? 'Webhook registered.' : 'Webhook registration failed.', r.success ? 'success' : 'error');
-            } catch(e) {
-                showToast('Error: ' + e.message, 'error');
-            }
-            this.saving.webhook = false;
-        },
-
         // Legacy local toast — kept for compatibility, routes to global showToast
         showToast(message, error = false) {
             showToast(message, error ? 'error' : 'success');
+        },
+    };
+}
+
+// ── Telegram Bot panel (per-business, fully live) ─────────────────────────
+function telegramBotPanel() {
+    return {
+        loading: true,
+        status: { has_token: false, webhook_registered: false, allowed_chat_ids: [] },
+        form: { bot_token: '' },
+        allowedChatIdsRaw: '',
+        showToken: false,
+        busy: { save: false, register: false, test: false, disconnect: false },
+        message: '',
+        messageOk: false,
+        copied: false,
+
+        async load() {
+            this.loading = true;
+            try {
+                this.status = await apiGet('/dashboard/api/telegram-bot');
+                this.allowedChatIdsRaw = (this.status.allowed_chat_ids || []).join(', ');
+            } catch (e) {
+                this._setMessage(false, 'Could not load bot status: ' + e.message);
+            }
+            this.loading = false;
+        },
+
+        parseChatIds() {
+            return (this.allowedChatIdsRaw || '')
+                .split(',')
+                .map(s => parseInt(s.trim(), 10))
+                .filter(n => Number.isInteger(n) && n !== 0);
+        },
+
+        async save() {
+            if (!this.form.bot_token) {
+                this._setMessage(false, 'Paste your bot token first.');
+                return;
+            }
+            this.busy.save = true;
+            try {
+                const r = await apiPost('/dashboard/api/telegram-bot', {
+                    bot_token: this.form.bot_token,
+                    allowed_chat_ids: this.parseChatIds(),
+                });
+                this._setMessage(true, 'Bot verified: @' + (r.bot_username || 'unknown'));
+                this.form.bot_token = '';
+                await this.load();
+            } catch (e) {
+                this._setMessage(false, e.message);
+            }
+            this.busy.save = false;
+        },
+
+        async register() {
+            this.busy.register = true;
+            try {
+                const r = await apiPost('/dashboard/api/telegram-bot/register-webhook');
+                this._setMessage(true, 'Webhook registered.');
+                await this.load();
+            } catch (e) {
+                this._setMessage(false, e.message);
+            }
+            this.busy.register = false;
+        },
+
+        async test() {
+            const ids = this.status.allowed_chat_ids || [];
+            if (!ids.length) {
+                this._setMessage(false, 'Save at least one allowed chat ID first.');
+                return;
+            }
+            this.busy.test = true;
+            try {
+                const r = await apiPost('/dashboard/api/telegram-bot/test', { chat_id: ids[0] });
+                this._setMessage(true, 'Test message sent to chat ID ' + ids[0] + '. Check Telegram.');
+            } catch (e) {
+                this._setMessage(false, e.message);
+            }
+            this.busy.test = false;
+        },
+
+        async disconnect() {
+            if (!confirm('Disconnect the bot? This removes the token and clears the webhook.')) return;
+            this.busy.disconnect = true;
+            try {
+                const resp = await fetch('/dashboard/api/telegram-bot', {
+                    method: 'DELETE',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken(),
+                    },
+                });
+                if (!resp.ok) {
+                    const j = await resp.json().catch(() => ({}));
+                    throw new Error(j.error || 'Disconnect failed (HTTP ' + resp.status + ')');
+                }
+                this._setMessage(true, 'Bot disconnected.');
+                this.allowedChatIdsRaw = '';
+                await this.load();
+            } catch (e) {
+                this._setMessage(false, e.message);
+            }
+            this.busy.disconnect = false;
+        },
+
+        copyWebhookUrl() {
+            navigator.clipboard.writeText(this.status.expected_webhook_url || '').then(() => {
+                this.copied = true;
+                setTimeout(() => this.copied = false, 1500);
+            });
+        },
+
+        _setMessage(ok, msg) {
+            this.messageOk = ok;
+            this.message = msg;
+            if (ok) setTimeout(() => { this.message = ''; }, 5000);
         },
     };
 }

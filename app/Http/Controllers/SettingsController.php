@@ -10,22 +10,21 @@ use Illuminate\Support\Facades\Log;
 
 class SettingsController extends Controller
 {
-    /** Fields that ARE API secrets → stored in DB (never written to .env) */
+    /**
+     * Fields that ARE API secrets → stored in DB (never written to .env).
+     * Telegram bot lifecycle is per-business and lives in TelegramController.
+     */
     private const SECRET_FIELDS = [
         'OPENAI_API_KEY',
         'ANTHROPIC_API_KEY',
         'GEMINI_API_KEY',
-        'TELEGRAM_BOT_TOKEN',
-        'TELEGRAM_WEBHOOK_SECRET',
     ];
 
     /** Provider mapping for secrets */
     private const PROVIDER_MAP = [
-        'OPENAI_API_KEY' => 'openai',
+        'OPENAI_API_KEY'    => 'openai',
         'ANTHROPIC_API_KEY' => 'anthropic',
-        'GEMINI_API_KEY' => 'gemini',
-        'TELEGRAM_BOT_TOKEN' => 'telegram',
-        'TELEGRAM_WEBHOOK_SECRET' => 'telegram',
+        'GEMINI_API_KEY'    => 'gemini',
     ];
 
     private string $envPath;
@@ -46,14 +45,10 @@ class SettingsController extends Controller
             'APP_URL' => env('APP_URL', ''),
             'APP_DEBUG' => env('APP_DEBUG', false),
             'APP_ENV' => env('APP_ENV', 'local'),
-            'OPENAI_API_KEY' => $this->maskOrEmpty('OPENAI_API_KEY'),
+            'OPENAI_API_KEY'    => $this->maskOrEmpty('OPENAI_API_KEY'),
             'ANTHROPIC_API_KEY' => $this->maskOrEmpty('ANTHROPIC_API_KEY'),
-            'GEMINI_API_KEY' => $this->maskOrEmpty('GEMINI_API_KEY'),
-            'TELEGRAM_BOT_TOKEN' => $this->maskOrEmpty('TELEGRAM_BOT_TOKEN'),
-            'TELEGRAM_WEBHOOK_SECRET' => $this->maskOrEmpty('TELEGRAM_WEBHOOK_SECRET'),
-            'TELEGRAM_ALLOWED_USERS' => env('TELEGRAM_ALLOWED_USERS', ''),
-            'TELEGRAM_ADMIN_CHAT_ID' => env('TELEGRAM_ADMIN_CHAT_ID', ''),
-            'DB_CONNECTION' => env('DB_CONNECTION', 'mysql'),
+            'GEMINI_API_KEY'    => $this->maskOrEmpty('GEMINI_API_KEY'),
+            'DB_CONNECTION'     => env('DB_CONNECTION', 'mysql'),
             'DB_HOST' => env('DB_HOST', ''),
             'DB_PORT' => env('DB_PORT', '3306'),
             'DB_DATABASE' => env('DB_DATABASE', ''),
@@ -68,7 +63,6 @@ class SettingsController extends Controller
         $secretFields = self::SECRET_FIELDS;
         $nonSecretAllowed = [
             'APP_URL', 'APP_DEBUG', 'APP_ENV',
-            'TELEGRAM_ALLOWED_USERS', 'TELEGRAM_ADMIN_CHAT_ID',
             'QUEUE_CONNECTION', 'CACHE_STORE',
         ];
 
@@ -129,51 +123,6 @@ class SettingsController extends Controller
             'saved' => true,
             'warnings' => $warnings,
         ]);
-    }
-
-    public function registerWebhook(): JsonResponse
-    {
-        // Validate prerequisites before calling the Artisan command
-        $botToken = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN');
-        if (empty($botToken)) {
-            return response()->json([
-                'success' => false,
-                'output' => 'Telegram bot token is not configured. Add TELEGRAM_BOT_TOKEN in Settings first.',
-            ], 422);
-        }
-
-        $appUrl = env('APP_URL', '');
-        if (empty($appUrl) || $appUrl === 'http://localhost') {
-            return response()->json([
-                'success' => false,
-                'output' => 'APP_URL is not set to a public URL. Update APP_URL in Application Settings first.',
-            ], 422);
-        }
-
-        try {
-            $exit = Artisan::call('telegram:webhook');
-            $output = Artisan::output();
-
-            if ($exit !== 0) {
-                Log::error('Webhook registration failed', [
-                    'exit_code' => $exit,
-                    'output' => trim($output),
-                    'app_url' => $appUrl,
-                ]);
-            }
-
-            return response()->json([
-                'success' => $exit === 0,
-                'output' => trim($output),
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Webhook registration exception', [
-                'error' => $e->getMessage(),
-                'app_url' => $appUrl,
-            ]);
-
-            return response()->json(['success' => false, 'output' => $e->getMessage()], 422);
-        }
     }
 
     private function maskOrEmpty(string $envKey): string

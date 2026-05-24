@@ -174,7 +174,13 @@ Route::prefix('dashboard')->middleware('auth')->group(function () {
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
             Route::post('/settings',                            [SettingsController::class,       'update']);
-            Route::post('/settings/telegram/webhook',           [SettingsController::class,       'registerWebhook']);
+
+            // Per-business Telegram bot lifecycle (see TelegramController for tenant scoping).
+            Route::get   ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardStatus']);
+            Route::post  ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardSave']);
+            Route::post  ('/telegram-bot/register-webhook',    [\App\Http\Controllers\TelegramController::class, 'dashboardRegister']);
+            Route::post  ('/telegram-bot/test',                [\App\Http\Controllers\TelegramController::class, 'dashboardTest']);
+            Route::delete('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardDisconnect']);
             Route::post('/platform',                            [DashboardController::class,      'savePlatform']);
             Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);
             Route::post('/agents/{name}/prompt',                [DashboardController::class,      'apiUpdatePrompt']);

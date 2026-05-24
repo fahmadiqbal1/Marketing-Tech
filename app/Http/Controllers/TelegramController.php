@@ -2,79 +2,304 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\Telegram\TelegramBotService;
+use App\Models\Business;
+use App\Services\ApiCredentialService;
 use App\Services\Security\WebhookAuthService;
-use Illuminate\Http\Request;
+use App\Services\Telegram\TelegramBotService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class TelegramController extends Controller
 {
     public function __construct(
-        private readonly TelegramBotService  $bot,
-        private readonly WebhookAuthService  $auth,
+        private readonly TelegramBotService   $bot,
+        private readonly WebhookAuthService   $auth,
+        private readonly ApiCredentialService $credentials,
     ) {}
 
     /**
-     * Handle incoming Telegram webhook update.
-     * Telegram requires a 200 OK within 10 seconds — we dispatch async.
+     * Handle an incoming Telegram update for a specific business.
+     * Route: POST /webhook/telegram/{businessSlug}
      */
-    public function webhook(Request $request): JsonResponse
+    public function webhook(string $businessSlug, Request $request): JsonResponse
     {
-        // Verify HMAC signature from Telegram
-        if (! $this->auth->verifyTelegramWebhook($request)) {
+        $business = Business::where('slug', $businessSlug)->where('is_active', true)->first();
+        if (! $business) {
+            Log::warning('Telegram webhook hit unknown business slug', [
+                'slug' => $businessSlug,
+                'ip'   => $request->ip(),
+            ]);
+            // Return 200 so Telegram doesn't retry — but log it.
+            return response()->json(['ok' => true]);
+        }
+
+        $expectedSecret = $this->credentials->retrieve('TELEGRAM_WEBHOOK_SECRET', $business->id);
+        if (! $this->auth->verifyTelegramWebhook($request, $expectedSecret)) {
             Log::warning('Telegram webhook signature mismatch', [
-                'ip' => $request->ip(),
+                'business' => $business->slug,
+                'ip'       => $request->ip(),
             ]);
             return response()->json(['ok' => false], 401);
         }
 
         $update = $request->all();
-
-        // Validate payload has an update_id
         if (empty($update['update_id'])) {
             return response()->json(['ok' => true]);
         }
 
         try {
-            // Dispatch to async handler — never block the webhook
-            $this->bot->handleUpdate($update);
+            $tenantBot = $this->bot->forBusiness($business, $this->credentials);
+            $tenantBot->handleUpdate($update);
         } catch (\Throwable $e) {
-            // Log but always return 200 to Telegram (prevents retries for app errors)
             Log::error('Telegram webhook dispatch error', [
-                'error'     => $e->getMessage(),
+                'business'  => $business->slug,
                 'update_id' => $update['update_id'],
+                'error'     => $e->getMessage(),
             ]);
         }
 
         return response()->json(['ok' => true]);
     }
 
-    /**
-     * Register the webhook URL with Telegram.
-     * Call this once when deploying or changing the app URL.
-     */
-    public function register(Request $request): JsonResponse
-    {
-        // Only callable from authenticated admin sessions
-        $webhookUrl    = config('app.url') . '/webhook/telegram';
-        $secretToken   = config('agents.telegram.webhook_secret');
+    // ── Dashboard endpoints (authed, scoped to user's business) ─────────────
 
-        $result = $this->bot->registerWebhook($webhookUrl, $secretToken);
+    /**
+     * Read the current state of the authed user's Telegram bot:
+     * is a token saved? what's the bot username? webhook URL? registration status?
+     * Source of truth = ApiCredentialService + a live getWebhookInfo call when token exists.
+     */
+    public function dashboardStatus(): JsonResponse
+    {
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        $token  = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        $secret = $this->credentials->retrieve('TELEGRAM_WEBHOOK_SECRET', $business->id);
+
+        $expectedWebhookUrl = url("/webhook/telegram/{$business->slug}");
+
+        $payload = [
+            'business_slug'        => $business->slug,
+            'has_token'            => ! empty($token),
+            'token_source'         => $this->credentials->source('TELEGRAM_BOT_TOKEN'),
+            'has_webhook_secret'   => ! empty($secret),
+            'expected_webhook_url' => $expectedWebhookUrl,
+            'bot_username'         => $business->settings['telegram_bot_username'] ?? null,
+            'allowed_chat_ids'     => $business->settings['telegram_allowed_chat_ids'] ?? [],
+            'webhook_registered'   => false,
+            'webhook_current_url'  => null,
+            'webhook_last_error'   => null,
+            'pending_update_count' => null,
+        ];
+
+        if (! empty($token)) {
+            try {
+                $info = Http::timeout(8)
+                    ->get("https://api.telegram.org/bot{$token}/getWebhookInfo")
+                    ->json();
+                if (($info['ok'] ?? false) && isset($info['result'])) {
+                    $payload['webhook_current_url']  = $info['result']['url'] ?? null;
+                    $payload['webhook_registered']   = ! empty($info['result']['url'])
+                        && $info['result']['url'] === $expectedWebhookUrl;
+                    $payload['webhook_last_error']   = $info['result']['last_error_message'] ?? null;
+                    $payload['pending_update_count'] = $info['result']['pending_update_count'] ?? 0;
+                }
+            } catch (\Throwable $e) {
+                $payload['webhook_last_error'] = 'getWebhookInfo failed: ' . $e->getMessage();
+            }
+        }
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Save the bot token (+ allowed chat ids) for the authed user's business,
+     * AND live-verify the token with a getMe call.
+     * If the token is invalid we refuse to save and return the platform error.
+     */
+    public function dashboardSave(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'bot_token'          => 'required|string|min:20|max:200',
+            'allowed_chat_ids'   => 'nullable|array',
+            'allowed_chat_ids.*' => 'integer',
+        ]);
+
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        // Live verify against Telegram before persisting — no fake "saved" state.
+        try {
+            $resp = Http::timeout(8)
+                ->get("https://api.telegram.org/bot{$validated['bot_token']}/getMe")
+                ->json();
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Could not reach Telegram: ' . $e->getMessage()], 422);
+        }
+
+        if (! ($resp['ok'] ?? false)) {
+            $desc = $resp['description'] ?? 'Unknown error';
+            return response()->json(['error' => "Telegram rejected the token: {$desc}"], 422);
+        }
+
+        $botInfo  = $resp['result'];
+        $username = $botInfo['username'] ?? null;
+
+        $this->credentials->store('telegram', 'TELEGRAM_BOT_TOKEN', $validated['bot_token'], $business->id);
+
+        $settings = $business->settings ?? [];
+        $settings['telegram_bot_username']     = $username;
+        $settings['telegram_bot_id']           = $botInfo['id'] ?? null;
+        $settings['telegram_allowed_chat_ids'] = array_values(array_unique($validated['allowed_chat_ids'] ?? []));
+        $business->settings = $settings;
+        $business->save();
 
         return response()->json([
-            'ok'      => $result['ok'] ?? false,
-            'message' => $result['description'] ?? 'Webhook registered',
-            'url'     => $webhookUrl,
+            'ok'           => true,
+            'bot_username' => $username,
+            'bot_id'       => $botInfo['id'] ?? null,
+            'first_name'   => $botInfo['first_name'] ?? null,
         ]);
     }
 
     /**
-     * Get current webhook info from Telegram.
+     * Register (or re-register) the webhook with Telegram for the authed user's business.
+     * Creates a fresh webhook secret if none exists.
      */
-    public function info(): JsonResponse
+    public function dashboardRegister(Request $request): JsonResponse
     {
-        $info = $this->bot->getWebhookInfo();
-        return response()->json($info);
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        if (empty($token)) {
+            return response()->json(['error' => 'Save a bot token first.'], 422);
+        }
+
+        $secret = $this->credentials->retrieve('TELEGRAM_WEBHOOK_SECRET', $business->id);
+        if (empty($secret)) {
+            $secret = Str::random(48);
+            $this->credentials->store('telegram', 'TELEGRAM_WEBHOOK_SECRET', $secret, $business->id);
+        }
+
+        $webhookUrl = url("/webhook/telegram/{$business->slug}");
+
+        if (! Str::startsWith($webhookUrl, 'https://')) {
+            return response()->json(['error' => "APP_URL must be https:// (got: {$webhookUrl})"], 422);
+        }
+
+        try {
+            $resp = Http::timeout(10)
+                ->post("https://api.telegram.org/bot{$token}/setWebhook", [
+                    'url'                  => $webhookUrl,
+                    'secret_token'         => $secret,
+                    'allowed_updates'      => ['message', 'edited_message', 'callback_query'],
+                    'max_connections'      => 100,
+                    'drop_pending_updates' => true,
+                ])
+                ->json();
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Could not reach Telegram: ' . $e->getMessage()], 422);
+        }
+
+        if (! ($resp['ok'] ?? false)) {
+            $desc = $resp['description'] ?? 'Unknown error';
+            return response()->json(['error' => "Telegram rejected the webhook: {$desc}"], 422);
+        }
+
+        return response()->json([
+            'ok'          => true,
+            'webhook_url' => $webhookUrl,
+            'description' => $resp['description'] ?? 'Webhook set',
+        ]);
+    }
+
+    /**
+     * Send a test message to one of the allowed chat ids.
+     * Real round-trip — fails loudly if anything's wrong.
+     */
+    public function dashboardTest(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'chat_id' => 'required|integer',
+        ]);
+
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        if (empty($token)) {
+            return response()->json(['error' => 'Save a bot token first.'], 422);
+        }
+
+        $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+        if (! empty($allowed) && ! in_array((int) $validated['chat_id'], $allowed, true)) {
+            return response()->json(['error' => "Chat ID {$validated['chat_id']} is not in your allowed list."], 422);
+        }
+
+        try {
+            $resp = Http::timeout(8)
+                ->post("https://api.telegram.org/bot{$token}/sendMessage", [
+                    'chat_id'    => (int) $validated['chat_id'],
+                    'text'       => "✅ Connected to *{$business->name}* via Marketing-Tech. Your bot is live.",
+                    'parse_mode' => 'Markdown',
+                ])
+                ->json();
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Could not reach Telegram: ' . $e->getMessage()], 422);
+        }
+
+        if (! ($resp['ok'] ?? false)) {
+            $desc = $resp['description'] ?? 'Unknown error';
+            return response()->json(['error' => "Telegram rejected the message: {$desc}"], 422);
+        }
+
+        return response()->json([
+            'ok'          => true,
+            'message_id'  => $resp['result']['message_id'] ?? null,
+            'description' => 'Test message delivered.',
+        ]);
+    }
+
+    /**
+     * Disconnect: delete the bot token + webhook secret, tell Telegram to clear the webhook.
+     */
+    public function dashboardDisconnect(): JsonResponse
+    {
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        if (! empty($token)) {
+            try {
+                Http::timeout(8)->post("https://api.telegram.org/bot{$token}/deleteWebhook");
+            } catch (\Throwable) {
+                // Best-effort — proceed to local cleanup regardless.
+            }
+        }
+
+        $this->credentials->forget('TELEGRAM_BOT_TOKEN', $business->id);
+        $this->credentials->forget('TELEGRAM_WEBHOOK_SECRET', $business->id);
+
+        $settings = $business->settings ?? [];
+        unset($settings['telegram_bot_username'], $settings['telegram_bot_id']);
+        $business->settings = $settings;
+        $business->save();
+
+        return response()->json(['ok' => true]);
     }
 }

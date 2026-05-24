@@ -9,15 +9,18 @@ class WebhookAuthService
 {
     /**
      * Verify a Telegram webhook request using the X-Telegram-Bot-Api-Secret-Token header.
-     * Telegram sends this header as a SHA-256 HMAC when a secret_token is set during webhook registration.
+     * Pass the expected secret explicitly — for SaaS, each business has its own.
+     * If $expectedSecret is null, falls back to global config (legacy behavior).
      */
-    public function verifyTelegramWebhook(Request $request): bool
+    public function verifyTelegramWebhook(Request $request, ?string $expectedSecret = null): bool
     {
-        $expectedSecret = config('agents.telegram.webhook_secret');
+        if ($expectedSecret === null) {
+            $expectedSecret = config('agents.telegram.webhook_secret');
+        }
 
         if (empty($expectedSecret)) {
-            Log::warning('Telegram webhook secret not configured — accepting all requests');
-            return true;
+            Log::warning('Telegram webhook secret not configured — rejecting unsigned request');
+            return false;
         }
 
         $receivedToken = $request->header('X-Telegram-Bot-Api-Secret-Token');

@@ -20,6 +20,7 @@ class TelegramBotService
     private string $token;
     private string $apiBase;
     private array  $allowedUsers;
+    private ?string $businessId = null;
 
     public function __construct(
         private readonly AgentOrchestrator       $orchestrator,
@@ -28,9 +29,56 @@ class TelegramBotService
         private readonly CampaignApprovalService $approvalService,
         private readonly HiringApprovalService   $hiringApproval,
     ) {
-        $this->token       = config('agents.telegram.token');
-        $this->apiBase     = "https://api.telegram.org/bot{$this->token}";
+        // Defaults from global config — used when no business context is provided.
+        // Tenant-aware callers should use withBot() / forBusiness() to bind a tenant.
+        $this->token        = config('agents.telegram.token') ?? '';
+        $this->apiBase      = "https://api.telegram.org/bot{$this->token}";
         $this->allowedUsers = config('agents.telegram.allowed_users', []);
+    }
+
+    /**
+     * Return a clone of this service bound to a specific bot token / allowed users.
+     * Use when handling a webhook for a specific business, or when sending from
+     * a queue job that has a business context.
+     */
+    public function withBot(string $token, array $allowedUsers = [], ?string $businessId = null): self
+    {
+        $clone = clone $this;
+        $clone->token        = $token;
+        $clone->apiBase      = "https://api.telegram.org/bot{$token}";
+        $clone->allowedUsers = $allowedUsers;
+        $clone->businessId   = $businessId;
+        return $clone;
+    }
+
+    /**
+     * Convenience: build a tenant-bound instance from a Business model.
+     * Looks up the bot token + allowed chat ids stored in the business settings + api_credentials.
+     */
+    public function forBusiness(\App\Models\Business $business, \App\Services\ApiCredentialService $credentials): self
+    {
+        $token = $credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        if (empty($token)) {
+            throw new \RuntimeException("Business {$business->slug} has no Telegram bot token configured.");
+        }
+        $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+        return $this->withBot($token, $allowed, $business->id);
+    }
+
+    /**
+     * Currently bound business id (null when using global defaults).
+     */
+    public function getBusinessId(): ?string
+    {
+        return $this->businessId;
+    }
+
+    /**
+     * Whether this service currently has a usable bot token.
+     */
+    public function hasToken(): bool
+    {
+        return ! empty($this->token);
     }
 
     /**
