@@ -39,10 +39,11 @@ class PlanWeeklyCalendarJob implements ShouldQueue
     }
 
     public function handle(
-        AnthropicService         $anthropic,
-        BrandBrainService        $brandBrain,
-        LocalizationService      $localization,
-        \App\Services\ComplianceFilterService $compliance,
+        AnthropicService                       $anthropic,
+        BrandBrainService                      $brandBrain,
+        LocalizationService                    $localization,
+        \App\Services\ComplianceFilterService  $compliance,
+        \App\Services\AiCostTrackerService     $costs,
     ): void {
         $business = Business::find($this->businessId);
         if (! $business || ! $business->is_active) {
@@ -81,6 +82,17 @@ class PlanWeeklyCalendarJob implements ShouldQueue
             Log::info('[PlanWeeklyCalendar] already planned for window', [
                 'business' => $business->slug,
                 'window'   => [$windowStart->toIso8601String(), $windowEnd->toIso8601String()],
+            ]);
+            return;
+        }
+
+        // Pre-flight cost gate — estimate $0.05 per planning run (Sonnet @ 6k out)
+        $verdict = $costs->canSpend($business, 0.05);
+        if ($verdict === 'capped') {
+            Log::warning('[PlanWeeklyCalendar] skipping — monthly AI cap reached', [
+                'business' => $business->slug,
+                'spent'    => $costs->currentMonthSpend($business->id),
+                'cap'      => $costs->monthlyCap($business),
             ]);
             return;
         }

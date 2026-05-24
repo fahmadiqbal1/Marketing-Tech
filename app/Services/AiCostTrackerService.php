@@ -1,0 +1,175 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Business;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Records every AI API call and enforces per-business monthly caps.
+ *
+ * Per-business cap:  business->settings['ai_monthly_cap_usd']   (default 50)
+ * Per-business warn: business->settings['ai_monthly_warn_pct']  (default 80)
+ *
+ * canSpend() is checked before expensive ops (calendar planner, content
+ * generation). When over cap: returns false → the calling op should skip
+ * gracefully and surface a TG warning instead of silently failing.
+ */
+class AiCostTrackerService
+{
+    private const DEFAULT_MONTHLY_CAP_USD = 50.00;
+    private const DEFAULT_WARN_PCT        = 80;
+
+    /**
+     * Cost per million tokens, USD. Update as providers change pricing.
+     */
+    private const PRICING = [
+        'anthropic' => [
+            'claude-sonnet-4-6'        => ['input' => 3.00,  'output' => 15.00],
+            'claude-haiku-4-5'         => ['input' => 0.80,  'output' => 4.00],
+            'claude-haiku-4-5-20251001'=> ['input' => 0.80,  'output' => 4.00],
+            'claude-opus-4-7'          => ['input' => 15.00, 'output' => 75.00],
+            'claude-opus-4-5'          => ['input' => 15.00, 'output' => 75.00],
+            'default'                  => ['input' => 3.00,  'output' => 15.00],
+        ],
+        'openai' => [
+            'gpt-4o'        => ['input' => 2.50, 'output' => 10.00],
+            'gpt-4o-mini'   => ['input' => 0.15, 'output' => 0.60],
+            'gpt-4-turbo'   => ['input' => 10.00, 'output' => 30.00],
+            'default'       => ['input' => 2.50, 'output' => 10.00],
+        ],
+        'dalle' => [
+            'dall-e-3'      => ['per_image' => 0.040],   // standard 1024x1024
+            'default'       => ['per_image' => 0.040],
+        ],
+    ];
+
+    /**
+     * Record a chat/completion call. Auto-resolves business from auth context if not provided.
+     */
+    public function recordChat(
+        string $provider,
+        string $model,
+        int    $inputTokens,
+        int    $outputTokens,
+        ?string $feature   = null,
+        ?string $businessId = null,
+    ): float {
+        $businessId ??= $this->currentBusinessId();
+        $cost         = $this->priceChat($provider, $model, $inputTokens, $outputTokens);
+
+        DB::table('ai_usage')->insert([
+            'business_id'   => $businessId,
+            'provider'      => $provider,
+            'model'         => $model,
+            'feature'       => $feature,
+            'input_tokens'  => $inputTokens,
+            'output_tokens' => $outputTokens,
+            'image_count'   => 0,
+            'cost_usd'      => $cost,
+            'metadata'      => null,
+            'created_at'    => now(),
+        ]);
+
+        return $cost;
+    }
+
+    public function recordImage(
+        string $provider,
+        string $model,
+        int    $count        = 1,
+        ?string $feature     = null,
+        ?string $businessId  = null,
+    ): float {
+        $businessId ??= $this->currentBusinessId();
+        $perImage = self::PRICING[$provider][$model]['per_image']
+                 ?? self::PRICING[$provider]['default']['per_image']
+                 ?? 0;
+        $cost = $perImage * $count;
+
+        DB::table('ai_usage')->insert([
+            'business_id'   => $businessId,
+            'provider'      => $provider,
+            'model'         => $model,
+            'feature'       => $feature,
+            'input_tokens'  => 0,
+            'output_tokens' => 0,
+            'image_count'   => $count,
+            'cost_usd'      => $cost,
+            'metadata'      => null,
+            'created_at'    => now(),
+        ]);
+
+        return $cost;
+    }
+
+    /**
+     * Total spend for the current calendar month (UTC), in USD.
+     */
+    public function currentMonthSpend(?string $businessId = null): float
+    {
+        $businessId ??= $this->currentBusinessId();
+        return (float) DB::table('ai_usage')
+            ->where('business_id', $businessId)
+            ->where('created_at', '>=', now()->startOfMonth())
+            ->sum('cost_usd');
+    }
+
+    public function monthlyCap(?Business $business = null): float
+    {
+        if ($business === null) {
+            $bid = $this->currentBusinessId();
+            $business = $bid ? Business::find($bid) : null;
+        }
+        return (float) ($business?->settings['ai_monthly_cap_usd'] ?? self::DEFAULT_MONTHLY_CAP_USD);
+    }
+
+    public function warnPct(?Business $business = null): int
+    {
+        if ($business === null) {
+            $bid = $this->currentBusinessId();
+            $business = $bid ? Business::find($bid) : null;
+        }
+        return (int) ($business?->settings['ai_monthly_warn_pct'] ?? self::DEFAULT_WARN_PCT);
+    }
+
+    /**
+     * Check whether we can spend $estimatedCost without exceeding the cap.
+     * Returns:
+     *   'ok'       — well under cap
+     *   'warn'     — would push us past warn threshold (still proceed)
+     *   'capped'   — would exceed cap (caller must abort)
+     */
+    public function canSpend(?Business $business, float $estimatedCost): string
+    {
+        $cap   = $this->monthlyCap($business);
+        $warn  = $this->warnPct($business);
+        $spent = $this->currentMonthSpend($business?->id);
+        $after = $spent + $estimatedCost;
+
+        if ($after > $cap)                       return 'capped';
+        if ($after > ($cap * $warn / 100))       return 'warn';
+        return 'ok';
+    }
+
+    /**
+     * Compute price for a chat call without recording.
+     */
+    public function priceChat(string $provider, string $model, int $in, int $out): float
+    {
+        $rates = self::PRICING[$provider][$model]
+              ?? self::PRICING[$provider]['default']
+              ?? null;
+        if (! $rates) {
+            return 0.0;
+        }
+        return ($in / 1_000_000) * $rates['input'] + ($out / 1_000_000) * $rates['output'];
+    }
+
+    private function currentBusinessId(): ?string
+    {
+        return (Auth::check() && Auth::user()->business_id) ? Auth::user()->business_id : null;
+    }
+}

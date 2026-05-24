@@ -69,7 +69,36 @@ class AnthropicService
             ];
         }
 
-        return $this->request('messages', $payload);
+        $response = $this->request('messages', $payload);
+
+        // Record cost (best-effort — never block the caller on tracking failure)
+        try {
+            $usage = $response['usage'] ?? [];
+            app(\App\Services\AiCostTrackerService::class)->recordChat(
+                provider:     'anthropic',
+                model:        $model,
+                inputTokens:  (int) ($usage['input_tokens']  ?? 0),
+                outputTokens: (int) ($usage['output_tokens'] ?? 0),
+            );
+        } catch (\Throwable $e) {
+            Log::warning('[AnthropicService] cost-record failed: ' . $e->getMessage());
+        }
+
+        // If JSON schema was used, the API returns a single text block we should auto-decode
+        // for callers that pass jsonSchema (matches how ConversationalRouter / ComplianceFilter
+        // / PlanWeeklyCalendarJob consume it).
+        if ($jsonSchema !== null) {
+            foreach ($response['content'] ?? [] as $block) {
+                if (($block['type'] ?? '') === 'text' && ! empty($block['text'])) {
+                    $decoded = json_decode($block['text'], true);
+                    if (is_array($decoded)) {
+                        return $decoded;
+                    }
+                }
+            }
+        }
+
+        return $response;
     }
 
     /**
