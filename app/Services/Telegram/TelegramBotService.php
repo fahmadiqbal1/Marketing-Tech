@@ -190,6 +190,13 @@ class TelegramBotService
         // Answer the callback to remove loading spinner
         $this->answerCallbackQuery($callback['id']);
 
+        // Calendar entry approvals: cal:action:uuid
+        if (str_starts_with($data, 'cal:')) {
+            [, $action, $entryId] = array_pad(explode(':', $data, 3), 3, '');
+            $this->handleCalendarCallback($action, $entryId, $chatId, $messageId);
+            return;
+        }
+
         // Hiring approval callbacks: jobpost:action:uuid
         if (str_starts_with($data, 'jobpost:')) {
             [$_p, $action, $jobPostId] = array_pad(explode(':', $data, 3), 3, '');
@@ -393,27 +400,23 @@ class TelegramBotService
 
     private function sendPendingApprovals(int $chatId): void
     {
-        $pending = \App\Models\ContentCalendar::query()
+        $pending = \App\Models\ContentCalendar::withoutGlobalScopes()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->where('moderation_status', 'pending_approval')
             ->orderBy('scheduled_at')
             ->limit(10)
-            ->get(['id', 'platform', 'scheduled_at', 'caption']);
+            ->get();
 
         if ($pending->isEmpty()) {
             $this->sendMessage($chatId, "📭 Nothing waiting for approval.");
             return;
         }
 
-        $lines = ["*Pending approval (" . $pending->count() . ")*\n"];
-        foreach ($pending as $p) {
-            $when = $p->scheduled_at?->format('D M j · H:i') ?? 'unscheduled';
-            $excerpt = \Illuminate\Support\Str::limit(strip_tags($p->caption ?? ''), 60);
-            $lines[] = "• #{$p->id} · {$p->platform} · {$when}\n   {$excerpt}";
-        }
-        $lines[] = "\n_Tap a draft via /inbox for inline approve/reject buttons (coming next)._";
+        $this->sendMessage($chatId, "*" . $pending->count() . " draft" . ($pending->count() > 1 ? 's' : '') . " waiting* — tap a button on each card:");
 
-        $this->sendMessage($chatId, implode("\n", $lines), parseMode: 'Markdown');
+        foreach ($pending as $entry) {
+            $this->sendCalendarApprovalCard($entry, $chatId);
+        }
     }
 
     private function handleApproveRejectByReference(string $intent, ?string $reference, int $chatId): void
@@ -475,6 +478,95 @@ class TelegramBotService
         $job->status = 'cancelled';
         $job->save();
         $this->sendMessage($chatId, "⛔ Cancelled job #{$id} ({$job->agent_type}).");
+    }
+
+    // ── Calendar approval cards (inline buttons) ──────────────────────────
+
+    /**
+     * Send a single approval card for a ContentCalendar entry, with inline
+     * Approve / Edit / Reject buttons. Used by SendCalendarApprovalCardJob
+     * and by /inbox.
+     */
+    public function sendCalendarApprovalCard(\App\Models\ContentCalendar $entry, int $chatId): array
+    {
+        $when    = $entry->scheduled_at?->format('D M j · H:i T') ?? '_(unscheduled)_';
+        $caption = \Illuminate\Support\Str::limit(strip_tags((string) $entry->draft_content), 800);
+        if (empty($caption)) {
+            $caption = '_(no draft text)_';
+        }
+
+        $hashtags = '';
+        if (! empty($entry->hashtags) && is_array($entry->hashtags)) {
+            $hashtags = "\n\n" . implode(' ', array_map(fn ($h) => '#' . ltrim($h, '#'), $entry->hashtags));
+        }
+
+        $text = "📝 *Draft for approval*\n"
+              . "*Platform:* `{$entry->platform}`  ·  *When:* {$when}\n"
+              . "*Ref:* `" . substr($entry->id, 0, 8) . "`\n\n"
+              . $caption . $hashtags;
+
+        $keyboard = [
+            'inline_keyboard' => [
+                [
+                    ['text' => '✅ Approve',  'callback_data' => "cal:approve:{$entry->id}"],
+                    ['text' => '✏️ Edit',     'callback_data' => "cal:edit:{$entry->id}"],
+                    ['text' => '🚫 Reject',   'callback_data' => "cal:reject:{$entry->id}"],
+                ],
+            ],
+        ];
+
+        return $this->sendMessage($chatId, $text, $keyboard, 'Markdown');
+    }
+
+    /**
+     * Handle inline-button taps on a calendar approval card.
+     * Edits the card in place to show the result — no duplicate messages.
+     */
+    private function handleCalendarCallback(string $action, string $entryId, int $chatId, int $messageId): void
+    {
+        $entry = \App\Models\ContentCalendar::withoutGlobalScopes()
+            ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
+            ->find($entryId);
+
+        if (! $entry) {
+            $this->editMessage($chatId, $messageId, "⚠️ This draft no longer exists.");
+            return;
+        }
+
+        switch ($action) {
+            case 'approve':
+                $entry->moderation_status = 'approved';
+                $entry->save();
+                $when = $entry->scheduled_at?->format('D M j · H:i T') ?? 'no schedule';
+                $this->editMessage(
+                    $chatId, $messageId,
+                    "✅ *Approved* — `{$entry->platform}` · {$when}\n_Will publish at the scheduled time._",
+                );
+                return;
+
+            case 'reject':
+                $entry->moderation_status = 'rejected';
+                $entry->save();
+                $this->editMessage(
+                    $chatId, $messageId,
+                    "🚫 *Rejected* — `{$entry->platform}`\n_Will not be published._",
+                );
+                return;
+
+            case 'edit':
+                // Tell the owner how to edit. (Inline edit-in-place is Sprint 3 polish.)
+                $this->editMessage(
+                    $chatId, $messageId,
+                    "✏️ *Edit requested for* `{$entry->platform}` · Ref `" . substr($entry->id, 0, 8) . "`\n\n"
+                    . "Reply to me with the new draft text, prefixed with:\n"
+                    . "`edit " . substr($entry->id, 0, 8) . " ` then your new copy.\n\n"
+                    . "_Or open the dashboard's Social tab for richer editing._",
+                );
+                return;
+
+            default:
+                $this->sendMessage($chatId, "Unknown calendar action: {$action}.");
+        }
     }
 
     /**
