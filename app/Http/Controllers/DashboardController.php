@@ -823,8 +823,49 @@ class DashboardController extends Controller
         return view('social');
     }
 
+    /**
+     * Push the current business's saved credentials into config('services.{platform}.*')
+     * so the platform service classes (LinkedInService, InstagramService, etc.) — which
+     * read from config — see the tenant-correct values during this request.
+     *
+     * Without this, the OAuth redirect controllers report "credentials not configured"
+     * because the per-business credentials saved in api_credentials never reach config.
+     */
+    private function loadTenantCredentialsIntoConfig(string $platform): void
+    {
+        $businessId = \Illuminate\Support\Facades\Auth::user()?->business_id;
+        if (! $businessId) {
+            return;
+        }
+
+        $idEnvKey     = $platform === 'tiktok' ? 'SOCIAL_TIKTOK_CLIENT_KEY' : 'SOCIAL_' . strtoupper($platform) . '_CLIENT_ID';
+        $secretEnvKey = 'SOCIAL_' . strtoupper($platform) . '_CLIENT_SECRET';
+
+        $clientId     = $this->credentials->retrieve($idEnvKey, $businessId);
+        $clientSecret = $this->credentials->retrieve($secretEnvKey, $businessId);
+
+        if (! $clientId || ! $clientSecret) {
+            return;
+        }
+
+        $idConfigKey = $platform === 'tiktok' ? 'services.tiktok.client_key' : "services.{$platform}.client_id";
+        config([
+            $idConfigKey                       => $clientId,
+            "services.{$platform}.client_secret" => $clientSecret,
+        ]);
+
+        // Twitter has an extra bearer token
+        if ($platform === 'twitter') {
+            $bearer = $this->credentials->retrieve('SOCIAL_TWITTER_BEARER_TOKEN', $businessId);
+            if ($bearer) {
+                config(['services.twitter.bearer_token' => $bearer]);
+            }
+        }
+    }
+
     public function socialInstagramRedirect(): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('instagram');
         $instagram = new InstagramService();
 
         if (! $instagram->isConfigured()) {
@@ -839,6 +880,8 @@ class DashboardController extends Controller
 
     public function socialInstagramCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('instagram');
+
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'Instagram authorization denied: ' . $request->get('error_description'));
         }
@@ -885,9 +928,10 @@ class DashboardController extends Controller
 
     public function socialTwitterRedirect(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('twitter');
         $svc = new TwitterService();
         if (! $svc->isConfigured()) {
-            return redirect('/dashboard/social')->with('error', 'Twitter API credentials not configured. Set SOCIAL_TWITTER_CLIENT_ID and SOCIAL_TWITTER_CLIENT_SECRET in .env');
+            return redirect('/dashboard/social')->with('error', 'Twitter API credentials not configured. Save them in the Credentials tab first.');
         }
         $codeVerifier = bin2hex(random_bytes(32));
         $data = $svc->getAuthorizationUrl($codeVerifier);
@@ -897,6 +941,7 @@ class DashboardController extends Controller
 
     public function socialTwitterCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('twitter');
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'Twitter authorization denied: ' . $request->get('error_description'));
         }
@@ -936,9 +981,10 @@ class DashboardController extends Controller
 
     public function socialLinkedInRedirect(): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('linkedin');
         $svc = new LinkedInService();
         if (! $svc->isConfigured()) {
-            return redirect('/dashboard/social')->with('error', 'LinkedIn API credentials not configured. Set SOCIAL_LINKEDIN_CLIENT_ID and SOCIAL_LINKEDIN_CLIENT_SECRET in .env');
+            return redirect('/dashboard/social')->with('error', 'LinkedIn API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_linkedin_state' => $data['state']]);
@@ -947,6 +993,7 @@ class DashboardController extends Controller
 
     public function socialLinkedInCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('linkedin');
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'LinkedIn authorization denied: ' . $request->get('error_description'));
         }
@@ -1014,9 +1061,10 @@ class DashboardController extends Controller
 
     public function socialFacebookRedirect(): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('facebook');
         $svc = new FacebookService();
         if (! $svc->isConfigured()) {
-            return redirect('/dashboard/social')->with('error', 'Facebook API credentials not configured. Set SOCIAL_FACEBOOK_CLIENT_ID and SOCIAL_FACEBOOK_CLIENT_SECRET in .env');
+            return redirect('/dashboard/social')->with('error', 'Facebook API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_facebook_state' => $data['state']]);
@@ -1025,6 +1073,7 @@ class DashboardController extends Controller
 
     public function socialFacebookCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('facebook');
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'Facebook authorization denied: ' . $request->get('error_description'));
         }
@@ -1106,9 +1155,10 @@ class DashboardController extends Controller
 
     public function socialTikTokRedirect(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('tiktok');
         $svc = new TikTokService();
         if (! $svc->isConfigured()) {
-            return redirect('/dashboard/social')->with('error', 'TikTok API credentials not configured. Set SOCIAL_TIKTOK_CLIENT_KEY and SOCIAL_TIKTOK_CLIENT_SECRET in .env');
+            return redirect('/dashboard/social')->with('error', 'TikTok API credentials not configured. Save them in the Credentials tab first.');
         }
         $codeVerifier = bin2hex(random_bytes(32));
         $data = $svc->getAuthorizationUrl($codeVerifier);
@@ -1118,6 +1168,7 @@ class DashboardController extends Controller
 
     public function socialTikTokCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('tiktok');
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'TikTok authorization denied: ' . $request->get('error_description', $request->get('error')));
         }
@@ -1160,9 +1211,10 @@ class DashboardController extends Controller
 
     public function socialYouTubeRedirect(): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('youtube');
         $svc = new YouTubeService();
         if (! $svc->isConfigured()) {
-            return redirect('/dashboard/social')->with('error', 'YouTube API credentials not configured. Set SOCIAL_YOUTUBE_CLIENT_ID and SOCIAL_YOUTUBE_CLIENT_SECRET in .env');
+            return redirect('/dashboard/social')->with('error', 'YouTube API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_youtube_state' => $data['state']]);
@@ -1171,6 +1223,7 @@ class DashboardController extends Controller
 
     public function socialYouTubeCallback(Request $request): \Illuminate\Http\RedirectResponse
     {
+        $this->loadTenantCredentialsIntoConfig('youtube');
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'YouTube authorization denied: ' . $request->get('error'));
         }
