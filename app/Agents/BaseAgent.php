@@ -130,11 +130,26 @@ abstract class BaseAgent
         // ── Dynamic prompt template rendering ─────────────────────────
         if ($this->promptTemplate !== null) {
             $business = $job->business ?? null;
-            $this->systemPrompt = $this->promptTemplate->render($this->systemPrompt, [
-                'date'          => now()->toDateString(),
-                'business_name' => $business?->name ?? 'your organisation',
-                'agent_type'    => $this->agentType,
+
+            // Per-business language directive — applies to every platform unless
+            // the agent-specific prompt scopes it further.
+            $localization = app(\App\Services\LocalizationService::class);
+            $languageDirective = $localization->combinedDirective($business, [
+                'linkedin', 'facebook', 'instagram', 'twitter', 'tiktok', 'youtube',
             ]);
+
+            $this->systemPrompt = $this->promptTemplate->render($this->systemPrompt, [
+                'date'               => now()->toDateString(),
+                'business_name'      => $business?->name ?? 'your organisation',
+                'agent_type'         => $this->agentType,
+                'language_directive' => $languageDirective,
+            ]);
+
+            // Always append the language directive so legacy prompts (without the
+            // {language_directive} placeholder) still get tenant-appropriate output.
+            if (! str_contains($this->systemPrompt, $languageDirective)) {
+                $this->systemPrompt .= "\n\n" . $languageDirective;
+            }
         }
 
         $this->currentJobId      = $job->id;

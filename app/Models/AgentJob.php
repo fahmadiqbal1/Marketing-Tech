@@ -37,6 +37,11 @@ class AgentJob extends Model
         'steps_taken'  => 'integer',
     ];
 
+    public function business(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Business::class);
+    }
+
     public function agentSteps(): HasMany
     {
         return $this->hasMany(AgentStep::class, 'agent_job_id')->orderBy('step_number');
