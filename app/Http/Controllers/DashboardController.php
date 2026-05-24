@@ -1003,11 +1003,12 @@ class DashboardController extends Controller
         $svc = new LinkedInService();
         try {
             $tokenData = $svc->exchangeCode($request->get('code'));
+            // OIDC userinfo endpoint — works with the modern openid+profile+email scopes.
+            // Old /v2/me required deprecated r_liteprofile.
             $profile   = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
-                ->withHeaders(['X-Restli-Protocol-Version' => '2.0.0'])
-                ->get('https://api.linkedin.com/v2/me', ['projection' => '(id,localizedFirstName,localizedLastName)'])->json();
-            $userId    = $profile['id'] ?? null;
-            $name      = trim(($profile['localizedFirstName'] ?? '') . ' ' . ($profile['localizedLastName'] ?? '')) ?: 'unknown';
+                ->get('https://api.linkedin.com/v2/userinfo')->json();
+            $userId    = $profile['sub']  ?? null;  // OIDC subject = LinkedIn person URN suffix
+            $name      = $profile['name'] ?? trim(($profile['given_name'] ?? '') . ' ' . ($profile['family_name'] ?? '')) ?: 'unknown';
 
             // Fetch organizations the user admins — store for org selection
             $orgsResponse = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])

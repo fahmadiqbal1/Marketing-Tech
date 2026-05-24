@@ -38,7 +38,14 @@ class LinkedInService implements SocialPlatformInterface
             'response_type' => 'code',
             'client_id'     => config('services.linkedin.client_id'),
             'redirect_uri'  => config('services.linkedin.redirect_uri'),
-            'scope'         => 'r_liteprofile r_emailaddress w_member_social w_organization_social rw_organization_admin offline_access',
+            // LinkedIn scope migration (2024+):
+            //   openid / profile / email   — replace deprecated r_liteprofile + r_emailaddress
+            //   w_member_social            — share posts as the member (always available)
+            //   w_organization_social      — share on the company page
+            //   rw_organization_admin      — manage the company page
+            // Community Management API product must be approved on the app for the
+            // two organization scopes. 'offline_access' is no longer a valid scope.
+            'scope'         => 'openid profile email w_member_social w_organization_social rw_organization_admin',
             'state'         => $state,
         ]);
         return ['url' => $url, 'state' => $state];
