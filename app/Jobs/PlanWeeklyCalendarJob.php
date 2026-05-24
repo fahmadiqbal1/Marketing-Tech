@@ -1,0 +1,222 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\Business;
+use App\Models\ContentCalendar;
+use App\Services\AI\AnthropicService;
+use App\Services\BrandBrainService;
+use App\Services\LocalizationService;
+use Carbon\Carbon;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * Generates next week's content calendar for one business.
+ *
+ * Fired weekly per active business (see Console\Kernel::schedule).
+ * Output: ContentCalendar rows with moderation_status=pending_approval, which
+ * triggers SendCalendarApprovalCardJob (Sprint 2.2) — owner gets tap-to-approve
+ * cards in Telegram for every draft.
+ *
+ * Skips silently if the business has no Telegram bot configured yet (nothing
+ * to approve through), no AI keys reachable, or no platforms connected.
+ */
+class PlanWeeklyCalendarJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public function __construct(
+        public readonly string $businessId,
+        public readonly int $daysAhead = 7,
+    ) {
+        $this->onQueue('low');
+    }
+
+    public function handle(
+        AnthropicService    $anthropic,
+        BrandBrainService   $brandBrain,
+        LocalizationService $localization,
+    ): void {
+        $business = Business::find($this->businessId);
+        if (! $business || ! $business->is_active) {
+            return;
+        }
+
+        // Don't waste tokens if the owner can't even approve drafts.
+        $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+        if (empty($allowed)) {
+            Log::info('[PlanWeeklyCalendar] skipping — no telegram allowed chat ids', ['business' => $business->slug]);
+            return;
+        }
+
+        // Which platforms is this business actually able to post to?
+        $platforms = $business->socialAccounts()
+            ->where('is_connected', true)
+            ->pluck('platform')
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($platforms)) {
+            Log::info('[PlanWeeklyCalendar] skipping — no connected platforms', ['business' => $business->slug]);
+            return;
+        }
+
+        // Don't double-plan a week we already drafted (idempotency on weekly cadence).
+        $windowStart = now()->startOfDay();
+        $windowEnd   = now()->addDays($this->daysAhead)->endOfDay();
+        $alreadyDrafted = ContentCalendar::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereBetween('scheduled_at', [$windowStart, $windowEnd])
+            ->where('metadata->source', 'weekly_planner')
+            ->exists();
+        if ($alreadyDrafted) {
+            Log::info('[PlanWeeklyCalendar] already planned for window', [
+                'business' => $business->slug,
+                'window'   => [$windowStart->toIso8601String(), $windowEnd->toIso8601String()],
+            ]);
+            return;
+        }
+
+        $context = $this->buildContext($business, $platforms, $localization);
+        $plan    = $this->callPlannerLLM($anthropic, $context);
+
+        if (empty($plan['posts'])) {
+            Log::warning('[PlanWeeklyCalendar] LLM returned empty plan', ['business' => $business->slug]);
+            return;
+        }
+
+        $createdCount = 0;
+        foreach ($plan['posts'] as $post) {
+            try {
+                $when = Carbon::parse($post['scheduled_at'] ?? now()->addDay()->setTime(10, 0));
+                ContentCalendar::create([
+                    'id'                 => (string) Str::uuid(),
+                    'business_id'        => $business->id,
+                    'title'              => Str::limit($post['title'] ?? $post['draft_content'] ?? 'Untitled', 200),
+                    'platform'           => $post['platform'],
+                    'content_type'       => $post['content_type'] ?? 'post',
+                    'draft_content'      => $post['draft_content'] ?? '',
+                    'status'             => 'scheduled',
+                    'moderation_status'  => 'pending_approval',
+                    'scheduled_at'       => $when,
+                    'hashtags'           => $post['hashtags'] ?? [],
+                    'metadata'           => [
+                        'source'      => 'weekly_planner',
+                        'planner_run' => now()->toIso8601String(),
+                        'rationale'   => $post['rationale'] ?? null,
+                    ],
+                ]);
+                $createdCount++;
+            } catch (\Throwable $e) {
+                Log::warning('[PlanWeeklyCalendar] failed to insert one post', [
+                    'business' => $business->slug,
+                    'post'     => $post,
+                    'error'    => $e->getMessage(),
+                ]);
+            }
+        }
+
+        Log::info('[PlanWeeklyCalendar] done', [
+            'business'        => $business->slug,
+            'platforms'       => $platforms,
+            'posts_requested' => count($plan['posts']),
+            'posts_created'   => $createdCount,
+        ]);
+    }
+
+    private function buildContext(Business $business, array $platforms, LocalizationService $localization): array
+    {
+        $brandFields = (array) ($business->settings['brand_brain'] ?? []);
+        $goals       = (string) ($business->settings['marketing_goals'] ?? 'brand awareness');
+        $services    = (string) ($business->settings['services'] ?? '');
+        $audience    = (string) ($business->settings['audience'] ?? '');
+
+        return [
+            'business_name'      => $business->name,
+            'business_slug'      => $business->slug,
+            'goals'              => $goals,
+            'services'           => $services,
+            'audience'           => $audience,
+            'brand_fields'       => $brandFields,
+            'platforms'          => $platforms,
+            'language_directive' => $localization->combinedDirective($business, $platforms),
+            'window_start'       => now()->addDay()->startOfDay()->toDateString(),
+            'window_end'         => now()->addDays($this->daysAhead)->endOfDay()->toDateString(),
+            'days_ahead'         => $this->daysAhead,
+        ];
+    }
+
+    private function callPlannerLLM(AnthropicService $anthropic, array $ctx): array
+    {
+        $platformsList = implode(', ', $ctx['platforms']);
+
+        $system = <<<SYS
+You are the autonomous marketing planner for {$ctx['business_name']}.
+
+Plan the next {$ctx['days_ahead']} days of social content across these platforms: {$platformsList}.
+
+Business profile:
+- Goals: {$ctx['goals']}
+- Services: {$ctx['services']}
+- Audience: {$ctx['audience']}
+
+{$ctx['language_directive']}
+
+Constraints:
+- Mix post types: announcements, educational, behind-the-scenes, testimonials, CTAs.
+- Spread posts across the week — avoid clumping on one day.
+- One post per platform per day MAX.
+- Schedule at sensible local times (9am-9pm UTC+5 / Pakistan time).
+- For each post: write the FULL draft caption ready to publish. Include 5-10 hashtags.
+- Add a one-line rationale explaining why this post fits the goal.
+
+Output JSON only.
+SYS;
+
+        $resp = $anthropic->chat(
+            messages: [
+                ['role' => 'user', 'content' => "Plan the calendar from {$ctx['window_start']} to {$ctx['window_end']}."],
+            ],
+            model: 'claude-sonnet-4-6',
+            systemPrompt: $system,
+            maxTokens: 6000,
+            temperature: 0.7,
+            jsonSchema: [
+                'name'   => 'weekly_content_plan',
+                'schema' => [
+                    'type'       => 'object',
+                    'properties' => [
+                        'posts' => [
+                            'type'  => 'array',
+                            'items' => [
+                                'type'       => 'object',
+                                'properties' => [
+                                    'platform'      => ['type' => 'string'],
+                                    'scheduled_at'  => ['type' => 'string', 'description' => 'ISO 8601 UTC datetime'],
+                                    'content_type'  => ['type' => 'string', 'enum' => ['post', 'reel', 'story', 'carousel', 'thread', 'video']],
+                                    'title'         => ['type' => 'string'],
+                                    'draft_content' => ['type' => 'string'],
+                                    'hashtags'      => ['type' => 'array', 'items' => ['type' => 'string']],
+                                    'rationale'     => ['type' => 'string'],
+                                ],
+                                'required'             => ['platform', 'scheduled_at', 'draft_content'],
+                                'additionalProperties' => false,
+                            ],
+                        ],
+                    ],
+                    'required'             => ['posts'],
+                    'additionalProperties' => false,
+                ],
+            ],
+        );
+
+        return $resp;
+    }
+}

@@ -19,6 +19,7 @@ class Kernel extends ConsoleKernel
     protected $commands = [
         Commands\SupervisorTickCommand::class,
         Commands\SyncSkillsRegistryCommand::class,
+        Commands\PlanWeeklyCalendarCommand::class,
     ];
 
     protected function schedule(Schedule $schedule): void
@@ -36,6 +37,16 @@ class Kernel extends ConsoleKernel
         $schedule->command('skills:sync')
             ->hourly()
             ->withoutOverlapping();
+
+        // Weekly content calendar planner — Sunday 04:00 UTC (= 09:00 Pakistan time)
+        // Generates next 7 days of drafts per active business; each draft creates
+        // a TG approval card via the SendCalendarApprovalCardJob saved-hook.
+        $schedule->command('calendar:plan-weekly')
+            ->weeklyOn(0, '04:00')
+            ->withoutOverlapping(30)
+            ->onFailure(function () {
+                Log::error('calendar:plan-weekly failed');
+            });
 
         // Prune old workflow logs — daily at 2am
         $schedule->call(function () {
