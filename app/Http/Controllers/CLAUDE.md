@@ -43,7 +43,7 @@ Split `Route::prefix('api')` into three throttle groups:
 - `throttle:60,1` — all GET/polling endpoints
 - `throttle:10,1` — write/action endpoints (CRUD, approvals, settings)
 - `throttle:5,1` — heavy ops (GitHub import, social post dispatch)
-Outer `DashboardBasicAuth` middleware is unchanged. Throttle goes on inner groups only.
+Outer `auth` middleware (Laravel session) is applied to the entire `/dashboard` group. Throttle goes on inner groups only.
 
 ## top_failure_reason Aggregation Pattern
 ```php

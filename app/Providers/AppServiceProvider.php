@@ -78,10 +78,6 @@ class AppServiceProvider extends ServiceProvider
         if (app()->environment('production', 'staging')) {
             $required = [
                 'APP_KEY', 'DB_PASSWORD',
-                'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
-                'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET',
-                'TELEGRAM_ALLOWED_USERS', 'TELEGRAM_ADMIN_CHAT_ID',
-                'DASHBOARD_PASSWORD',
             ];
             foreach ($required as $key) {
                 $val = env($key, '');

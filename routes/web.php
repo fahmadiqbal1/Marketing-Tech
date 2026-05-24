@@ -4,8 +4,6 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PipelineActionController;
 use App\Http\Controllers\SettingsController;
-use App\Http\Middleware\Authenticate;
-use App\Http\Middleware\DashboardBasicAuth;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -104,7 +102,7 @@ Route::get('/health', function () {
     ], $healthy ? 200 : 503);
 });
 
-Route::prefix('dashboard')->middleware(DashboardBasicAuth::class)->group(function () {
+Route::prefix('dashboard')->middleware('auth')->group(function () {
     Route::get('/',           [DashboardController::class, 'overview']);
     Route::get('/workflows',  [DashboardController::class, 'workflows']);
     Route::get('/jobs',       [DashboardController::class, 'jobs']);
