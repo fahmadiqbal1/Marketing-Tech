@@ -19,7 +19,6 @@ class Kernel extends ConsoleKernel
     protected $commands = [
         Commands\SupervisorTickCommand::class,
         Commands\SyncSkillsRegistryCommand::class,
-        Commands\RegisterTelegramWebhookCommand::class,
     ];
 
     protected function schedule(Schedule $schedule): void

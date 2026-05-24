@@ -9,6 +9,7 @@ use App\Jobs\ProcessHiringRequest;
 use App\Services\AI\OpenAIService;
 use App\Services\Campaign\CampaignApprovalService;
 use App\Services\Hiring\HiringApprovalService;
+use App\Services\Telegram\ConversationalRouter;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -28,6 +29,7 @@ class TelegramBotService
         private readonly OpenAIService           $openai,
         private readonly CampaignApprovalService $approvalService,
         private readonly HiringApprovalService   $hiringApproval,
+        private readonly ConversationalRouter    $router,
     ) {
         // Defaults from global config — used when no business context is provided.
         // Tenant-aware callers should use withBot() / forBusiness() to bind a tenant.
@@ -268,23 +270,211 @@ class TelegramBotService
     {
         $this->sendTypingIndicator($chatId);
 
-        // ── Strategic evaluation (non-disruptive: disabled when flag is off) ──
+        // Strategic evaluation (non-disruptive: disabled when flag is off)
         $text = $this->applyStrategicLayer($text, $chatId, ['domain' => 'general']);
         if ($text === null) {
-            return; // StrategicAgent blocked in active mode
-        }
-
-        if ($this->isHiringIntent($text)) {
-            $this->dispatchHiringRequest($chatId, $text);
             return;
         }
 
-        $this->orchestrator->dispatchFromTelegram(
-            instruction: $text,
-            chatId:      $chatId,
-            userId:      $userId,
-            messageId:   $message['message_id'],
+        // Classify intent via ConversationalRouter (fast deterministic + LLM fallback)
+        $context = [
+            'business_name' => $this->businessId
+                ? optional(\App\Models\Business::find($this->businessId))->name
+                : null,
+        ];
+        $intent = $this->router->classify($text, $context);
+
+        Log::info('[TelegramBot] intent classified', [
+            'business_id' => $this->businessId,
+            'intent'      => $intent['intent'],
+            'confidence'  => $intent['confidence'],
+            'source'      => $intent['source'],
+        ]);
+
+        switch ($intent['intent']) {
+            case 'help':
+                $this->sendHelpMessage($chatId);
+                return;
+
+            case 'status':
+                $this->sendStatusReport($chatId);
+                return;
+
+            case 'list_pending':
+                $this->sendPendingApprovals($chatId);
+                return;
+
+            case 'approve':
+            case 'reject':
+                $ref = $intent['args']['reference'] ?? $intent['args']['calendar_id'] ?? null;
+                $this->handleApproveRejectByReference($intent['intent'], $ref, $chatId);
+                return;
+
+            case 'cancel_job':
+                $ref = $intent['args']['reference'] ?? $intent['args']['job_id'] ?? null;
+                $this->handleCancelByReference($ref, $chatId);
+                return;
+
+            case 'schedule_post':
+            case 'create_content':
+                // Fall through to the agent orchestrator with the original (or extracted) instruction.
+                $instruction = $intent['args']['instruction'] ?? $text;
+
+                if ($this->isHiringIntent($instruction)) {
+                    $this->dispatchHiringRequest($chatId, $instruction);
+                    return;
+                }
+                $this->orchestrator->dispatchFromTelegram(
+                    instruction: $instruction,
+                    chatId:      $chatId,
+                    userId:      $userId,
+                    messageId:   $message['message_id'],
+                );
+                return;
+
+            case 'unclear':
+            default:
+                $this->sendMessage(
+                    $chatId,
+                    "🤔 I didn't fully catch that. You can ask me to:\n"
+                    . "• *Draft a post about X for Friday*\n"
+                    . "• *What's pending approval?*\n"
+                    . "• *Status* — see what's running\n"
+                    . "• *Approve post 42* / *Reject 42*\n"
+                    . "• *Help* — full list\n\n"
+                    . "Or just describe what you'd like to do.",
+                    parseMode: 'Markdown',
+                );
+                return;
+        }
+    }
+
+    // ── Conversational action handlers ─────────────────────────────────────
+
+    private function sendHelpMessage(int $chatId): void
+    {
+        $this->sendMessage($chatId,
+            "*What I can do*\n\n"
+            . "📝 *Create content* — \"Draft an Instagram post about our new hydrafacial machine\"\n"
+            . "📅 *Schedule* — \"Post about hiring nurses on Friday at 9am\"\n"
+            . "✅ *Approve / Reject* — \"Approve post 42\" or tap the buttons on drafts\n"
+            . "📋 *Pending* — \"What's awaiting approval?\"\n"
+            . "📊 *Status* — \"What's running?\" — current jobs\n"
+            . "⛔ *Cancel* — \"Cancel job 12\"\n"
+            . "🎤 *Voice* — send me a voice note, I'll transcribe and act\n"
+            . "🖼 *Photos* — send a photo with a caption, I'll attach it to a post\n\n"
+            . "_Drafts always come back here for your approval before going live._",
+            parseMode: 'Markdown',
         );
+    }
+
+    private function sendStatusReport(int $chatId): void
+    {
+        $running = \App\Models\AgentJob::query()
+            ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
+            ->whereIn('status', ['pending', 'running'])
+            ->orderByDesc('created_at')
+            ->limit(8)
+            ->get(['id', 'agent_type', 'status', 'created_at']);
+
+        if ($running->isEmpty()) {
+            $this->sendMessage($chatId, "✅ Nothing running right now. Send me a task and I'll start.");
+            return;
+        }
+
+        $lines = ["*Currently running*\n"];
+        foreach ($running as $j) {
+            $emoji = $j->status === 'running' ? '🟢' : '⏳';
+            $lines[] = "{$emoji} #{$j->id} · {$j->agent_type} · {$j->status} · {$j->created_at->diffForHumans()}";
+        }
+
+        $this->sendMessage($chatId, implode("\n", $lines), parseMode: 'Markdown');
+    }
+
+    private function sendPendingApprovals(int $chatId): void
+    {
+        $pending = \App\Models\ContentCalendar::query()
+            ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
+            ->where('moderation_status', 'pending_approval')
+            ->orderBy('scheduled_at')
+            ->limit(10)
+            ->get(['id', 'platform', 'scheduled_at', 'caption']);
+
+        if ($pending->isEmpty()) {
+            $this->sendMessage($chatId, "📭 Nothing waiting for approval.");
+            return;
+        }
+
+        $lines = ["*Pending approval (" . $pending->count() . ")*\n"];
+        foreach ($pending as $p) {
+            $when = $p->scheduled_at?->format('D M j · H:i') ?? 'unscheduled';
+            $excerpt = \Illuminate\Support\Str::limit(strip_tags($p->caption ?? ''), 60);
+            $lines[] = "• #{$p->id} · {$p->platform} · {$when}\n   {$excerpt}";
+        }
+        $lines[] = "\n_Tap a draft via /inbox for inline approve/reject buttons (coming next)._";
+
+        $this->sendMessage($chatId, implode("\n", $lines), parseMode: 'Markdown');
+    }
+
+    private function handleApproveRejectByReference(string $intent, ?string $reference, int $chatId): void
+    {
+        if (! $reference) {
+            $this->sendMessage($chatId, "Which one? Say e.g. *Approve 42* or list */inbox* to see references.", parseMode: 'Markdown');
+            return;
+        }
+
+        // Extract first integer from the reference (handles "post 42", "#42", "42")
+        if (! preg_match('/(\d+)/', $reference, $m)) {
+            $this->sendMessage($chatId, "I couldn't find an ID in \"{$reference}\". Try a number like *Approve 42*.", parseMode: 'Markdown');
+            return;
+        }
+        $id = (int) $m[1];
+
+        $entry = \App\Models\ContentCalendar::query()
+            ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
+            ->find($id);
+
+        if (! $entry) {
+            $this->sendMessage($chatId, "No pending entry found with ID {$id}.");
+            return;
+        }
+
+        $entry->moderation_status = $intent === 'approve' ? 'approved' : 'rejected';
+        $entry->save();
+
+        $verb = $intent === 'approve' ? '✅ Approved' : '🚫 Rejected';
+        $when = $entry->scheduled_at?->format('D M j · H:i') ?? 'no schedule';
+        $this->sendMessage($chatId,
+            "{$verb} #{$id} · *{$entry->platform}* · {$when}.\n"
+            . ($intent === 'approve' ? "_It will publish at the scheduled time._" : "_It will not be published._"),
+            parseMode: 'Markdown',
+        );
+    }
+
+    private function handleCancelByReference(?string $reference, int $chatId): void
+    {
+        if (! $reference || ! preg_match('/(\d+)/', $reference, $m)) {
+            $this->sendMessage($chatId, "Which job? Try *Cancel 42* (the job ID).", parseMode: 'Markdown');
+            return;
+        }
+        $id = (int) $m[1];
+
+        $job = \App\Models\AgentJob::query()
+            ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
+            ->find($id);
+
+        if (! $job) {
+            $this->sendMessage($chatId, "No job found with ID {$id}.");
+            return;
+        }
+        if (! in_array($job->status, ['pending', 'running'], true)) {
+            $this->sendMessage($chatId, "Job #{$id} is already {$job->status} — nothing to cancel.");
+            return;
+        }
+
+        $job->status = 'cancelled';
+        $job->save();
+        $this->sendMessage($chatId, "⛔ Cancelled job #{$id} ({$job->agent_type}).");
     }
 
     /**
