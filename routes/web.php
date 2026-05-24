@@ -21,6 +21,13 @@ Route::post('/logout',  [AuthController::class, 'logout'])->name('logout');
 Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
 Route::post('/register',[AuthController::class, 'register']);
 
+// ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
+Route::middleware('auth')->group(function () {
+    Route::get ('/onboarding',          [\App\Http\Controllers\OnboardingController::class, 'show'])->name('onboarding');
+    Route::get ('/onboarding/state',    [\App\Http\Controllers\OnboardingController::class, 'state']);
+    Route::post('/onboarding/complete', [\App\Http\Controllers\OnboardingController::class, 'complete']);
+});
+
 Route::get('/health', function () {
     $checks  = [];
     $healthy = true;
@@ -102,7 +109,7 @@ Route::get('/health', function () {
     ], $healthy ? 200 : 503);
 });
 
-Route::prefix('dashboard')->middleware('auth')->group(function () {
+Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
     Route::get('/',           [DashboardController::class, 'overview']);
     Route::get('/workflows',  [DashboardController::class, 'workflows']);
     Route::get('/jobs',       [DashboardController::class, 'jobs']);

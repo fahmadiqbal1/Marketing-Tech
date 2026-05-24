@@ -77,6 +77,7 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect('/dashboard');
+        // New tenants land on the onboarding wizard.
+        return redirect('/onboarding');
     }
 }

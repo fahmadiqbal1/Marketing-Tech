@@ -21,4 +21,9 @@ class Business extends Model
     {
         return $this->hasMany(User::class);
     }
+
+    public function socialAccounts(): HasMany
+    {
+        return $this->hasMany(SocialAccount::class)->withoutGlobalScopes();
+    }
 }
