@@ -16,11 +16,13 @@ class IngestMcpServerCapabilities implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int    $tries   = 2;
-    public int    $timeout = 120;
-    public string $queue   = 'low';
+    public int $tries   = 2;
+    public int $timeout = 120;
 
-    public function __construct(private readonly string $serverId) {}
+    public function __construct(private readonly string $serverId)
+    {
+        $this->onQueue('low');
+    }
 
     public function handle(): void
     {

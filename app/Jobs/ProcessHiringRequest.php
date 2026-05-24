@@ -27,15 +27,16 @@ class ProcessHiringRequest implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public string $queue   = 'agents';
-    public int    $tries   = 2;
-    public int    $timeout = 180;
-    public array  $backoff = [30, 60];
+    public int   $tries   = 2;
+    public int   $timeout = 180;
+    public array $backoff = [30, 60];
 
     public function __construct(
         private readonly int    $chatId,
         private readonly string $instruction,
-    ) {}
+    ) {
+        $this->onQueue('agents');
+    }
 
     public function handle(AIRouter $ai, TelegramBotService $telegram): void
     {

@@ -16,11 +16,13 @@ class IngestAiPlatformCapabilities implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int    $tries   = 2;
-    public int    $timeout = 60;
-    public string $queue   = 'low';
+    public int $tries   = 2;
+    public int $timeout = 60;
 
-    public function __construct(private readonly string $platformId) {}
+    public function __construct(private readonly string $platformId)
+    {
+        $this->onQueue('low');
+    }
 
     public function handle(): void
     {

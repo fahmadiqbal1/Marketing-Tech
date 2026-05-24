@@ -32,17 +32,18 @@ class ProcessCampaignRequest implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public string $queue   = 'agents';
-    public int    $tries   = 2;
-    public int    $timeout = 300;
-    public array  $backoff = [30, 60];
+    public int   $tries   = 2;
+    public int   $timeout = 300;
+    public array $backoff = [30, 60];
 
     public function __construct(
         private readonly int     $chatId,
         private readonly string  $instruction,
         private readonly ?string $mediaKey,     // MinIO key or null
         private readonly string  $mediaType,    // 'image' | 'video' | 'none'
-    ) {}
+    ) {
+        $this->onQueue('agents');
+    }
 
     public function handle(
         CampaignIntentAnalyzer   $analyzer,

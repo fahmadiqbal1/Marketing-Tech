@@ -17,14 +17,18 @@ class EvaluateSocialAccount implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int    $tries   = 2;
-    public int    $timeout = 90;
-    public string $queue   = 'social';
+    public int $tries   = 2;
+    public int $timeout = 90;
 
     public function __construct(
         private readonly string $accountId,
         private readonly string $platform,
-    ) {}
+    ) {
+        // Per CLAUDE.md: declaring $queue as a property conflicts with the
+        // Queueable trait under PHP 8.4 strict trait composition checks.
+        // Use onQueue() at construction time instead.
+        $this->onQueue('social');
+    }
 
     public function handle(AIRouter $ai, SocialPlatformService $socialService): void
     {
