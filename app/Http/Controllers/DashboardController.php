@@ -1616,6 +1616,8 @@ class DashboardController extends Controller
             'youtube'   => 'https://console.cloud.google.com/',
         ];
 
+        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+
         $result = [];
         foreach ($platforms as $platform => $keys) {
             $clientId     = $this->credentials->retrieve($keys['id_key']) ?? '';
@@ -1623,8 +1625,13 @@ class DashboardController extends Controller
             $hasValue     = ! empty($clientId) && ! str_contains($clientId, 'CHANGE_ME')
                          && ! empty($clientSecret) && ! str_contains($clientSecret, 'CHANGE_ME');
 
-            // Determine 4-state status from api_credentials DB row
-            $credRow = \App\Models\ApiCredential::where('env_key', $keys['id_key'])->first();
+            // Status comes from the row that's *actually* providing the value:
+            // tenant override if present, else platform default.
+            $source  = $this->credentials->source($keys['id_key']);
+            $credRow = \App\Models\ApiCredential::forBusiness($source === 'business' ? $businessId : null)
+                ->where('env_key', $keys['id_key'])
+                ->first();
+
             $status  = match (true) {
                 ! $hasValue                                      => 'not_configured',
                 $credRow?->is_valid && $credRow?->validated_at  => 'verified',
@@ -1638,6 +1645,7 @@ class DashboardController extends Controller
                 'client_secret'   => $hasValue ? str_repeat('*', 16) : '',
                 'is_configured'   => $hasValue,
                 'status'          => $status,
+                'source'          => $source,  // 'business' | 'platform' | 'env' | 'missing'
                 'validated_at'    => $credRow?->validated_at?->toIso8601String(),
                 'last_test_error' => null,
                 'callback_url'    => "{$callbackBase}/{$platform}/callback",

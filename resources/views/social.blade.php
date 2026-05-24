@@ -89,6 +89,10 @@
                                             <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
                                             Verification failed
                                         </span>
+                                        {{-- Source badge: tells the user where the credential is coming from --}}
+                                        <span x-show="cred.source === 'business'" class="bg-violet-500/20 text-violet-300 px-2 py-0.5 rounded text-xs" title="Your business has its own credentials for this platform.">Your override</span>
+                                        <span x-show="cred.source === 'platform'" class="bg-slate-700 text-slate-300 px-2 py-0.5 rounded text-xs" title="Using the platform-default credentials. Save to override.">Platform default</span>
+                                        <span x-show="cred.source === 'env'" class="bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded text-xs" title="Falling back to an environment variable. Save here to move into the DB.">Env fallback</span>
                                     </div>
                                     <div x-show="cred.last_test_error" class="text-xs text-red-400 mt-1">Error: <span x-text="cred.last_test_error"></span></div>
                                 </div>

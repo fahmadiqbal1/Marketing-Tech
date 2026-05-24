@@ -3,31 +3,57 @@
 namespace App\Services;
 
 use App\Models\ApiCredential;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Manages API credentials in the database instead of .env.
- * Uses a 5-minute cache to avoid a DB hit on every agent step.
+ * Multi-tenant API credential storage.
+ *
+ * Lookup precedence in retrieve($envKey, $businessId):
+ *   1. business-specific override (business_id = $businessId)
+ *   2. platform default (business_id IS NULL)
+ *   3. env($envKey)
+ *
+ * Cache key includes business_id so tenant lookups don't collide.
  */
 class ApiCredentialService
 {
     private const CACHE_TTL = 300; // 5 minutes
 
-    private static function cacheKey(string $envKey): string
+    private static function cacheKey(string $envKey, ?string $businessId): string
     {
-        return 'api_cred:' . $envKey;
+        return 'api_cred:' . ($businessId ?? 'platform') . ':' . $envKey;
     }
 
     /**
-     * Store an API key securely (encrypted) in the database.
-     * Immediately invalidates the cache for that key.
+     * Resolve the business_id to use when one isn't passed explicitly.
+     * Uses the authenticated user's business if available, else null (platform).
      */
-    public function store(string $provider, string $envKey, string $plainValue): void
+    private function currentBusinessId(): ?string
     {
+        if (Auth::check() && Auth::user()->business_id) {
+            return Auth::user()->business_id;
+        }
+        return null;
+    }
+
+    /**
+     * Store an API key (encrypted).
+     * Default $businessId behavior:
+     *   - 'auto' (default): uses the authenticated user's business (null if unauthed).
+     *   - null: explicitly platform-default.
+     *   - uuid string: that specific business.
+     */
+    public function store(string $provider, string $envKey, string $plainValue, string|null $businessId = 'auto'): void
+    {
+        if ($businessId === 'auto') {
+            $businessId = $this->currentBusinessId();
+        }
+
         ApiCredential::updateOrCreate(
-            ['provider' => $provider, 'env_key' => $envKey],
+            ['business_id' => $businessId, 'provider' => $provider, 'env_key' => $envKey],
             [
                 'encrypted_value' => Crypt::encryptString($plainValue),
                 'is_valid'        => true,
@@ -35,56 +61,129 @@ class ApiCredentialService
             ]
         );
 
-        Cache::forget(self::cacheKey($envKey));
+        Cache::forget(self::cacheKey($envKey, $businessId));
     }
 
     /**
-     * Retrieve a plain-text API key.
-     * Order: DB (cached 5min) → env() fallback.
+     * Retrieve a plain-text API key with tenant override + platform fallback + env fallback.
+     * Pass $businessId = null to look up only the platform default.
+     * Pass $businessId = 'auto' (default) to use the authenticated user's business.
      */
-    public function retrieve(string $envKey): ?string
+    public function retrieve(string $envKey, string|null $businessId = 'auto'): ?string
     {
-        return Cache::remember(self::cacheKey($envKey), self::CACHE_TTL, function () use ($envKey) {
-            try {
-                $credential = ApiCredential::where('env_key', $envKey)
-                    ->where('is_valid', true)
-                    ->first();
+        if ($businessId === 'auto') {
+            $businessId = $this->currentBusinessId();
+        }
 
-                if ($credential) {
-                    return Crypt::decryptString($credential->encrypted_value);
-                }
-            } catch (\Throwable $e) {
-                Log::warning("[ApiCredentialService] Failed to decrypt credential for {$envKey}: " . $e->getMessage());
+        // Try business override first
+        if ($businessId !== null) {
+            $businessValue = Cache::remember(
+                self::cacheKey($envKey, $businessId),
+                self::CACHE_TTL,
+                fn () => $this->lookupInDb($envKey, $businessId)
+            );
+            if ($businessValue !== null) {
+                return $businessValue;
             }
+        }
 
-            // Fall back to environment variable
-            return env($envKey) ?: null;
-        });
+        // Fall back to platform default
+        $platformValue = Cache::remember(
+            self::cacheKey($envKey, null),
+            self::CACHE_TTL,
+            fn () => $this->lookupInDb($envKey, null)
+        );
+        if ($platformValue !== null) {
+            return $platformValue;
+        }
+
+        // Final fallback: environment variable
+        return env($envKey) ?: null;
+    }
+
+    private function lookupInDb(string $envKey, ?string $businessId): ?string
+    {
+        try {
+            $credential = ApiCredential::forBusiness($businessId)
+                ->where('env_key', $envKey)
+                ->where('is_valid', true)
+                ->first();
+
+            if ($credential) {
+                return Crypt::decryptString($credential->encrypted_value);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("[ApiCredentialService] decrypt failed for {$envKey} (business={$businessId}): " . $e->getMessage());
+        }
+
+        return null;
     }
 
     /**
-     * Mark a credential as invalid (e.g. after an API call returns 401).
+     * Whether the requested credential exists (considering override + platform + env).
      */
-    public function invalidate(string $envKey): void
+    public function exists(string $envKey, string|null $businessId = 'auto'): bool
     {
-        ApiCredential::where('env_key', $envKey)->update(['is_valid' => false]);
-        Cache::forget(self::cacheKey($envKey));
+        return ! empty($this->retrieve($envKey, $businessId));
     }
 
     /**
-     * Check whether a credential exists (in DB or env).
+     * Where the value comes from: 'business' | 'platform' | 'env' | 'missing'.
+     * Useful for the settings UI ("Using platform default — override?").
      */
-    public function exists(string $envKey): bool
+    public function source(string $envKey, string|null $businessId = 'auto'): string
     {
-        return ! empty($this->retrieve($envKey));
+        if ($businessId === 'auto') {
+            $businessId = $this->currentBusinessId();
+        }
+
+        if ($businessId !== null && $this->lookupInDb($envKey, $businessId) !== null) {
+            return 'business';
+        }
+        if ($this->lookupInDb($envKey, null) !== null) {
+            return 'platform';
+        }
+        if (env($envKey)) {
+            return 'env';
+        }
+        return 'missing';
     }
 
     /**
-     * List all stored providers and their key names (values masked).
+     * Mark a credential invalid (e.g. after a 401 from the platform API).
      */
-    public function list(): array
+    public function invalidate(string $envKey, ?string $businessId = null): void
     {
-        return ApiCredential::all(['provider', 'env_key', 'is_valid', 'validated_at', 'updated_at'])
+        ApiCredential::forBusiness($businessId)
+            ->where('env_key', $envKey)
+            ->update(['is_valid' => false]);
+        Cache::forget(self::cacheKey($envKey, $businessId));
+    }
+
+    /**
+     * Remove a credential entirely. Use when a user wants to drop their
+     * business override and fall back to the platform default.
+     */
+    public function forget(string $envKey, ?string $businessId = null): void
+    {
+        ApiCredential::forBusiness($businessId)
+            ->where('env_key', $envKey)
+            ->delete();
+        Cache::forget(self::cacheKey($envKey, $businessId));
+    }
+
+    /**
+     * List stored credentials (values masked).
+     * Pass $businessId = null to list platform defaults only.
+     */
+    public function list(string|null $businessId = 'auto'): array
+    {
+        if ($businessId === 'auto') {
+            $businessId = $this->currentBusinessId();
+        }
+
+        return ApiCredential::forBusiness($businessId)
+            ->get(['provider', 'env_key', 'business_id', 'is_valid', 'validated_at', 'updated_at'])
             ->toArray();
     }
 }
