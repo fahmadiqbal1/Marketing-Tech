@@ -1816,7 +1816,10 @@ class DashboardController extends Controller
                 'facebook'  => $this->verifyMetaAppCredentials($clientId, $clientSecret),
                 'linkedin'  => $this->verifyLinkedInAppCredentials($clientId, $clientSecret),
                 'tiktok'    => $this->verifyTikTokAppCredentials($clientId, $clientSecret),
-                'youtube'   => [false, null, 'YouTube credentials verified after OAuth connect flow.'],
+                // Google doesn't expose a pre-OAuth credential check (no client_credentials
+                // grant for Google OAuth 2.0). The only honest verification is the actual
+                // OAuth handshake. Accept format-valid credentials and let Connect prove them.
+                'youtube'   => $this->verifyYouTubeCredentialsFormat($clientId, $clientSecret),
                 default     => [false, null, 'Unknown platform'],
             };
         } catch (\Throwable $e) {
@@ -1916,6 +1919,28 @@ class DashboardController extends Controller
         }
 
         return [false, null, 'TikTok: ' . ($response->json('data.description') ?? $response->status())];
+    }
+
+    /**
+     * Google's OAuth 2.0 server doesn't accept client_credentials grant for
+     * checking a YouTube/Google API client — the only real verification is
+     * the user-consent OAuth flow itself. So here we just sanity-check the
+     * format of the supplied client_id + secret and let Connect prove them.
+     *
+     * Expected formats:
+     *   client_id     ends with ".apps.googleusercontent.com"
+     *   client_secret starts with "GOCSPX-" (current format as of 2024+)
+     */
+    private function verifyYouTubeCredentialsFormat(string $clientId, string $clientSecret): array
+    {
+        if (! str_ends_with($clientId, '.apps.googleusercontent.com')) {
+            return [false, null, "YouTube: Client ID should end with .apps.googleusercontent.com (got '" . mb_substr($clientId, -40) . "')"];
+        }
+        if (mb_strlen($clientSecret) < 20) {
+            return [false, null, 'YouTube: Client Secret looks too short — re-copy from Google Cloud Console.'];
+        }
+        // Don't reject on GOCSPX- prefix (older long-lived secrets don't have it).
+        return [true, 'YouTube App (verify via Connect)', null];
     }
 
     public function apiTestSocialAccount(string $id): JsonResponse
