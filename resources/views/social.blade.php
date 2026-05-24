@@ -79,9 +79,15 @@
                                             <span x-show="!cred.saving">Save & Verify</span>
                                             <span x-show="cred.saving">Verifying…</span>
                                         </button>
-                                        <span x-show="cred.status === 'verified'" class="flex items-center gap-1 bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded text-xs">
+                                        {{-- GREEN only when an actual OAuth-connected, health-checked account exists --}}
+                                        <span x-show="cred.status === 'live'" class="flex items-center gap-1 bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded text-xs">
                                             <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
-                                            Verified<span x-show="cred.platform_user" x-text="' — ' + cred.platform_user"></span>
+                                            Live<span x-show="cred.connected_handle" x-text="' — @' + cred.connected_handle"></span>
+                                        </span>
+                                        {{-- AMBER: credentials verified but no account connected yet --}}
+                                        <span x-show="cred.status === 'awaiting_connect'" class="bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded text-xs"
+                                              title="Credentials are valid. Go to the Connect tab and click Connect to OAuth-link an account.">
+                                            Credentials OK — click Connect →
                                         </span>
                                         <span x-show="cred.status === 'saved'" class="bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded text-xs">Saved — not verified</span>
                                         <span x-show="cred.status === 'not_configured'" class="bg-slate-700 text-slate-400 px-2 py-0.5 rounded text-xs">Not configured</span>

@@ -1625,31 +1625,47 @@ class DashboardController extends Controller
             $hasValue     = ! empty($clientId) && ! str_contains($clientId, 'CHANGE_ME')
                          && ! empty($clientSecret) && ! str_contains($clientSecret, 'CHANGE_ME');
 
-            // Status comes from the row that's *actually* providing the value:
-            // tenant override if present, else platform default.
             $source  = $this->credentials->source($keys['id_key']);
             $credRow = \App\Models\ApiCredential::forBusiness($source === 'business' ? $businessId : null)
                 ->where('env_key', $keys['id_key'])
                 ->first();
 
-            $status  = match (true) {
-                ! $hasValue                                      => 'not_configured',
-                $credRow?->is_valid && $credRow?->validated_at  => 'verified',
-                $hasValue                                        => 'saved',
-                default                                          => 'not_configured',
+            // End-to-end status: only "live" when an actual OAuth-connected,
+            // health-checked SocialAccount exists for THIS business.
+            // verified credentials alone (without a connected account) =
+            // 'awaiting_connect' (amber, not green) per the "no fake green" rule.
+            $liveAccount = \App\Models\SocialAccount::withoutGlobalScopes()
+                ->where('business_id', $businessId)
+                ->where('platform', $platform)
+                ->where('is_connected', true)
+                ->where(function ($q) {
+                    // connection_healthy is nullable; null = not tested yet (treat as OK
+                    // until CheckAllSocialAccountHealth runs), false = explicitly bad.
+                    $q->whereNull('connection_healthy')->orWhere('connection_healthy', true);
+                })
+                ->first();
+
+            $status = match (true) {
+                ! $hasValue                              => 'not_configured',
+                $liveAccount !== null                    => 'live',                 // GREEN — end-to-end working
+                $credRow?->is_valid && $credRow?->validated_at => 'awaiting_connect', // AMBER — creds OK, not connected
+                $hasValue                                => 'saved',                // AMBER — creds saved, not verified
+                default                                  => 'not_configured',
             };
 
             $result[] = [
-                'platform'        => $platform,
-                'client_id'       => $hasValue ? substr($clientId, 0, 8) . str_repeat('*', max(0, strlen($clientId) - 8)) : '',
-                'client_secret'   => $hasValue ? str_repeat('*', 16) : '',
-                'is_configured'   => $hasValue,
-                'status'          => $status,
-                'source'          => $source,  // 'business' | 'platform' | 'env' | 'missing'
-                'validated_at'    => $credRow?->validated_at?->toIso8601String(),
-                'last_test_error' => null,
-                'callback_url'    => "{$callbackBase}/{$platform}/callback",
-                'setup_guide'     => $setupGuides[$platform] ?? '#',
+                'platform'         => $platform,
+                'client_id'        => $hasValue ? substr($clientId, 0, 8) . str_repeat('*', max(0, strlen($clientId) - 8)) : '',
+                'client_secret'    => $hasValue ? str_repeat('*', 16) : '',
+                'is_configured'    => $hasValue,
+                'is_connected'     => $liveAccount !== null,
+                'connected_handle' => $liveAccount?->handle,
+                'status'           => $status,
+                'source'           => $source,
+                'validated_at'     => $credRow?->validated_at?->toIso8601String(),
+                'last_test_error'  => null,
+                'callback_url'     => "{$callbackBase}/{$platform}/callback",
+                'setup_guide'      => $setupGuides[$platform] ?? '#',
             ];
         }
 
@@ -1741,7 +1757,11 @@ class DashboardController extends Controller
 
         return response()->json([
             'verified'      => true,
-            'status'        => 'verified',
+            // 'awaiting_connect' is the honest post-verify state: credentials
+            // recognized by the platform, but no OAuth-connected account yet.
+            // Only the apiSocialCredentials response promotes this to 'live'
+            // once a healthy SocialAccount row exists for the business.
+            'status'        => 'awaiting_connect',
             'platform'      => $platform,
             'platform_user' => $platformUser,
             'tested_at'     => now()->toIso8601String(),
