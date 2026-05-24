@@ -13,41 +13,44 @@ return [
         'dry_run'           => env('SOCIAL_DRY_RUN', false),
     ],
 
+    // OAuth callback URLs default to canonical /oauth/{platform}/callback under APP_URL.
+    // Override via SOCIAL_*_REDIRECT_URI env vars only when you need a different host.
+
     'instagram' => [
         'client_id'     => env('SOCIAL_INSTAGRAM_CLIENT_ID'),
         'client_secret' => env('SOCIAL_INSTAGRAM_CLIENT_SECRET'),
-        'redirect_uri'  => env('SOCIAL_INSTAGRAM_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_INSTAGRAM_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/instagram/callback'),
     ],
 
     'twitter' => [
         'client_id'     => env('SOCIAL_TWITTER_CLIENT_ID'),
         'client_secret' => env('SOCIAL_TWITTER_CLIENT_SECRET'),
         'bearer_token'  => env('SOCIAL_TWITTER_BEARER_TOKEN'),
-        'redirect_uri'  => env('SOCIAL_TWITTER_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_TWITTER_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/twitter/callback'),
     ],
 
     'linkedin' => [
         'client_id'     => env('SOCIAL_LINKEDIN_CLIENT_ID'),
         'client_secret' => env('SOCIAL_LINKEDIN_CLIENT_SECRET'),
-        'redirect_uri'  => env('SOCIAL_LINKEDIN_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_LINKEDIN_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/linkedin/callback'),
     ],
 
     'facebook' => [
         'client_id'     => env('SOCIAL_FACEBOOK_CLIENT_ID'),
         'client_secret' => env('SOCIAL_FACEBOOK_CLIENT_SECRET'),
-        'redirect_uri'  => env('SOCIAL_FACEBOOK_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_FACEBOOK_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/facebook/callback'),
     ],
 
     'tiktok' => [
         'client_key'    => env('SOCIAL_TIKTOK_CLIENT_KEY'),
         'client_secret' => env('SOCIAL_TIKTOK_CLIENT_SECRET'),
-        'redirect_uri'  => env('SOCIAL_TIKTOK_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_TIKTOK_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/tiktok/callback'),
     ],
 
     'youtube' => [
         'client_id'     => env('SOCIAL_YOUTUBE_CLIENT_ID'),
         'client_secret' => env('SOCIAL_YOUTUBE_CLIENT_SECRET'),
-        'redirect_uri'  => env('SOCIAL_YOUTUBE_REDIRECT_URI'),
+        'redirect_uri'  => env('SOCIAL_YOUTUBE_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/youtube/callback'),
     ],
 
 ];

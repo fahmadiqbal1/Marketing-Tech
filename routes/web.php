@@ -28,6 +28,23 @@ Route::middleware('auth')->group(function () {
     Route::post('/onboarding/complete', [\App\Http\Controllers\OnboardingController::class, 'complete']);
 });
 
+// ── Social OAuth — canonical short URLs (matches what the dashboard tells users
+// to paste into the platform dev portals). Auth required, NOT EnsureOnboarded.
+Route::middleware('auth')->group(function () {
+    Route::get('/oauth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
+    Route::get('/oauth/instagram/callback',  [DashboardController::class, 'socialInstagramCallback']);
+    Route::get('/oauth/twitter/redirect',    [DashboardController::class, 'socialTwitterRedirect']);
+    Route::get('/oauth/twitter/callback',    [DashboardController::class, 'socialTwitterCallback']);
+    Route::get('/oauth/linkedin/redirect',   [DashboardController::class, 'socialLinkedInRedirect']);
+    Route::get('/oauth/linkedin/callback',   [DashboardController::class, 'socialLinkedInCallback']);
+    Route::get('/oauth/facebook/redirect',   [DashboardController::class, 'socialFacebookRedirect']);
+    Route::get('/oauth/facebook/callback',   [DashboardController::class, 'socialFacebookCallback']);
+    Route::get('/oauth/tiktok/redirect',     [DashboardController::class, 'socialTikTokRedirect']);
+    Route::get('/oauth/tiktok/callback',     [DashboardController::class, 'socialTikTokCallback']);
+    Route::get('/oauth/youtube/redirect',    [DashboardController::class, 'socialYouTubeRedirect']);
+    Route::get('/oauth/youtube/callback',    [DashboardController::class, 'socialYouTubeCallback']);
+});
+
 Route::get('/health', function () {
     $checks  = [];
     $healthy = true;

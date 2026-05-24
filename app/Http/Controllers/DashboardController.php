@@ -1789,7 +1789,18 @@ class DashboardController extends Controller
             return [true, 'LinkedIn App', null];
         }
 
-        return [false, null, 'LinkedIn: ' . ($response->json('error_description') ?? $response->status())];
+        // LinkedIn quirk: standard apps can't use the client_credentials grant
+        // (reserved for partner integrations). This specific error means LinkedIn
+        // recognized the credentials and just rejected the grant type — the
+        // creds are valid for the standard 3-legged OAuth flow which is what
+        // we actually use. Treat it as success.
+        $errorDesc = (string) ($response->json('error_description') ?? '');
+        if (stripos($errorDesc, 'not allowed to create application tokens') !== false
+         || stripos($errorDesc, 'unauthorized_client') !== false) {
+            return [true, 'LinkedIn App (creds OK — connect via OAuth)', null];
+        }
+
+        return [false, null, 'LinkedIn: ' . ($errorDesc ?: $response->status())];
     }
 
     private function verifyTikTokAppCredentials(string $clientKey, string $clientSecret): array
