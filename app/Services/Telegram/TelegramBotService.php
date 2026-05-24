@@ -243,30 +243,49 @@ class TelegramBotService
     private function handleFileUpload(array $message, int $chatId, int $userId): void
     {
         $this->sendTypingIndicator($chatId);
-        $this->sendMessage($chatId, '📥 File received. Downloading and queuing for processing...');
 
+        // Pick the file: document, video, or largest photo variant
         $file = $message['document'] ?? null;
-        if (! $file && ! empty($message['photo'])) {
-            // Telegram sends multiple photo sizes; take the largest
-            $file = end($message['photo']);
+        $kind = 'document';
+        if (! $file && ! empty($message['video'])) {
+            $file = $message['video'];
+            $kind = 'video';
         }
-
+        if (! $file && ! empty($message['photo'])) {
+            $file = end($message['photo']);
+            $kind = 'photo';
+        }
         if (! $file) {
             return;
         }
 
         $fileId   = $file['file_id'];
-        $fileName = $file['file_name'] ?? "upload_{$fileId}";
-        $mimeType = $file['mime_type'] ?? 'application/octet-stream';
+        $fileName = $file['file_name'] ?? "telegram_{$kind}_" . substr($fileId, -10);
+        $mimeType = $file['mime_type'] ?? ($kind === 'photo' ? 'image/jpeg' : ($kind === 'video' ? 'video/mp4' : 'application/octet-stream'));
+        $caption  = $message['caption'] ?? null;
+        $sizeKb   = isset($file['file_size']) ? round($file['file_size'] / 1024, 1) : null;
 
-        // Download from Telegram and pass to media agent
-        $this->orchestrator->handleFileUpload(
+        // Download from Telegram and hand to the media pipeline (creates a MediaAsset
+        // row under the current business, runs ClamAV + thumbnailing + OCR as configured).
+        $job = $this->orchestrator->handleFileUpload(
             chatId:   $chatId,
             userId:   $userId,
             fileId:   $fileId,
             fileName: $fileName,
             mimeType: $mimeType,
-            caption:  $message['caption'] ?? null,
+            caption:  $caption,
+            businessId: $this->businessId,
+        );
+
+        $sizeNote = $sizeKb !== null ? " ({$sizeKb} KB)" : '';
+        $captionNote = $caption ? "\n_Caption:_ " . \Illuminate\Support\Str::limit($caption, 200) : '';
+
+        $this->sendMessage(
+            $chatId,
+            "📥 *Got your {$kind}*{$sizeNote}.\n"
+            . "Processing now (virus scan + thumbnail + storage). Job #{$job->id}.{$captionNote}\n\n"
+            . "_To attach this to a draft, just send me the post idea — I'll use the latest media you've uploaded._",
+            parseMode: 'Markdown',
         );
     }
 
@@ -336,6 +355,7 @@ class TelegramBotService
                     chatId:      $chatId,
                     userId:      $userId,
                     messageId:   $message['message_id'],
+                    businessId:  $this->businessId,
                 );
                 return;
 

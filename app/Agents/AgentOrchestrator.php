@@ -34,6 +34,7 @@ class AgentOrchestrator
         string $instruction,
         int    $chatId,
         int    $userId,
+        ?string $businessId = null,
     ): AgentJob {
         $agentClass = $this->agentMap[$agentType] ?? null;
 
@@ -43,6 +44,7 @@ class AgentOrchestrator
 
         $job = AgentJob::create([
             'id'                => (string) Str::uuid(),
+            'business_id'       => $businessId,
             'agent_type'        => $agentType,
             'agent_class'       => $agentClass,
             'instruction'       => $instruction,
@@ -74,11 +76,13 @@ class AgentOrchestrator
         int    $chatId,
         int    $userId,
         ?int   $messageId,
+        ?string $businessId = null,
     ): AgentJob {
         $agentType = $this->classifyInstruction($instruction);
 
         Log::info("Auto-routed instruction", [
             'agent'       => $agentType,
+            'business_id' => $businessId,
             'instruction' => Str::limit($instruction, 100),
         ]);
 
@@ -87,6 +91,7 @@ class AgentOrchestrator
             instruction: $instruction,
             chatId:      $chatId,
             userId:      $userId,
+            businessId:  $businessId,
         );
     }
 
@@ -192,6 +197,7 @@ class AgentOrchestrator
         string $fileName,
         string $mimeType,
         ?string $caption,
+        ?string $businessId = null,
     ): AgentJob {
         $instruction = $caption
             ? "Process uploaded file: {$fileName} (MIME: {$mimeType}). Instruction: {$caption}"
@@ -202,6 +208,7 @@ class AgentOrchestrator
             instruction: $instruction,
             chatId:      $chatId,
             userId:      $userId,
+            businessId:  $businessId,
         );
     }
 
