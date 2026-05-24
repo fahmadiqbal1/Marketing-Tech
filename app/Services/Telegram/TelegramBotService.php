@@ -520,10 +520,25 @@ class TelegramBotService
             $hashtags = "\n\n" . implode(' ', array_map(fn ($h) => '#' . ltrim($h, '#'), $entry->hashtags));
         }
 
+        // Compliance — surface high/medium issues prominently so the owner
+        // sees them BEFORE tapping ✅.
+        $complianceLine = '';
+        $compliance     = $entry->metadata['compliance'] ?? null;
+        if (is_array($compliance) && ($compliance['severity'] ?? 'none') !== 'none') {
+            $sev      = $compliance['severity'];
+            $emoji    = match ($sev) { 'high' => '🔴', 'medium' => '🟡', 'low' => '🔵', default => '' };
+            $count    = count($compliance['issues'] ?? []);
+            $previews = collect($compliance['issues'] ?? [])
+                ->take(3)
+                ->map(fn ($i) => '• ' . ($i['why'] ?? ($i['matched'] ?? 'flagged')))
+                ->implode("\n");
+            $complianceLine = "\n\n{$emoji} *Compliance: {$sev}* ({$count} issue" . ($count > 1 ? 's' : '') . ")\n{$previews}";
+        }
+
         $text = "📝 *Draft for approval*\n"
               . "*Platform:* `{$entry->platform}`  ·  *When:* {$when}\n"
               . "*Ref:* `" . substr($entry->id, 0, 8) . "`\n\n"
-              . $caption . $hashtags;
+              . $caption . $hashtags . $complianceLine;
 
         $keyboard = [
             'inline_keyboard' => [

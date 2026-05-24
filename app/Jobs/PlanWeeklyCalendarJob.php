@@ -39,9 +39,10 @@ class PlanWeeklyCalendarJob implements ShouldQueue
     }
 
     public function handle(
-        AnthropicService    $anthropic,
-        BrandBrainService   $brandBrain,
-        LocalizationService $localization,
+        AnthropicService         $anthropic,
+        BrandBrainService        $brandBrain,
+        LocalizationService      $localization,
+        \App\Services\ComplianceFilterService $compliance,
     ): void {
         $business = Business::find($this->businessId);
         if (! $business || ! $business->is_active) {
@@ -95,14 +96,19 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         $createdCount = 0;
         foreach ($plan['posts'] as $post) {
             try {
-                $when = Carbon::parse($post['scheduled_at'] ?? now()->addDay()->setTime(10, 0));
+                $when    = Carbon::parse($post['scheduled_at'] ?? now()->addDay()->setTime(10, 0));
+                $caption = $post['draft_content'] ?? '';
+
+                // Compliance evaluation — surface results on the approval card.
+                $complianceResult = $compliance->evaluate($caption, $business, $post['platform']);
+
                 ContentCalendar::create([
                     'id'                 => (string) Str::uuid(),
                     'business_id'        => $business->id,
-                    'title'              => Str::limit($post['title'] ?? $post['draft_content'] ?? 'Untitled', 200),
+                    'title'              => Str::limit($post['title'] ?? $caption ?: 'Untitled', 200),
                     'platform'           => $post['platform'],
                     'content_type'       => $post['content_type'] ?? 'post',
-                    'draft_content'      => $post['draft_content'] ?? '',
+                    'draft_content'      => $caption,
                     'status'             => 'scheduled',
                     'moderation_status'  => 'pending_approval',
                     'scheduled_at'       => $when,
@@ -111,6 +117,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
                         'source'      => 'weekly_planner',
                         'planner_run' => now()->toIso8601String(),
                         'rationale'   => $post['rationale'] ?? null,
+                        'compliance'  => $complianceResult,
                     ],
                 ]);
                 $createdCount++;
