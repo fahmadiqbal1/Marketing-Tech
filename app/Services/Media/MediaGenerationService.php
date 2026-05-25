@@ -145,13 +145,27 @@ class MediaGenerationService
 
     /**
      * Generate a platform-sized ad creative image.
-     * Automatically picks the correct dimensions for the target platform.
+     * Prefers Replicate Flux 2 Pro when REPLICATE_API_TOKEN is configured
+     * (better quality + native aspect ratio support, ~$0.04/image vs DALL-E
+     * 3 HD's $0.08). Falls back to DALL-E 3 when only OpenAI is set.
      */
     public function generateAdCreative(string $prompt, string $platform = 'default'): array
     {
-        $size = self::PLATFORM_SIZES[strtolower($platform)] ?? self::PLATFORM_SIZES['default'];
+        $size           = self::PLATFORM_SIZES[strtolower($platform)] ?? self::PLATFORM_SIZES['default'];
+        $platformPrompt = "{$prompt}. Style: professional marketing creative for {$platform}. No text overlay.";
 
-        // DALL-E only supports specific sizes; map to nearest supported
+        if ($this->resolveReplicateKey() !== null) {
+            $aspect = match (true) {
+                str_starts_with($size, '1080x1080') => '1:1',
+                str_starts_with($size, '1200x627')  => '16:9', // closest Flux supports to LinkedIn
+                str_starts_with($size, '1080x1920') => '9:16',
+                str_starts_with($size, '1600x900')  => '16:9',
+                default                             => '1:1',
+            };
+            return $this->generateImageViaReplicate($platformPrompt, ['aspect_ratio' => $aspect]);
+        }
+
+        // DALL-E fallback
         $dalleSize = match (true) {
             str_starts_with($size, '1080x1080') => '1024x1024',
             str_starts_with($size, '1200x627')  => '1792x1024',
@@ -159,10 +173,97 @@ class MediaGenerationService
             str_starts_with($size, '1600x900')  => '1792x1024',
             default                             => '1024x1024',
         };
-
-        $platformPrompt = "{$prompt}. Style: professional marketing creative for {$platform}. No text overlay.";
-
         return $this->generateImage($platformPrompt, ['size' => $dalleSize]);
+    }
+
+    /**
+     * Generate an image via Replicate. Default model: black-forest-labs/flux-2-pro.
+     * Override with options.model. Returns same shape as generateImage().
+     *
+     * @return array{storage_key: string|null, prompt: string, size: string, source: string, success: bool}
+     */
+    public function generateImageViaReplicate(string $prompt, array $options = []): array
+    {
+        $apiKey = $this->resolveReplicateKey();
+        if ($apiKey === null) {
+            return [
+                'storage_key' => null,
+                'prompt'      => $prompt,
+                'size'        => 'n/a',
+                'source'      => 'no_key',
+                'success'     => false,
+                'error'       => 'REPLICATE_API_TOKEN not configured.',
+            ];
+        }
+
+        $model       = $options['model']        ?? 'black-forest-labs/flux-2-pro';
+        $aspectRatio = $options['aspect_ratio'] ?? '1:1';
+
+        try {
+            $resp = Http::withHeaders([
+                'Authorization' => "Bearer {$apiKey}",
+                'Content-Type'  => 'application/json',
+                'Prefer'        => 'wait=60',
+            ])->timeout(90)->post("https://api.replicate.com/v1/models/{$model}/predictions", [
+                'input' => array_merge([
+                    'prompt'        => $prompt,
+                    'aspect_ratio'  => $aspectRatio,
+                    'output_format' => 'png',
+                    'safety_tolerance' => 2,
+                ], $options['extra_input'] ?? []),
+            ]);
+
+            if ($resp->failed()) {
+                throw new \RuntimeException("Replicate create error ({$resp->status()}): " . $resp->body());
+            }
+
+            $prediction = $resp->json();
+            $status     = $prediction['status']  ?? 'unknown';
+            $imageUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
+
+            // Poll if not finished (Prefer:wait should catch most cases)
+            $pollUrl = $prediction['urls']['get'] ?? null;
+            $waited  = 0;
+            while ($pollUrl && in_array($status, ['starting', 'processing'], true) && $waited < 90) {
+                sleep(2); $waited += 2;
+                $poll = Http::withToken($apiKey)->timeout(15)->get($pollUrl);
+                if ($poll->failed()) break;
+                $prediction = $poll->json();
+                $status     = $prediction['status'] ?? 'unknown';
+                $imageUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
+            }
+
+            if ($status !== 'succeeded' || ! $imageUrl) {
+                throw new \RuntimeException("Replicate prediction failed: status={$status}");
+            }
+
+            $imageContent = Http::timeout(60)->get($imageUrl)->body();
+            $storageKey   = 'generated/' . Str::uuid() . '.png';
+
+            try {
+                Storage::disk('minio')->put($storageKey, $imageContent);
+            } catch (\Throwable) {
+                Storage::put($storageKey, $imageContent);
+            }
+
+            return [
+                'storage_key' => $storageKey,
+                'prompt'      => $prompt,
+                'size'        => $aspectRatio,
+                'source'      => 'replicate:' . $model,
+                'success'     => true,
+            ];
+        } catch (\Throwable $e) {
+            Log::error("[MediaGenerationService] generateImageViaReplicate failed: " . $e->getMessage());
+            return [
+                'storage_key' => null,
+                'prompt'      => $prompt,
+                'size'        => $aspectRatio,
+                'source'      => 'failed',
+                'success'     => false,
+                'error'       => $e->getMessage(),
+            ];
+        }
     }
 
     /**
