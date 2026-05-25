@@ -300,6 +300,55 @@
                     </div>
                 </div>
 
+                {{-- INBOX: all entries needing owner action, regardless of week. --}}
+                {{-- Visible whenever inboxEntries has anything. --}}
+                <template x-if="inboxEntries.length > 0">
+                    <div class="bg-slate-900/70 border border-amber-500/30 rounded-xl p-4">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-sm font-semibold text-amber-300 flex items-center gap-2">
+                                📥 Inbox
+                                <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 text-xs"
+                                      x-text="inboxEntries.length + ' ' + (inboxEntries.length === 1 ? 'entry' : 'entries')"></span>
+                            </h3>
+                            <button @click="loadInbox()" class="text-xs text-slate-400 hover:text-slate-200">Refresh</button>
+                        </div>
+                        <div class="space-y-2">
+                            <template x-for="e in inboxEntries" :key="e.id">
+                                <div class="flex items-start justify-between gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 transition-colors">
+                                    <div class="flex-1 min-w-0">
+                                        <div class="flex items-center gap-2 text-xs mb-1">
+                                            <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300" x-text="e.platform"></span>
+                                            <span class="px-2 py-0.5 rounded text-xs"
+                                                  :class="{
+                                                      'bg-amber-500/20 text-amber-400': e.moderation_status === 'pending',
+                                                      'bg-red-500/20 text-red-400': e.moderation_status === 'rejected',
+                                                      'bg-emerald-500/20 text-emerald-300': e.moderation_status === 'approved',
+                                                      'bg-slate-700 text-slate-300': e.moderation_status === 'auto_approved',
+                                                  }"
+                                                  x-text="e.moderation_status"></span>
+                                            <span class="text-slate-500"
+                                                  x-text="e.scheduled_at ? new Date(e.scheduled_at).toLocaleString() : 'unscheduled'"></span>
+                                            <span class="text-slate-600 font-mono" x-text="'#' + e.id.substring(0,8)"></span>
+                                        </div>
+                                        <p class="text-sm text-slate-200 truncate"
+                                           x-text="(e.draft_content || '_(empty draft)_').substring(0, 140)"></p>
+                                    </div>
+                                    <div class="flex flex-col gap-1 shrink-0">
+                                        <button @click="openEdit(e)"
+                                                class="px-3 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded">Open</button>
+                                        <template x-if="e.moderation_status === 'pending'">
+                                            <button @click="approveEntry(e.id); loadInbox()"
+                                                    class="px-3 py-1 text-xs bg-emerald-600 hover:bg-emerald-500 text-white rounded">✓ Approve</button>
+                                        </template>
+                                        <button @click="deleteEntry(e.id).then(() => loadInbox())"
+                                                class="px-3 py-1 text-xs bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded">Delete</button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
                 {{-- Skeleton calendar --}}
                 <template x-if="calendarLoading && entries.length === 0">
                     <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 animate-pulse">
@@ -861,6 +910,7 @@
 function calendarComponent() {
     return {
         entries: [],
+        inboxEntries: [],   // all non-finalised entries regardless of week
         weekStart: new Date(),
         weekDays: [],
         weekLabel: '',
@@ -932,6 +982,15 @@ function calendarComponent() {
             } finally {
                 this.calendarLoading = false;
             }
+            // Inbox loads independently so it shows entries outside the current week.
+            this.loadInbox();
+        },
+
+        async loadInbox() {
+            try {
+                const r = await apiGet('/dashboard/api/content-calendar?scope=inbox&per_page=50');
+                this.inboxEntries = r.data ?? [];
+            } catch(e) { /* silent */ }
         },
 
         entriesForDay(date) {

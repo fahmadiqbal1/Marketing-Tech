@@ -1304,7 +1304,17 @@ class DashboardController extends Controller
             $query->where('status', $status);
         }
 
-        if ($week = $request->get('week')) {
+        // 'scope=all' / 'scope=inbox' bypasses the week filter so the user can
+        // see every draft regardless of when it's scheduled. 'inbox' also limits
+        // to entries that still need owner action (pending or scheduled).
+        $scope = $request->get('scope');
+        if ($scope === 'inbox') {
+            $query->whereIn('moderation_status', ['pending', 'rejected'])
+                  ->orWhere(function ($q) {
+                      $q->whereIn('status', ['scheduled', 'draft'])
+                        ->whereIn('moderation_status', ['pending', 'approved']);
+                  });
+        } elseif ($scope !== 'all' && $week = $request->get('week')) {
             try {
                 $start = \Carbon\Carbon::parse($week)->startOfWeek();
                 $end   = $start->copy()->endOfWeek();
@@ -1354,16 +1364,21 @@ class DashboardController extends Controller
             ], 422);
         }
 
-        // Scheduling conflict check: no other non-failed entry within ±15 min on same platform
+        // Scheduling conflict check: only flag if a USEFUL post is in the window.
+        // Don't block on failed posts, rejected drafts, or empty placeholders that
+        // are still in the system (so old junk doesn't block fresh entries).
         if (! empty($validated['scheduled_at'])) {
             $time = \Carbon\Carbon::parse($validated['scheduled_at']);
             $conflict = ContentCalendar::where('platform', $validated['platform'])
-                ->where('status', '!=', 'failed')
+                ->whereNotIn('status', ['failed', 'draft'])
+                ->whereNotIn('moderation_status', ['rejected'])
+                ->whereNotNull('draft_content')
+                ->where('draft_content', '!=', '')
                 ->whereBetween('scheduled_at', [$time->copy()->subMinutes(15), $time->copy()->addMinutes(15)])
                 ->exists();
             if ($conflict) {
                 return response()->json([
-                    'error' => "Another {$validated['platform']} post is already scheduled within 15 minutes of this time.",
+                    'error' => "Another {$validated['platform']} post is already scheduled within 15 minutes of this time. Move or delete it from the Inbox first.",
                 ], 422);
             }
         }
