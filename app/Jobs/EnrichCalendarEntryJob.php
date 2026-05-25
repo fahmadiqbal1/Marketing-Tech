@@ -58,8 +58,22 @@ class EnrichCalendarEntryJob implements ShouldQueue
 
         $directive    = $localization->directiveFor($business, $entry->platform);
         $businessName = $business?->name ?? 'this business';
-        $original     = (string) $entry->draft_content;
         $platform     = $entry->platform;
+
+        // Use whatever the user provided as the topic. Draft text takes priority;
+        // otherwise the title (people often type the brief into the title field).
+        $topic = trim((string) $entry->draft_content);
+        if ($topic === '') {
+            $topic = trim((string) $entry->title);
+        }
+        if ($topic === '') {
+            Log::warning('[EnrichCalendarEntry] no topic in draft_content or title', ['entry' => $entry->id]);
+            return;
+        }
+        $hasDraft = trim((string) $entry->draft_content) !== '';
+        $instruction = $hasDraft
+            ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce hashtags."
+            : "Write a {$platform} post about this topic for {$businessName}:\n\"\"\"\n{$topic}\n\"\"\"\n\nProduce a complete polished caption + 5-10 hashtags.";
 
         $system = <<<SYS
 You are refining a {$platform} draft for {$businessName}.
@@ -83,7 +97,7 @@ SYS;
             $anthropic->forBusiness($business?->id);
             $resp = $anthropic->chat(
                 messages: [
-                    ['role' => 'user', 'content' => "Original draft for {$platform}:\n\"\"\"\n{$original}\n\"\"\"\n\nRefine it and produce hashtags."],
+                    ['role' => 'user', 'content' => $instruction],
                 ],
                 model: 'claude-haiku-4-5-20251001',
                 systemPrompt: $system,
@@ -110,7 +124,7 @@ SYS;
             return;
         }
 
-        $refined  = $resp['refined_caption'] ?? $original;
+        $refined  = $resp['refined_caption'] ?? $topic;
         $hashtags = $resp['hashtags']        ?? [];
 
         // Compliance evaluation

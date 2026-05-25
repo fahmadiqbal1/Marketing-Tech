@@ -82,11 +82,18 @@ class AnthropicService
             $payload['tools'] = $tools;
         }
 
+        // Claude doesn't have OpenAI-style response_format. To force structured
+        // output we register a single tool with the desired schema and tell the
+        // model to call it — that gives us guaranteed JSON conforming to the schema.
+        $jsonToolName = null;
         if ($jsonSchema !== null) {
-            $payload['response_format'] = [
-                'type'        => 'json',
-                'json_schema' => $jsonSchema,
-            ];
+            $jsonToolName = $jsonSchema['name'] ?? 'structured_output';
+            $payload['tools'] = array_merge($payload['tools'] ?? [], [[
+                'name'         => $jsonToolName,
+                'description'  => 'Return the structured result for this task.',
+                'input_schema' => $jsonSchema['schema'] ?? $jsonSchema,
+            ]]);
+            $payload['tool_choice'] = ['type' => 'tool', 'name' => $jsonToolName];
         }
 
         $response = $this->request('messages', $payload);
@@ -104,10 +111,17 @@ class AnthropicService
             Log::warning('[AnthropicService] cost-record failed: ' . $e->getMessage());
         }
 
-        // If JSON schema was used, the API returns a single text block we should auto-decode
-        // for callers that pass jsonSchema (matches how ConversationalRouter / ComplianceFilter
-        // / PlanWeeklyCalendarJob consume it).
-        if ($jsonSchema !== null) {
+        // When we used the structured-output tool, Claude returns a tool_use block
+        // with the JSON as its 'input'. Unwrap it for the caller.
+        if ($jsonToolName !== null) {
+            foreach ($response['content'] ?? [] as $block) {
+                if (($block['type'] ?? '') === 'tool_use'
+                    && ($block['name'] ?? '') === $jsonToolName
+                    && isset($block['input']) && is_array($block['input'])) {
+                    return $block['input'];
+                }
+            }
+            // Fallback: try decoding any text block as JSON (legacy/edge cases).
             foreach ($response['content'] ?? [] as $block) {
                 if (($block['type'] ?? '') === 'text' && ! empty($block['text'])) {
                     $decoded = json_decode($block['text'], true);

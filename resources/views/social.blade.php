@@ -442,10 +442,6 @@
                         <h3 class="text-lg font-semibold text-white mb-4" x-text="editEntry.id ? 'Edit Entry' : 'New Calendar Entry'"></h3>
 
                         <div class="space-y-4">
-                            <div>
-                                <label class="text-xs text-slate-400 mb-1 block">Title</label>
-                                <input x-model="editEntry.title" type="text" class="form-input w-full" placeholder="Post title">
-                            </div>
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="text-xs text-slate-400 mb-1 block">Platform</label>
@@ -478,8 +474,13 @@
                                 <input x-model="editEntry.scheduled_at" type="datetime-local" class="form-input w-full">
                             </div>
                             <div>
-                                <label class="text-xs text-slate-400 mb-1 block">Draft Content</label>
-                                <textarea x-model="editEntry.draft_content" rows="6" class="form-input w-full resize-none" placeholder="Your post content..."></textarea>
+                                <label class="text-xs text-slate-400 mb-1 block">
+                                    What do you want to post? <span class="text-slate-500 normal-case">— a topic, brief, or full draft. With AI-enrich on, the agent writes the full caption from this.</span>
+                                </label>
+                                <textarea x-model="editEntry.draft_content" rows="5"
+                                          @input="if (!editEntry.title || editEntry.title.length < 60) editEntry.title = editEntry.draft_content.substring(0,80)"
+                                          class="form-input w-full resize-none"
+                                          placeholder="e.g. Aviva Healthcare hydrafacial promo — first 10 bookings get 20% off"></textarea>
                             </div>
                             <div x-show="editEntry.moderation_status === 'pending'" class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-sm text-amber-300">
                                 Awaiting moderation approval
