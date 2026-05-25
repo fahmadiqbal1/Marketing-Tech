@@ -136,14 +136,21 @@ SYS;
             'enriched_at' => now()->toIso8601String(),
             'compliance'  => $complianceResult,
         ]);
-        // Re-set moderation_status to trigger the approval card fresh
         $entry->moderation_status = 'pending';
         $entry->save();
+
+        // Dispatch the approval card DIRECTLY — don't rely on the model's saved
+        // hook because Eloquent's wasChanged() returns false when setting a
+        // field to its current value (entry was already 'pending' before).
+        // The job is idempotent: re-running it just sends another card,
+        // which is the correct behavior after enrichment.
+        \App\Jobs\SendCalendarApprovalCardJob::dispatch($entry->id);
 
         Log::info('[EnrichCalendarEntry] done', [
             'entry'    => $entry->id,
             'platform' => $entry->platform,
             'hashtags' => count($hashtags),
+            'draft_len' => strlen($refined),
         ]);
     }
 }
