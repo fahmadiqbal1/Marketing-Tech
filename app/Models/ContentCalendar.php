@@ -23,12 +23,14 @@ class ContentCalendar extends Model
             }
         });
 
-        // Push an approval card to Telegram when an entry enters 'pending'
-        // (the DB enum value for "awaiting owner approval").
+        // Push an approval card to Telegram when an entry enters 'pending'.
+        // Skip when draft_content is still empty — the enrichment job will
+        // populate it and re-trigger this hook with the real content.
         // No-op if the business has no allowed chat ids configured.
         static::saved(function (self $model) {
             $changed = $model->wasChanged('moderation_status') || $model->wasRecentlyCreated;
-            if ($changed && $model->moderation_status === 'pending') {
+            $hasContent = ! empty(trim((string) $model->draft_content));
+            if ($changed && $model->moderation_status === 'pending' && $hasContent) {
                 \App\Jobs\SendCalendarApprovalCardJob::dispatch($model->id);
             }
         });

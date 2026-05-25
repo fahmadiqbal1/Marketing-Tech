@@ -98,6 +98,8 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         }
 
         $context = $this->buildContext($business, $platforms, $localization);
+        // Bind to this business so AnthropicService uses their saved key (queue worker has no auth).
+        $anthropic->forBusiness($business->id);
         $plan    = $this->callPlannerLLM($anthropic, $context);
 
         if (empty($plan['posts'])) {

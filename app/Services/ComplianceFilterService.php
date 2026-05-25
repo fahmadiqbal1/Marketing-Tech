@@ -93,6 +93,10 @@ class ComplianceFilterService
         $usedLlm = false;
         if (mb_strlen($content) <= 2000) {
             try {
+                // Bind tenant before LLM check so queue jobs use the right API key.
+                if ($business?->id) {
+                    $this->anthropic->forBusiness($business->id);
+                }
                 $llmIssues = $this->llmCheck($content, $platform, $rulePack);
                 foreach ($llmIssues as $issue) {
                     $issues[] = $issue + ['rule' => 'llm'];

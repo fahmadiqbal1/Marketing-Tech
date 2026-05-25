@@ -64,6 +64,11 @@ class ConversationalRouter
     private function llmClassify(string $text, array $context): array
     {
         $businessName = $context['business_name'] ?? 'this business';
+        // Bind to the tenant so AnthropicService uses their saved key (webhook
+        // has no auth context — without this we'd fall back to env defaults).
+        if (! empty($context['business_id'])) {
+            $this->anthropic->forBusiness($context['business_id']);
+        }
 
         $system = <<<SYS
 You classify Telegram messages from the owner of {$businessName}'s marketing system into a structured intent.

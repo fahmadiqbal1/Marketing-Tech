@@ -78,6 +78,9 @@ Return JSON only.
 SYS;
 
         try {
+            // Bind to this entry's business so we use the tenant's saved Anthropic key
+            // (queue worker has no auth context — without this we fall back to env).
+            $anthropic->forBusiness($business?->id);
             $resp = $anthropic->chat(
                 messages: [
                     ['role' => 'user', 'content' => "Original draft for {$platform}:\n\"\"\"\n{$original}\n\"\"\"\n\nRefine it and produce hashtags."],

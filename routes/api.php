@@ -17,9 +17,11 @@ use App\Services\Supervisor\SupervisorService;
 |--------------------------------------------------------------------------
 */
 // Tenant-keyed: {businessSlug} resolves to the specific business that owns the bot.
+// Slug regex matches MIXED CASE because Str::random(6) appended in AuthController
+// produces alphanumeric mixed-case suffixes like 'aviva-healthcare-SC7F3G'.
 Route::post('/webhook/telegram/{businessSlug}', [TelegramController::class, 'webhook'])
     ->name('telegram.webhook')
-    ->where('businessSlug', '[a-z0-9-]+')
+    ->where('businessSlug', '[A-Za-z0-9-]+')
     ->middleware('throttle:200,1');
 
 /*

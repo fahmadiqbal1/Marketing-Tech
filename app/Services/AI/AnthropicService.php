@@ -20,16 +20,36 @@ class AnthropicService
     }
 
     /**
-     * Resolve the API key at call-time: DB-stored credential takes priority over .env.
+     * Per-request business override. Queue jobs running outside an auth context
+     * (e.g. EnrichCalendarEntryJob, PlanWeeklyCalendarJob) call ->forBusiness($id)
+     * before chat() so the tenant's saved API key is used instead of the
+     * platform-default env var.
+     */
+    private ?string $businessIdOverride = null;
+
+    public function forBusiness(?string $businessId): self
+    {
+        $this->businessIdOverride = $businessId;
+        return $this;
+    }
+
+    /**
+     * Resolve the API key at call-time: business override → platform default →
+     * env. The business override applies whenever forBusiness() was called or
+     * an authed user is present (ApiCredentialService 'auto' mode).
      */
     private function apiKey(): string
     {
-        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY')
+        // If a businessIdOverride is set, use it explicitly; otherwise let
+        // ApiCredentialService resolve via Auth ('auto') and fall back.
+        $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
+
+        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', $businessId)
             ?? config('agents.anthropic.api_key')
             ?? '';
 
         if (empty($key) || str_contains($key, 'CHANGE_ME')) {
-            throw new \RuntimeException('Anthropic API key is not configured.');
+            throw new \RuntimeException('Anthropic API key is not configured for this business.');
         }
 
         return $key;

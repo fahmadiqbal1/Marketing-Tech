@@ -304,6 +304,7 @@ class TelegramBotService
 
         // Classify intent via ConversationalRouter (fast deterministic + LLM fallback)
         $context = [
+            'business_id'   => $this->businessId,
             'business_name' => $this->businessId
                 ? optional(\App\Models\Business::find($this->businessId))->name
                 : null,
