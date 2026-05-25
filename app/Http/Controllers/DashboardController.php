@@ -1320,15 +1320,24 @@ class DashboardController extends Controller
     public function apiCreateCalendarEntry(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'title'         => 'required|string|max:255',
-            'platform'      => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
-            'content_type'  => 'required|in:reel,story,post,thread,carousel,live,ad,video,short',
-            'draft_content' => 'nullable|string',
-            'status'        => 'in:draft,scheduled,pending_approval',
-            'scheduled_at'  => 'nullable|date',
-            'hashtags'      => 'nullable|array',
-            'metadata'      => 'nullable|array',
+            'title'             => 'required|string|max:255',
+            'platform'          => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
+            'content_type'      => 'required|in:reel,story,post,thread,carousel,live,ad,video,short',
+            'draft_content'     => 'nullable|string',
+            'status'            => 'in:draft,scheduled,pending_approval',
+            'moderation_status' => 'sometimes|in:pending,approved,rejected,auto_approved',
+            'scheduled_at'      => 'nullable|date',
+            'hashtags'          => 'nullable|array',
+            'metadata'          => 'nullable|array',
+            'enrich_with_ai'    => 'sometimes|boolean',  // optional: dispatch agent for hashtags/media
         ]);
+
+        // Default to 'pending' so the owner sees a TG approval card. The DB default
+        // is 'auto_approved' (legacy), which silently bypasses review — that's the
+        // opposite of what manual creation from the dashboard expects.
+        $validated['moderation_status'] ??= 'pending';
+        $enrich = (bool) ($validated['enrich_with_ai'] ?? false);
+        unset($validated['enrich_with_ai']);
 
         // Validate platform/content_type combo
         $invalid = [
@@ -1360,6 +1369,14 @@ class DashboardController extends Controller
         }
 
         $entry = ContentCalendar::create($validated);
+
+        // Optional: dispatch the content agent to enrich the draft with hashtags,
+        // platform-specific copy refinement, and (if requested) image generation.
+        // The agent updates the same calendar entry — owner gets the refined
+        // version on their TG approval card.
+        if ($enrich) {
+            \App\Jobs\EnrichCalendarEntryJob::dispatch($entry->id);
+        }
 
         return response()->json($entry, 201);
     }

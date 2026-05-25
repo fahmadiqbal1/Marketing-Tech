@@ -152,7 +152,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
                     'content_type'         => $post['content_type'] ?? 'post',
                     'draft_content'        => $caption,
                     'status'               => 'scheduled',
-                    'moderation_status'    => 'pending_approval',
+                    'moderation_status'    => 'pending',  // DB enum: pending|approved|rejected|auto_approved
                     'scheduled_at'         => $when,
                     'hashtags'             => $post['hashtags'] ?? [],
                     'content_variation_id' => $variation->id,

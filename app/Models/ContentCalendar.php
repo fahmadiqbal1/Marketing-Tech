@@ -23,11 +23,12 @@ class ContentCalendar extends Model
             }
         });
 
-        // Push an approval card to Telegram when an entry enters pending_approval.
-        // The job is a no-op if the business has no allowed chat ids configured.
+        // Push an approval card to Telegram when an entry enters 'pending'
+        // (the DB enum value for "awaiting owner approval").
+        // No-op if the business has no allowed chat ids configured.
         static::saved(function (self $model) {
             $changed = $model->wasChanged('moderation_status') || $model->wasRecentlyCreated;
-            if ($changed && $model->moderation_status === 'pending_approval') {
+            if ($changed && $model->moderation_status === 'pending') {
                 \App\Jobs\SendCalendarApprovalCardJob::dispatch($model->id);
             }
         });

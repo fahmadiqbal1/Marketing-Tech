@@ -435,10 +435,20 @@
                             <div x-show="editEntry.moderation_status === 'pending'" class="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-sm text-amber-300">
                                 Awaiting moderation approval
                             </div>
+                            {{-- AI-enrich opt-in: dispatches EnrichCalendarEntryJob to refine
+                                 the draft + generate hashtags + run compliance check.
+                                 Refined version arrives on the Telegram approval card. --}}
+                            <template x-if="!editEntry.id">
+                                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                                    <input type="checkbox" x-model="editEntry.enrich_with_ai"
+                                           class="rounded border-slate-700 bg-slate-900 text-violet-600 focus:ring-violet-500">
+                                    <span>✨ <strong>Let the AI agent refine this</strong> — generates platform-tuned copy, hashtags, runs compliance check. You'll get the polished version on the Telegram approval card.</span>
+                                </label>
+                            </template>
                             <div class="flex gap-2 flex-wrap">
                                 <button @click="saveEntry()" :disabled="saving" class="btn-primary flex-1 text-sm py-2 flex items-center justify-center gap-1.5">
                                     <span x-show="saving" class="inline-block animate-spin text-xs">↻</span>
-                                    <span x-text="saving ? 'Saving…' : 'Save'"></span>
+                                    <span x-text="saving ? 'Saving…' : (editEntry.enrich_with_ai ? 'Save & enrich with AI' : 'Save')"></span>
                                 </button>
                                 <template x-if="editEntry.id && editEntry.status !== 'published'">
                                     <button @click="publishEntry(editEntry.id)" :disabled="publishing"
@@ -944,8 +954,28 @@ function calendarComponent() {
             return icons[platform] ?? `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>`;
         },
 
-        openCreate() { this.editEntry = { platform: 'instagram', content_type: 'post', status: 'draft' }; this.modalError = ''; this.showModal = true; },
-        openCreateForDay(date) { this.editEntry = { platform: 'instagram', content_type: 'post', status: 'draft', scheduled_at: date + 'T09:00' }; this.modalError = ''; this.showModal = true; },
+        openCreate() {
+            // Default to tomorrow 09:00 local — entry must have scheduled_at to appear
+            // on the calendar grid (entriesForDay filters by date prefix).
+            const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            const dateStr = tomorrow.toISOString().slice(0, 10) + 'T09:00';
+            this.editEntry = {
+                platform: 'linkedin', content_type: 'post',
+                status: 'scheduled',
+                scheduled_at: dateStr,
+                enrich_with_ai: true,        // default ON — system should AI-enrich, not stay manual
+            };
+            this.modalError = ''; this.showModal = true;
+        },
+        openCreateForDay(date) {
+            this.editEntry = {
+                platform: 'linkedin', content_type: 'post',
+                status: 'scheduled',
+                scheduled_at: date + 'T09:00',
+                enrich_with_ai: true,
+            };
+            this.modalError = ''; this.showModal = true;
+        },
         openEdit(entry) { this.editEntry = { ...entry, scheduled_at: entry.scheduled_at ? entry.scheduled_at.replace(' ','T').substring(0,16) : '' }; this.modalError = ''; this.showModal = true; },
 
         async saveEntry() {

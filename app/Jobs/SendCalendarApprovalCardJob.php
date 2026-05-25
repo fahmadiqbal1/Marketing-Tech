@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Log;
  * Sends a Telegram approval card (with inline Approve / Edit / Reject buttons)
  * to every allowed chat ID configured on the entry's business.
  *
- * Fired when a ContentCalendar row transitions to moderation_status = pending_approval.
+ * Fired when a ContentCalendar row transitions to moderation_status = 'pending'.
  */
 class SendCalendarApprovalCardJob implements ShouldQueue
 {

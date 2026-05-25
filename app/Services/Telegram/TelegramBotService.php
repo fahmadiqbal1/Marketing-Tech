@@ -422,7 +422,7 @@ class TelegramBotService
     {
         $pending = \App\Models\ContentCalendar::withoutGlobalScopes()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
-            ->where('moderation_status', 'pending_approval')
+            ->where('moderation_status', 'pending')
             ->orderBy('scheduled_at')
             ->limit(10)
             ->get();
