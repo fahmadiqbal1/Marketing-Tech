@@ -299,8 +299,9 @@ class MediaGenerationService
         $propsArg = escapeshellarg(json_encode($props, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         // Use bundled output if present (~5x faster than re-bundling each call),
-        // otherwise let Remotion bundle on the fly.
-        $bundlePath = $remotionDir . '/out/bundle';
+        // otherwise let Remotion bundle on the fly. `npx remotion bundle` writes
+        // to ./build/ by default.
+        $bundlePath = $remotionDir . '/build';
         $entry      = is_dir($bundlePath) ? escapeshellarg($bundlePath) : escapeshellarg('src/index.ts');
 
         $cmd = sprintf(

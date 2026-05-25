@@ -1,5 +1,5 @@
 import { Composition } from 'remotion';
-import { ClinicStatsCard, clinicStatsSchema, defaultClinicStatsProps } from './ClinicStatsCard';
+import { ClinicStatsCard, defaultClinicStatsProps } from './ClinicStatsCard';
 
 const FPS = 30;
 const DURATION_SECONDS = 15;
@@ -14,7 +14,6 @@ export const RemotionRoot: React.FC = () => {
         fps={FPS}
         width={1080}
         height={1920}
-        schema={clinicStatsSchema}
         defaultProps={defaultClinicStatsProps}
       />
     </>

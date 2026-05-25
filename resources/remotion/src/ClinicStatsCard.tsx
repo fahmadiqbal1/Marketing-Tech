@@ -7,7 +7,6 @@ import {
   Sequence,
   Img,
 } from 'remotion';
-import { z } from 'remotion';
 
 /**
  * ClinicStatsCard — branded vertical (1080x1920) template for IG Reels / TikTok / Shorts.
@@ -19,23 +18,18 @@ import { z } from 'remotion';
  *   360-450 (3s) Roman Urdu subtitle pulses + soft CTA at bottom
  */
 
-export const clinicStatsSchema = z.object({
-  businessName: z.string(),
-  tagline: z.string(),
-  stats: z.array(z.object({
-    label: z.string(),
-    value: z.string(),
-  })).min(1).max(4),
-  subtitleUrdu: z.string(),
-  ctaText: z.string(),
-  logoUrl: z.string().nullable(),
+export type ClinicStatsProps = {
+  businessName: string;
+  tagline: string;
+  stats: Array<{ label: string; value: string }>;
+  subtitleUrdu: string;
+  ctaText: string;
+  logoUrl: string | null;
   // Hex colors — palette varies per business
-  primaryColor: z.string(),
-  accentColor: z.string(),
-  backgroundColor: z.string(),
-});
-
-export type ClinicStatsProps = z.infer<typeof clinicStatsSchema>;
+  primaryColor: string;
+  accentColor: string;
+  backgroundColor: string;
+};
 
 export const defaultClinicStatsProps: ClinicStatsProps = {
   businessName: 'Aviva Healthcare',
