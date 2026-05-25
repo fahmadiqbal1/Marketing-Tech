@@ -262,6 +262,103 @@ class MediaGenerationService
     }
 
     /**
+     * Render a branded video using a Remotion template.
+     *
+     * Templates live at resources/remotion/src/{TemplateName}.tsx and are
+     * registered in resources/remotion/src/Root.tsx. Props are passed as JSON
+     * to `npx remotion render` and validated by the template's zod schema.
+     *
+     * Render time on the VPS is ~45-90s for a 15s vertical clip. Heavy — only
+     * call from a queue worker, not in the request cycle.
+     *
+     * @param string $templateName  Composition id (e.g. 'ClinicStatsCard')
+     * @param array  $props         Props matching the template's schema
+     * @return array{storage_key: string|null, source: string, success: bool}
+     */
+    public function renderBrandedVideo(string $templateName, array $props): array
+    {
+        // Validate template name (avoid shell injection — must be PascalCase id)
+        if (! preg_match('/^[A-Z][A-Za-z0-9]+$/', $templateName)) {
+            return ['storage_key' => null, 'source' => 'invalid_template', 'success' => false, 'error' => 'Template name must be PascalCase alphanumeric.'];
+        }
+
+        $remotionDir = base_path('resources/remotion');
+        if (! is_dir($remotionDir . '/node_modules')) {
+            return [
+                'storage_key' => null,
+                'source'      => 'not_installed',
+                'success'     => false,
+                'error'       => 'Remotion not installed on this host. Run `cd resources/remotion && npm install` on the VPS.',
+            ];
+        }
+
+        $uuid     = (string) Str::uuid();
+        $tempDir  = storage_path('app/temp/remotion-out');
+        @mkdir($tempDir, 0775, true);
+        $outPath  = $tempDir . '/' . $uuid . '.mp4';
+        $propsArg = escapeshellarg(json_encode($props, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        // Use bundled output if present (~5x faster than re-bundling each call),
+        // otherwise let Remotion bundle on the fly.
+        $bundlePath = $remotionDir . '/out/bundle';
+        $entry      = is_dir($bundlePath) ? escapeshellarg($bundlePath) : escapeshellarg('src/index.ts');
+
+        $cmd = sprintf(
+            'cd %s && npx --no-install remotion render %s %s %s --props=%s --log=error 2>&1',
+            escapeshellarg($remotionDir),
+            $entry,
+            escapeshellarg($templateName),
+            escapeshellarg($outPath),
+            $propsArg
+        );
+
+        $startedAt = microtime(true);
+        $output    = [];
+        $exitCode  = 0;
+        exec($cmd, $output, $exitCode);
+        $tookMs = (int) ((microtime(true) - $startedAt) * 1000);
+
+        if ($exitCode !== 0 || ! file_exists($outPath)) {
+            Log::error("[MediaGenerationService] Remotion render failed", [
+                'template' => $templateName,
+                'exit'     => $exitCode,
+                'took_ms'  => $tookMs,
+                'output'   => implode("\n", array_slice($output, -20)),
+            ]);
+            return [
+                'storage_key' => null,
+                'source'      => 'remotion:failed',
+                'success'     => false,
+                'error'       => "Remotion exit {$exitCode}: " . implode(' | ', array_slice($output, -3)),
+            ];
+        }
+
+        $storageKey = 'generated/videos/branded/' . $uuid . '.mp4';
+        $bytes      = file_get_contents($outPath);
+        try {
+            Storage::disk('minio')->put($storageKey, $bytes);
+        } catch (\Throwable) {
+            Storage::put($storageKey, $bytes);
+        }
+        @unlink($outPath);
+
+        Log::info("[MediaGenerationService] Remotion render ok", [
+            'template'    => $templateName,
+            'storage_key' => $storageKey,
+            'took_ms'     => $tookMs,
+            'size_bytes'  => strlen($bytes),
+        ]);
+
+        return [
+            'storage_key' => $storageKey,
+            'template'    => $templateName,
+            'source'      => 'remotion:' . $templateName,
+            'success'     => true,
+            'took_ms'     => $tookMs,
+        ];
+    }
+
+    /**
      * Generate a voiceover via ElevenLabs TTS.
      * Default voice "Rachel" (calm female English). Override via options.voice_id.
      * Returns mp3 storage key.

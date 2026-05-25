@@ -1,0 +1,23 @@
+{
+  "name": "marketing-tech-remotion",
+  "version": "1.0.0",
+  "description": "Branded video templates rendered server-side via Remotion. Invoked by MediaGenerationService::renderBrandedVideo()",
+  "private": true,
+  "scripts": {
+    "start": "remotion studio src/index.ts",
+    "build": "remotion bundle src/index.ts out/bundle",
+    "render": "remotion render src/index.ts"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.272",
+    "@remotion/cli": "4.0.272",
+    "@remotion/renderer": "4.0.272",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "remotion": "4.0.272"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.0",
+    "typescript": "5.7.3"
+  }
+}
