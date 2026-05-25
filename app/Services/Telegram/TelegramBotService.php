@@ -183,12 +183,21 @@ class TelegramBotService
         $data      = $callback['data'] ?? '';
         $messageId = $callback['message']['message_id'];
 
+        // Answer the callback IMMEDIATELY so the Telegram client stops spinning
+        // even if downstream logic later errors out. We can edit the message
+        // after — but a hanging spinner means the user gets zero feedback.
+        $this->answerCallbackQuery($callback['id']);
+
+        Log::info('[TelegramBot] callback_query received', [
+            'business_id' => $this->businessId,
+            'user_id'     => $userId,
+            'data'        => $data,
+        ]);
+
         if (! $this->isAuthorised($userId)) {
+            $this->sendMessage($chatId, "⛔ User {$userId} not in this business's allowed list.");
             return;
         }
-
-        // Answer the callback to remove loading spinner
-        $this->answerCallbackQuery($callback['id']);
 
         // Calendar entry approvals: cal:action:uuid
         if (str_starts_with($data, 'cal:')) {

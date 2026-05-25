@@ -50,8 +50,8 @@ class EnrichCalendarEntryJob implements ShouldQueue
 
         $business = $entry->business_id ? Business::find($entry->business_id) : null;
 
-        // Cost gate — ~$0.01 per enrichment with Haiku.
-        if ($costs->canSpend($business, 0.01) === 'capped') {
+        // Cost gate — ~$0.10 per enrichment with Opus (was 0.01 with Haiku).
+        if ($costs->canSpend($business, 0.10) === 'capped') {
             Log::warning('[EnrichCalendarEntry] skipped — AI cap reached', ['entry' => $entry->id]);
             return;
         }
@@ -71,24 +71,49 @@ class EnrichCalendarEntryJob implements ShouldQueue
             return;
         }
         $hasDraft = trim((string) $entry->draft_content) !== '';
+
+        // Pull business profile from settings so the model can pick relevant
+        // service-specific + location-specific hashtags (the user asked for
+        // #hospital #dentist #pharmacy #Laboratory #clinic style tags).
+        $services = (string) ($business?->settings['services']
+            ?? 'GP clinic, Pathology Laboratory, Digital X-Ray, Ultrasound, ECG, Dental procedures, Dental X-Ray, Hydrafacial, Laser Hair Removal (LightSheer Duet), In-house Pharmacy');
+        $location = (string) ($business?->settings['location'] ?? 'Faisalabad, Pakistan');
+        $audience = (string) ($business?->settings['audience'] ?? 'families seeking comprehensive healthcare');
+
+        $profileBlock = "Business profile (use this to pick HIGHLY RELEVANT hashtags):\n"
+                      . "- Name: {$businessName}\n"
+                      . "- Location: {$location}\n"
+                      . "- Services: {$services}\n"
+                      . "- Audience: {$audience}";
+
         $instruction = $hasDraft
-            ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce hashtags."
-            : "Write a {$platform} post about this topic for {$businessName}:\n\"\"\"\n{$topic}\n\"\"\"\n\nProduce a complete polished caption + 5-10 hashtags.";
+            ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce relevant hashtags.\n\n{$profileBlock}"
+            : "Write a {$platform} post about this topic for {$businessName}:\n\"\"\"\n{$topic}\n\"\"\"\n\nProduce a complete polished caption + 8-15 relevant hashtags.\n\n{$profileBlock}";
 
         $system = <<<SYS
-You are refining a {$platform} draft for {$businessName}.
+You are the senior content writer for {$businessName} producing a {$platform} post.
 
 {$directive}
 
 Platform-specific constraints:
-- linkedin  : professional, 1-3 short paragraphs, ends with a soft CTA. Hashtags relevant + minimal.
-- facebook  : conversational, warm, can be longer. Hashtags relevant.
-- instagram : punchy first line, line breaks, emoji ok. 8-15 hashtags acceptable.
-- twitter   : <280 chars total INCLUDING hashtags. Short.
-- tiktok    : caption is short hook (1-2 sentences). 5-10 hashtags.
-- youtube   : descriptive, can be long. Hashtags moderate.
+- linkedin  : professional, 1-3 short paragraphs, ends with a soft CTA. 5-8 hashtags.
+- facebook  : conversational, warm, can be longer. 8-12 hashtags.
+- instagram : punchy first line, line breaks, emoji ok. 10-15 hashtags.
+- twitter   : <280 chars total INCLUDING hashtags. 2-4 hashtags max.
+- tiktok    : caption is short hook (1-2 sentences). 8-12 hashtags.
+- youtube   : descriptive, can be long. 5-10 hashtags.
 
-Return JSON only.
+Hashtag rules (CRITICAL):
+1. Use service-specific tags from the business profile: e.g. for a multi-service clinic
+   include #hospital #clinic #dentist #pharmacy #laboratory #xray #ultrasound #ECG
+   #hydrafacial #laserhairremoval — whichever apply to the service this post is about.
+2. Use location tags: city + country + neighbourhood (#Faisalabad #Pakistan #Punjab).
+3. Use audience tags (e.g. #healthcare #familyhealth #wellness).
+4. Mix high-volume (#healthcare) with niche (#FaisalabadHealth) for reach + targeting.
+5. Avoid spammy stuffing — every hashtag must be genuinely relevant.
+6. Do NOT include the leading "#" — return raw words; the system adds the # on render.
+
+Return JSON only via the structured tool.
 SYS;
 
         try {
@@ -99,9 +124,12 @@ SYS;
                 messages: [
                     ['role' => 'user', 'content' => $instruction],
                 ],
-                model: 'claude-haiku-4-5-20251001',
+                // Opus 4.7 for content quality (user explicitly requested — Haiku
+                // produced generic hashtags). ~10x cost of Haiku (~$0.10/run vs $0.01)
+                // — still cheap enough to fit comfortably in monthly cap.
+                model: 'claude-opus-4-7',
                 systemPrompt: $system,
-                maxTokens: 1500,
+                maxTokens: 2000,
                 temperature: 0.7,
                 jsonSchema: [
                     'name'   => 'enriched_post',

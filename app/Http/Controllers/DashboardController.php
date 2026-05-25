@@ -1431,8 +1431,24 @@ class DashboardController extends Controller
 
     public function apiDeleteCalendarEntry(string $id): JsonResponse
     {
-        $entry = ContentCalendar::findOrFail($id);
-        $entry->delete();
+        // Allow deleting soft-deleted entries (force-delete) so the user can
+        // permanently clear out junk via the Inbox. Bypass BusinessScope just
+        // for the lookup, then explicitly check tenancy to keep multi-tenant safe.
+        $entry = ContentCalendar::withoutGlobalScopes()
+            ->withTrashed()
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $userBusinessId = \Illuminate\Support\Facades\Auth::user()?->business_id;
+        if ($userBusinessId && $entry->business_id && $entry->business_id !== $userBusinessId) {
+            return response()->json(['error' => 'Not your entry'], 403);
+        }
+
+        if ($entry->trashed()) {
+            $entry->forceDelete();
+        } else {
+            $entry->delete();
+        }
 
         return response()->json(['deleted' => true]);
     }
