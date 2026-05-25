@@ -23,7 +23,7 @@ class TelegramController extends Controller
 
     /**
      * Handle an incoming Telegram update for a specific business.
-     * Route: POST /webhook/telegram/{businessSlug}
+     * Route: POST /api/webhook/telegram/{businessSlug}  (api.php is auto-prefixed by Laravel)
      */
     public function webhook(string $businessSlug, Request $request): JsonResponse
     {
@@ -82,7 +82,7 @@ class TelegramController extends Controller
         $token  = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
         $secret = $this->credentials->retrieve('TELEGRAM_WEBHOOK_SECRET', $business->id);
 
-        $expectedWebhookUrl = url("/webhook/telegram/{$business->slug}");
+        $expectedWebhookUrl = url("/api/webhook/telegram/{$business->slug}");
 
         $payload = [
             'business_slug'        => $business->slug,
@@ -192,7 +192,7 @@ class TelegramController extends Controller
             $this->credentials->store('telegram', 'TELEGRAM_WEBHOOK_SECRET', $secret, $business->id);
         }
 
-        $webhookUrl = url("/webhook/telegram/{$business->slug}");
+        $webhookUrl = url("/api/webhook/telegram/{$business->slug}");
 
         if (! Str::startsWith($webhookUrl, 'https://')) {
             return response()->json(['error' => "APP_URL must be https:// (got: {$webhookUrl})"], 422);

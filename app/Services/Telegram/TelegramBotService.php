@@ -519,7 +519,15 @@ class TelegramBotService
      */
     public function sendCalendarApprovalCard(\App\Models\ContentCalendar $entry, int $chatId): array
     {
-        $when    = $entry->scheduled_at?->format('D M j · H:i T') ?? '_(unscheduled)_';
+        // Display scheduled time in the business's local timezone so the owner
+        // sees their wall-clock time (not UTC).
+        $tz = 'UTC';
+        if ($this->businessId) {
+            $tz = (string) (optional(\App\Models\Business::find($this->businessId))->settings['timezone'] ?? 'Asia/Karachi');
+        }
+        $when = $entry->scheduled_at
+            ? $entry->scheduled_at->setTimezone($tz)->format('D M j · H:i T')
+            : '_(unscheduled)_';
         $caption = \Illuminate\Support\Str::limit(strip_tags((string) $entry->draft_content), 800);
         if (empty($caption)) {
             $caption = '_(no draft text)_';

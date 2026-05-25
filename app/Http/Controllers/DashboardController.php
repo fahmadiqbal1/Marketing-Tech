@@ -1339,8 +1339,21 @@ class DashboardController extends Controller
             'scheduled_at'      => 'nullable|date',
             'hashtags'          => 'nullable|array',
             'metadata'          => 'nullable|array',
-            'enrich_with_ai'    => 'sometimes|boolean',  // optional: dispatch agent for hashtags/media
+            'enrich_with_ai'    => 'sometimes|boolean',
         ]);
+
+        // Interpret scheduled_at in the business's local timezone (Asia/Karachi
+        // for Aviva). The HTML datetime-local input has no tz info — without
+        // conversion the wall-clock time would be stored as UTC and posts would
+        // fire 5 hours late for Pakistan tenants.
+        if (! empty($validated['scheduled_at'])) {
+            $business = \Illuminate\Support\Facades\Auth::user()?->business;
+            $tz = (string) ($business?->settings['timezone'] ?? 'Asia/Karachi');
+            try {
+                $validated['scheduled_at'] = \Carbon\Carbon::parse($validated['scheduled_at'], $tz)
+                    ->setTimezone('UTC');
+            } catch (\Throwable) { /* keep as-is if parse fails */ }
+        }
 
         // Default to 'pending' so the owner sees a TG approval card. The DB default
         // is 'auto_approved' (legacy), which silently bypasses review — that's the
@@ -1408,6 +1421,17 @@ class DashboardController extends Controller
             'hashtags'             => 'nullable|array',
             'metadata'             => 'nullable|array',
         ]);
+
+        // Same tz handling as create — datetime-local input is wall-clock in
+        // the business's tz; convert to UTC before storing.
+        if (! empty($validated['scheduled_at'])) {
+            $business = \Illuminate\Support\Facades\Auth::user()?->business;
+            $tz = (string) ($business?->settings['timezone'] ?? 'Asia/Karachi');
+            try {
+                $validated['scheduled_at'] = \Carbon\Carbon::parse($validated['scheduled_at'], $tz)
+                    ->setTimezone('UTC');
+            } catch (\Throwable) {}
+        }
 
         // Scheduling conflict check on reschedule
         if (! empty($validated['scheduled_at'])) {
