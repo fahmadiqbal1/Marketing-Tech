@@ -1562,7 +1562,18 @@ class DashboardController extends Controller
 
     public function apiSocialAccounts(): JsonResponse
     {
-        $accounts = SocialAccount::orderBy('platform')->get()->makeVisible(['platform_user_id', 'token_expires_at', 'last_error', 'last_synced_at']);
+        $accounts = SocialAccount::orderBy('platform')
+            ->get()
+            ->makeVisible(['platform_user_id', 'token_expires_at', 'last_error', 'last_synced_at'])
+            ->map(function ($a) {
+                // Surface has_refresh_token (without leaking the token itself) so the UI
+                // can suppress "token expires soon" warnings when transparent refresh
+                // is available (YouTube/Google, X, LinkedIn — they all auto-renew when
+                // a refresh_token is stored).
+                $arr = $a->toArray();
+                $arr['has_refresh_token'] = ! empty($a->refresh_token);
+                return $arr;
+            });
 
         return response()->json(['data' => $accounts]);
     }

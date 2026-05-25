@@ -1058,6 +1058,10 @@ function accountsComponent() {
 
         isTokenExpiringSoon(account) {
             if (!account || !account.token_expires_at) return false;
+            // If we have a refresh_token, the system transparently renews before each
+            // API call — there's no interruption risk regardless of access-token expiry.
+            // Short-lived Google/YouTube tokens (1h) would otherwise always warn.
+            if (account.has_refresh_token) return false;
             const expiresAt = new Date(account.token_expires_at);
             const sevenDaysFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
             return expiresAt <= sevenDaysFromNow;
