@@ -79,9 +79,13 @@ class SocialPlatformService
             throw new \RuntimeException("DAILY_QUOTA_EXCEEDED:{$account->platform}");
         }
 
+        // Laravel's signature is RateLimiter::attempt(string $key, int $maxAttempts,
+        // Closure $callback, int $decaySeconds = 60) — the named arg is
+        // $maxAttempts, NOT $perMinute. Using the wrong name throws
+        // "Unknown named parameter $perMinute" and the publish never runs.
         $executed = RateLimiter::attempt(
-            $key,
-            perMinute: $perMin,
+            key: $key,
+            maxAttempts: $perMin,
             callback: function () use ($account, $entry, $dailyKey) {
                 $result = $this->driver($account->platform)->publish($account, $entry);
                 // Increment daily quota counter on successful publish
