@@ -99,8 +99,28 @@ class LinkedInService implements SocialPlatformInterface
             ],
         ];
 
-        // If media URL provided, attach as image
-        if (! empty($entry->metadata['media_url'])) {
+        // Image attach — prefer in-storage generated image (EnrichCalendarEntryJob
+        // puts DALL-E output at metadata.image.storage_key). Falls back to a raw
+        // media_url if the user supplied one directly.
+        $assetUrn = null;
+        $storageKey = $entry->metadata['image']['storage_key'] ?? null;
+        if ($storageKey) {
+            try {
+                $assetUrn = $this->uploadImageAsset($account, $authorUrn, $storageKey);
+            } catch (\Throwable $e) {
+                Log::warning("[LinkedIn] image upload failed, posting text-only: " . $e->getMessage());
+            }
+        }
+
+        if ($assetUrn) {
+            $payload['specificContent']['com.linkedin.ugc.ShareContent']['shareMediaCategory'] = 'IMAGE';
+            $payload['specificContent']['com.linkedin.ugc.ShareContent']['media'] = [[
+                'status'      => 'READY',
+                'description' => ['text' => substr($entry->draft_content ?? '', 0, 200)],
+                'media'       => $assetUrn,
+                'title'       => ['text' => $entry->title ?? 'Post'],
+            ]];
+        } elseif (! empty($entry->metadata['media_url'])) {
             $payload['specificContent']['com.linkedin.ugc.ShareContent']['shareMediaCategory'] = 'IMAGE';
             $payload['specificContent']['com.linkedin.ugc.ShareContent']['media'] = [[
                 'status'      => 'READY',
@@ -140,6 +160,61 @@ class LinkedInService implements SocialPlatformInterface
             'conversions' => 0,
             'simulated'   => false,
         ];
+    }
+
+    /**
+     * LinkedIn 3-step image asset upload:
+     *   1. POST /assets?action=registerUpload  → returns uploadUrl + asset URN
+     *   2. PUT image bytes to uploadUrl (binary, no auth header on the upload URL itself
+     *      — LinkedIn signs the URL; but their docs say to include bearer, so we do)
+     *   3. Caller embeds the asset URN in the ugcPost media array
+     *
+     * Returns the asset URN (urn:li:digitalmediaAsset:...) on success.
+     */
+    private function uploadImageAsset(SocialAccount $account, string $ownerUrn, string $storageKey): string
+    {
+        // Read bytes — try MinIO first (where MediaGenerationService stores), fall back to local.
+        try {
+            $bytes = \Illuminate\Support\Facades\Storage::disk('minio')->get($storageKey);
+        } catch (\Throwable) {
+            $bytes = \Illuminate\Support\Facades\Storage::get($storageKey);
+        }
+        if (empty($bytes)) {
+            throw new \RuntimeException("image storage key not found: {$storageKey}");
+        }
+
+        // Step 1: register upload
+        $registerResp = Http::withToken($account->access_token)
+            ->withHeaders(['X-Restli-Protocol-Version' => '2.0.0'])
+            ->post(self::BASE_URL . '/assets?action=registerUpload', [
+                'registerUploadRequest' => [
+                    'recipes'              => ['urn:li:digitalmediaRecipe:feedshare-image'],
+                    'owner'                => $ownerUrn,
+                    'serviceRelationships' => [[
+                        'relationshipType' => 'OWNER',
+                        'identifier'       => 'urn:li:userGeneratedContent',
+                    ]],
+                ],
+            ])->throw()->json();
+
+        $uploadUrl = $registerResp['value']['uploadMechanism']['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest']['uploadUrl'] ?? null;
+        $assetUrn  = $registerResp['value']['asset'] ?? null;
+
+        if (! $uploadUrl || ! $assetUrn) {
+            throw new \RuntimeException("LinkedIn registerUpload returned no uploadUrl/asset: " . json_encode($registerResp));
+        }
+
+        // Step 2: PUT raw bytes
+        $putResp = Http::withToken($account->access_token)
+            ->withBody($bytes, 'image/png')
+            ->put($uploadUrl);
+
+        if ($putResp->failed()) {
+            throw new \RuntimeException("LinkedIn image PUT failed ({$putResp->status()}): " . $putResp->body());
+        }
+
+        Log::info("[LinkedIn] uploaded image asset {$assetUrn}");
+        return $assetUrn;
     }
 
     /**

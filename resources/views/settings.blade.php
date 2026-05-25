@@ -214,6 +214,108 @@
                 </div>
             </div>
         </div>
+
+        {{-- ElevenLabs (voiceover / TTS) --}}
+        <div class="stat-card" :class="config.elevenlabs_configured ? 'border-amber-500/30' : 'border-slate-700/50'">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-14 0m7 7v4m-4 0h8m-4-4a4 4 0 004-4V5a4 4 0 00-8 0v9a4 4 0 004 4z"/></svg>
+                    </div>
+                    <div>
+                        <p class="text-sm font-semibold text-white">ElevenLabs</p>
+                        <p class="text-xs text-slate-500">Voiceover / TTS for video posts</p>
+                    </div>
+                </div>
+                <span class="badge text-xs"
+                      :class="config.elevenlabs_configured ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
+                      x-text="config.elevenlabs_configured ? 'Connected' : 'Not Set'"></span>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs text-slate-400 mb-1 block">API Key</label>
+                    <div class="relative">
+                        <input :type="showKey.elevenlabs ? 'text' : 'password'" x-model="forms.elevenlabs.api_key"
+                               @input="fieldErrors.elevenlabs_key = ''"
+                               placeholder="sk_..."
+                               class="w-full bg-slate-900 border rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none transition"
+                               :class="fieldErrors.elevenlabs_key ? 'border-red-500 focus:border-red-400' : 'border-slate-700 focus:border-amber-500'">
+                        <button type="button" @click="showKey.elevenlabs = !showKey.elevenlabs"
+                                class="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300 transition-colors">👁</button>
+                    </div>
+                    <p x-show="fieldErrors.elevenlabs_key" class="text-xs text-red-400 mt-1" x-text="fieldErrors.elevenlabs_key"></p>
+                    <p class="text-xs text-slate-500 mt-1">Get one at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" class="text-amber-400 hover:underline">elevenlabs.io</a></p>
+                </div>
+                <div class="flex gap-2">
+                    <button @click="savePlatform('elevenlabs')" :disabled="saving.elevenlabs"
+                            class="flex-1 py-2 bg-amber-600/80 hover:bg-amber-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                        <span x-show="saving.elevenlabs" class="inline-block animate-spin text-sm">↻</span>
+                        <span x-text="saving.elevenlabs ? 'Saving...' : 'Save Config'"></span>
+                    </button>
+                    <button @click="testConnection('elevenlabs')" :disabled="testing.elevenlabs"
+                            class="px-3 py-2 border border-amber-500/40 text-amber-400 text-sm rounded-lg hover:bg-amber-500/10 transition disabled:opacity-50"
+                            title="Test connection">
+                        <span x-show="!testing.elevenlabs">⚡</span>
+                        <span x-show="testing.elevenlabs" class="inline-block animate-spin">↻</span>
+                    </button>
+                </div>
+                <div x-show="testResult.elevenlabs" class="text-xs rounded-lg px-3 py-2 mt-1"
+                     :class="testResult.elevenlabs?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'">
+                    <span x-text="(testResult.elevenlabs?.success ? '✓ ' : '✗ ') + (testResult.elevenlabs?.message || '') + (testResult.elevenlabs?.latency_ms ? ' (' + testResult.elevenlabs.latency_ms + 'ms)' : '')"></span>
+                </div>
+            </div>
+        </div>
+
+        {{-- Replicate (video + cheap image models) --}}
+        <div class="stat-card" :class="config.replicate_configured ? 'border-pink-500/30' : 'border-slate-700/50'">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-pink-500/10 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-pink-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                    </div>
+                    <div>
+                        <p class="text-sm font-semibold text-white">Replicate</p>
+                        <p class="text-xs text-slate-500">Short-form video (Reels / TikTok / Shorts)</p>
+                    </div>
+                </div>
+                <span class="badge text-xs"
+                      :class="config.replicate_configured ? 'bg-pink-500/20 text-pink-400 border border-pink-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
+                      x-text="config.replicate_configured ? 'Connected' : 'Not Set'"></span>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs text-slate-400 mb-1 block">API Token</label>
+                    <div class="relative">
+                        <input :type="showKey.replicate ? 'text' : 'password'" x-model="forms.replicate.api_key"
+                               @input="fieldErrors.replicate_key = ''"
+                               placeholder="r8_..."
+                               class="w-full bg-slate-900 border rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none transition"
+                               :class="fieldErrors.replicate_key ? 'border-red-500 focus:border-red-400' : 'border-slate-700 focus:border-pink-500'">
+                        <button type="button" @click="showKey.replicate = !showKey.replicate"
+                                class="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300 transition-colors">👁</button>
+                    </div>
+                    <p x-show="fieldErrors.replicate_key" class="text-xs text-red-400 mt-1" x-text="fieldErrors.replicate_key"></p>
+                    <p class="text-xs text-slate-500 mt-1">Get one at <a href="https://replicate.com/account/api-tokens" target="_blank" class="text-pink-400 hover:underline">replicate.com</a></p>
+                </div>
+                <div class="flex gap-2">
+                    <button @click="savePlatform('replicate')" :disabled="saving.replicate"
+                            class="flex-1 py-2 bg-pink-600/80 hover:bg-pink-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                        <span x-show="saving.replicate" class="inline-block animate-spin text-sm">↻</span>
+                        <span x-text="saving.replicate ? 'Saving...' : 'Save Config'"></span>
+                    </button>
+                    <button @click="testConnection('replicate')" :disabled="testing.replicate"
+                            class="px-3 py-2 border border-pink-500/40 text-pink-400 text-sm rounded-lg hover:bg-pink-500/10 transition disabled:opacity-50"
+                            title="Test connection">
+                        <span x-show="!testing.replicate">⚡</span>
+                        <span x-show="testing.replicate" class="inline-block animate-spin">↻</span>
+                    </button>
+                </div>
+                <div x-show="testResult.replicate" class="text-xs rounded-lg px-3 py-2 mt-1"
+                     :class="testResult.replicate?.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'">
+                    <span x-text="(testResult.replicate?.success ? '✓ ' : '✗ ') + (testResult.replicate?.message || '') + (testResult.replicate?.latency_ms ? ' (' + testResult.replicate.latency_ms + 'ms)' : '')"></span>
+                </div>
+            </div>
+        </div>
     </div>
 
     {{-- ── Agent Model Assignments ──────────────────────────────────── --}}
@@ -569,12 +671,14 @@
 <script>
 function settingsApp() {
     return {
-        config: { openai_configured: false, anthropic_configured: false, gemini_configured: false },
+        config: { openai_configured: false, anthropic_configured: false, gemini_configured: false, elevenlabs_configured: false, replicate_configured: false },
         agents: [],
         forms: {
-            openai:    { api_key: '', model: 'gpt-4o' },
-            anthropic: { api_key: '', model: 'claude-opus-4-5' },
-            gemini:    { api_key: '', model: 'gemini-2.0-flash' },
+            openai:     { api_key: '', model: 'gpt-4o' },
+            anthropic:  { api_key: '', model: 'claude-opus-4-5' },
+            gemini:     { api_key: '', model: 'gemini-2.0-flash' },
+            elevenlabs: { api_key: '', model: 'eleven_multilingual_v2' },
+            replicate:  { api_key: '', model: 'bytedance/seedance-1-lite' },
         },
         sysForm: {
             APP_URL: '', APP_ENV: '', QUEUE_CONNECTION: '', CACHE_STORE: '',
@@ -585,16 +689,16 @@ function settingsApp() {
         hasChanges: false,
 
         // API key show/hide toggles
-        showKey: { openai: false, anthropic: false, gemini: false },
+        showKey: { openai: false, anthropic: false, gemini: false, elevenlabs: false, replicate: false },
 
         // Inline field validation errors
         fieldErrors: {
-            openai_key: '', anthropic_key: '', gemini_key: '', app_url: '',
+            openai_key: '', anthropic_key: '', gemini_key: '', elevenlabs_key: '', replicate_key: '', app_url: '',
         },
 
-        saving:     { openai: false, anthropic: false, gemini: false, system: false, customPlatform: false, mcp: false },
-        testing:    { openai: false, anthropic: false, gemini: false },
-        testResult: { openai: null, anthropic: null, gemini: null },
+        saving:     { openai: false, anthropic: false, gemini: false, elevenlabs: false, replicate: false, system: false, customPlatform: false, mcp: false },
+        testing:    { openai: false, anthropic: false, gemini: false, elevenlabs: false, replicate: false },
+        testResult: { openai: null, anthropic: null, gemini: null, elevenlabs: null, replicate: null },
         sysWarning: '',
         sysSuccess: '',
         customPlatforms: [],

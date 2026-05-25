@@ -622,6 +622,37 @@ class DashboardController extends Controller
                     $message = "Connected. {$modelCount} models available.";
                     break;
 
+                case 'elevenlabs':
+                    $key = $this->credentials->retrieve('ELEVENLABS_API_KEY') ?? '';
+                    if (empty($key) || str_contains($key, 'CHANGE_ME')) {
+                        throw new \RuntimeException('ElevenLabs API key is not configured.');
+                    }
+                    $response = Http::withHeaders(['xi-api-key' => $key])
+                        ->timeout(10)
+                        ->get('https://api.elevenlabs.io/v1/user');
+                    if ($response->failed()) {
+                        throw new \RuntimeException('ElevenLabs responded with HTTP ' . $response->status() . ': ' . ($response->json('detail.message') ?? 'Unknown error'));
+                    }
+                    $tier = $response->json('subscription.tier') ?? 'free';
+                    $charsLeft = (int) ($response->json('subscription.character_limit') ?? 0) - (int) ($response->json('subscription.character_count') ?? 0);
+                    $message = "Connected. Tier: {$tier}. Characters remaining: " . number_format($charsLeft) . ".";
+                    break;
+
+                case 'replicate':
+                    $key = $this->credentials->retrieve('REPLICATE_API_TOKEN') ?? '';
+                    if (empty($key) || str_contains($key, 'CHANGE_ME')) {
+                        throw new \RuntimeException('Replicate API token is not configured.');
+                    }
+                    $response = Http::withToken($key)
+                        ->timeout(10)
+                        ->get('https://api.replicate.com/v1/account');
+                    if ($response->failed()) {
+                        throw new \RuntimeException('Replicate responded with HTTP ' . $response->status() . ': ' . ($response->json('detail') ?? 'Unknown error'));
+                    }
+                    $username = $response->json('username') ?? 'unknown';
+                    $message = "Connected as {$username}.";
+                    break;
+
                 case 'telegram':
                     $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN') ?? '';
                     if (empty($token) || str_contains($token, 'CHANGE_ME')) {
@@ -720,10 +751,12 @@ class DashboardController extends Controller
         $provider = $validated['provider'];
 
         $envKey = match($provider) {
-            'anthropic' => 'ANTHROPIC_API_KEY',
-            'gemini'    => 'GEMINI_API_KEY',
-            'openai'    => 'OPENAI_API_KEY',
-            default     => CustomAiPlatform::where('name', $provider)->value('api_key_env') ?? 'OPENAI_API_KEY',
+            'anthropic'  => 'ANTHROPIC_API_KEY',
+            'gemini'     => 'GEMINI_API_KEY',
+            'openai'     => 'OPENAI_API_KEY',
+            'elevenlabs' => 'ELEVENLABS_API_KEY',
+            'replicate'  => 'REPLICATE_API_TOKEN',
+            default      => CustomAiPlatform::where('name', $provider)->value('api_key_env') ?? 'OPENAI_API_KEY',
         };
 
         $this->credentials->store($provider, $envKey, $validated['api_key']);

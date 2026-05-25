@@ -42,11 +42,26 @@ class MediaGenerationService
 
     private function resolveOpenAiKey(): ?string
     {
+        return $this->resolveKey('OPENAI_API_KEY', config('services.openai.key'));
+    }
+
+    private function resolveElevenLabsKey(): ?string
+    {
+        return $this->resolveKey('ELEVENLABS_API_KEY', null);
+    }
+
+    private function resolveReplicateKey(): ?string
+    {
+        return $this->resolveKey('REPLICATE_API_TOKEN', null);
+    }
+
+    private function resolveKey(string $envKey, ?string $platformDefault): ?string
+    {
         // Tenant override → platform default → env. Same precedence as AnthropicService.
         $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
-        $key = $this->credentials->retrieve('OPENAI_API_KEY', $businessId)
-            ?? config('services.openai.key')
-            ?? env('OPENAI_API_KEY');
+        $key = $this->credentials->retrieve($envKey, $businessId)
+            ?? $platformDefault
+            ?? env($envKey);
         if (empty($key) || str_contains($key, 'CHANGE_ME')) {
             return null;
         }
@@ -151,26 +166,165 @@ class MediaGenerationService
     }
 
     /**
-     * Generate a video concept / script. Actual video rendering requires FFmpeg + assets.
-     * Returns a structured brief — stub for future integration.
+     * Generate a short video clip via Replicate (default model: bytedance/seedance-1-lite,
+     * 5-second 9:16 vertical, good for IG Reels / TikTok / YT Shorts).
+     * Falls back to a script brief if no Replicate token is configured.
+     *
+     * @return array{storage_key: string|null, prompt: string, source: string, success: bool}
      */
     public function generateVideo(string $prompt, array $options = []): array
     {
-        Log::info("[MediaGenerationService] Video generation requested — returning script brief.", ['prompt' => $prompt]);
+        $apiKey = $this->resolveReplicateKey();
+        if ($apiKey === null) {
+            Log::info("[MediaGenerationService] No Replicate token — returning video brief only.");
+            return [
+                'storage_key' => null,
+                'prompt'      => $prompt,
+                'source'      => 'script_brief',
+                'success'     => true,
+                'brief'       => [
+                    'script'       => $prompt,
+                    'duration_sec' => $options['duration_sec'] ?? 5,
+                    'aspect_ratio' => $options['aspect_ratio'] ?? '9:16',
+                    'note'         => 'Configure REPLICATE_API_TOKEN (per-business or platform default) to enable actual video generation.',
+                ],
+            ];
+        }
 
-        return [
-            'storage_key' => null,
-            'prompt'      => $prompt,
-            'source'      => 'script_brief',
-            'success'     => true,
-            'brief'       => [
-                'script'        => $prompt,
-                'duration_sec'  => $options['duration_sec'] ?? 30,
-                'aspect_ratio'  => $options['aspect_ratio'] ?? '9:16',
-                'style'         => $options['style'] ?? 'dynamic',
-                'note'          => 'Connect a video generation API (RunwayML, Pika, Sora) to produce actual video.',
-            ],
-        ];
+        // Default model: cheap + fast vertical video. User can override via options.model.
+        $model = $options['model'] ?? 'bytedance/seedance-1-lite';
+
+        try {
+            // 1. Create prediction
+            $create = Http::withHeaders([
+                'Authorization' => "Bearer {$apiKey}",
+                'Content-Type'  => 'application/json',
+                'Prefer'        => 'wait=60', // hold connection up to 60s for sync result
+            ])->timeout(90)->post("https://api.replicate.com/v1/models/{$model}/predictions", [
+                'input' => array_merge([
+                    'prompt'        => $prompt,
+                    'duration'      => $options['duration_sec'] ?? 5,
+                    'aspect_ratio'  => $options['aspect_ratio'] ?? '9:16',
+                ], $options['extra_input'] ?? []),
+            ]);
+
+            if ($create->failed()) {
+                throw new \RuntimeException("Replicate create error: " . $create->body());
+            }
+
+            $prediction = $create->json();
+            $status     = $prediction['status']  ?? 'unknown';
+            $videoUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
+
+            // Poll if still running (Prefer:wait should usually catch it, but fall back)
+            $pollUrl = $prediction['urls']['get'] ?? null;
+            $waited  = 0;
+            while ($pollUrl && $status === 'starting' || $status === 'processing') {
+                if ($waited >= 120) break;
+                sleep(3); $waited += 3;
+                $poll = Http::withToken($apiKey)->timeout(15)->get($pollUrl);
+                if ($poll->failed()) break;
+                $prediction = $poll->json();
+                $status     = $prediction['status'] ?? 'unknown';
+                $videoUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
+            }
+
+            if ($status !== 'succeeded' || ! $videoUrl) {
+                throw new \RuntimeException("Replicate prediction failed: status={$status} body=" . json_encode($prediction));
+            }
+
+            // Download and store
+            $videoContent = Http::timeout(120)->get($videoUrl)->body();
+            $storageKey   = 'generated/videos/' . Str::uuid() . '.mp4';
+
+            try {
+                Storage::disk('minio')->put($storageKey, $videoContent);
+            } catch (\Throwable) {
+                Storage::put($storageKey, $videoContent);
+            }
+
+            return [
+                'storage_key' => $storageKey,
+                'prompt'      => $prompt,
+                'source'      => 'replicate:' . $model,
+                'success'     => true,
+            ];
+        } catch (\Throwable $e) {
+            Log::error("[MediaGenerationService] generateVideo failed: " . $e->getMessage());
+            return [
+                'storage_key' => null,
+                'prompt'      => $prompt,
+                'source'      => 'failed',
+                'success'     => false,
+                'error'       => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Generate a voiceover via ElevenLabs TTS.
+     * Default voice "Rachel" (calm female English). Override via options.voice_id.
+     * Returns mp3 storage key.
+     *
+     * @return array{storage_key: string|null, source: string, success: bool}
+     */
+    public function generateVoiceover(string $text, array $options = []): array
+    {
+        $apiKey = $this->resolveElevenLabsKey();
+        if ($apiKey === null) {
+            Log::info("[MediaGenerationService] No ElevenLabs key — skipping voiceover.");
+            return [
+                'storage_key' => null,
+                'source'      => 'no_key',
+                'success'     => false,
+                'note'        => 'Configure ELEVENLABS_API_KEY (per-business or platform default) to enable voiceover generation.',
+            ];
+        }
+
+        // Rachel = 21m00Tcm4TlvDq8ikWAM (default, calm female English)
+        $voiceId = $options['voice_id'] ?? '21m00Tcm4TlvDq8ikWAM';
+        $modelId = $options['model_id'] ?? 'eleven_multilingual_v2'; // supports Urdu/Hindi too
+
+        try {
+            $resp = Http::withHeaders([
+                'xi-api-key'   => $apiKey,
+                'Accept'       => 'audio/mpeg',
+                'Content-Type' => 'application/json',
+            ])->timeout(60)->post("https://api.elevenlabs.io/v1/text-to-speech/{$voiceId}", [
+                'text'           => $text,
+                'model_id'       => $modelId,
+                'voice_settings' => [
+                    'stability'        => $options['stability']        ?? 0.5,
+                    'similarity_boost' => $options['similarity_boost'] ?? 0.75,
+                ],
+            ]);
+
+            if ($resp->failed()) {
+                throw new \RuntimeException("ElevenLabs TTS error: " . $resp->body());
+            }
+
+            $storageKey = 'generated/audio/' . Str::uuid() . '.mp3';
+            try {
+                Storage::disk('minio')->put($storageKey, $resp->body());
+            } catch (\Throwable) {
+                Storage::put($storageKey, $resp->body());
+            }
+
+            return [
+                'storage_key' => $storageKey,
+                'voice_id'    => $voiceId,
+                'source'      => 'elevenlabs',
+                'success'     => true,
+            ];
+        } catch (\Throwable $e) {
+            Log::error("[MediaGenerationService] generateVoiceover failed: " . $e->getMessage());
+            return [
+                'storage_key' => null,
+                'source'      => 'failed',
+                'success'     => false,
+                'error'       => $e->getMessage(),
+            ];
+        }
     }
 
     /**

@@ -18,13 +18,17 @@ class SettingsController extends Controller
         'OPENAI_API_KEY',
         'ANTHROPIC_API_KEY',
         'GEMINI_API_KEY',
+        'ELEVENLABS_API_KEY',
+        'REPLICATE_API_TOKEN',
     ];
 
     /** Provider mapping for secrets */
     private const PROVIDER_MAP = [
-        'OPENAI_API_KEY'    => 'openai',
-        'ANTHROPIC_API_KEY' => 'anthropic',
-        'GEMINI_API_KEY'    => 'gemini',
+        'OPENAI_API_KEY'     => 'openai',
+        'ANTHROPIC_API_KEY'  => 'anthropic',
+        'GEMINI_API_KEY'     => 'gemini',
+        'ELEVENLABS_API_KEY' => 'elevenlabs',
+        'REPLICATE_API_TOKEN'=> 'replicate',
     ];
 
     private string $envPath;
@@ -45,9 +49,11 @@ class SettingsController extends Controller
             'APP_URL' => env('APP_URL', ''),
             'APP_DEBUG' => env('APP_DEBUG', false),
             'APP_ENV' => env('APP_ENV', 'local'),
-            'OPENAI_API_KEY'    => $this->maskOrEmpty('OPENAI_API_KEY'),
-            'ANTHROPIC_API_KEY' => $this->maskOrEmpty('ANTHROPIC_API_KEY'),
-            'GEMINI_API_KEY'    => $this->maskOrEmpty('GEMINI_API_KEY'),
+            'OPENAI_API_KEY'      => $this->maskOrEmpty('OPENAI_API_KEY'),
+            'ANTHROPIC_API_KEY'   => $this->maskOrEmpty('ANTHROPIC_API_KEY'),
+            'GEMINI_API_KEY'      => $this->maskOrEmpty('GEMINI_API_KEY'),
+            'ELEVENLABS_API_KEY'  => $this->maskOrEmpty('ELEVENLABS_API_KEY'),
+            'REPLICATE_API_TOKEN' => $this->maskOrEmpty('REPLICATE_API_TOKEN'),
             'DB_CONNECTION'     => env('DB_CONNECTION', 'mysql'),
             'DB_HOST' => env('DB_HOST', ''),
             'DB_PORT' => env('DB_PORT', '3306'),
