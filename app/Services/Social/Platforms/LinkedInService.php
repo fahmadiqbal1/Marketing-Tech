@@ -76,7 +76,8 @@ class LinkedInService implements SocialPlatformInterface
         $authorUrn = $account->metadata['organization_urn']
             ?? "urn:li:person:{$account->platform_user_id}";
 
-        $hashtags = collect($entry->hashtags ?? [])->take(5)
+        // LinkedIn convention: 5-8 hashtags per post — was 5, bumped to 8.
+        $hashtags = collect($entry->hashtags ?? [])->take(8)
             ->map(fn ($t) => ltrim($t, '#'))
             ->map(fn ($t) => "#{$t}")
             ->implode(' ');

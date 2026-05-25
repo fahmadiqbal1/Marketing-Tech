@@ -8,6 +8,7 @@ use App\Services\AI\AnthropicService;
 use App\Services\AiCostTrackerService;
 use App\Services\ComplianceFilterService;
 use App\Services\LocalizationService;
+use App\Services\Media\MediaGenerationService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -42,6 +43,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
         LocalizationService     $localization,
         ComplianceFilterService $compliance,
         AiCostTrackerService    $costs,
+        MediaGenerationService  $media,
     ): void {
         $entry = ContentCalendar::withoutGlobalScopes()->find($this->entryId);
         if (! $entry) {
@@ -158,11 +160,43 @@ SYS;
         // Compliance evaluation
         $complianceResult = $compliance->evaluate($refined, $business, $entry->platform);
 
+        // Image generation for image-friendly platforms. Skip for text-only ones
+        // (twitter is borderline). Generates a single platform-sized DALL-E 3 image
+        // off the refined caption + business context. Result lives in storage and
+        // its key is saved on the entry; LinkedIn/IG/FB publish paths and the TG
+        // approval card both surface it.
+        $imageMetadata = null;
+        $imageFriendly = in_array($platform, ['instagram', 'facebook', 'linkedin', 'twitter'], true);
+        if ($imageFriendly && $costs->canSpend($business, 0.05) !== 'capped') {
+            try {
+                $visualPrompt = "Marketing visual for {$businessName} on {$platform}. "
+                              . "Post about: " . mb_substr($refined, 0, 280) . " "
+                              . "Style: clean, professional healthcare branding. "
+                              . "Calm modern palette (teal, soft green, white). "
+                              . "Faisalabad / South Asian audience. No text overlay.";
+                $imgResult = $media->forBusiness($business?->id)->generateAdCreative($visualPrompt, $platform);
+                if (! empty($imgResult['storage_key'])) {
+                    $imageMetadata = [
+                        'storage_key' => $imgResult['storage_key'],
+                        'size'        => $imgResult['size']        ?? null,
+                        'source'      => $imgResult['source']      ?? 'dall-e',
+                        'public_url'  => $imgResult['public_url']  ?? null,
+                    ];
+                }
+            } catch (\Throwable $e) {
+                Log::warning('[EnrichCalendarEntry] image gen failed (continuing without)', [
+                    'entry' => $entry->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $entry->draft_content     = $refined;
         $entry->hashtags          = array_values(array_unique(array_filter($hashtags)));
         $entry->metadata          = array_merge((array) $entry->metadata, [
             'enriched_at' => now()->toIso8601String(),
             'compliance'  => $complianceResult,
+            'image'       => $imageMetadata,
         ]);
         $entry->moderation_status = 'pending';
         $entry->save();

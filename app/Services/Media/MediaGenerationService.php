@@ -25,9 +25,33 @@ class MediaGenerationService
         'default'   => '1024x1024',
     ];
 
+    private ?string $businessIdOverride = null;
+
     public function __construct(
         private readonly ImageService $imageService,
+        private readonly \App\Services\ApiCredentialService $credentials,
+        private readonly \App\Services\AiCostTrackerService $costs,
     ) {}
+
+    /** Bind a tenant so we use their OpenAI key (queue worker has no auth). */
+    public function forBusiness(?string $businessId): self
+    {
+        $this->businessIdOverride = $businessId;
+        return $this;
+    }
+
+    private function resolveOpenAiKey(): ?string
+    {
+        // Tenant override → platform default → env. Same precedence as AnthropicService.
+        $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
+        $key = $this->credentials->retrieve('OPENAI_API_KEY', $businessId)
+            ?? config('services.openai.key')
+            ?? env('OPENAI_API_KEY');
+        if (empty($key) || str_contains($key, 'CHANGE_ME')) {
+            return null;
+        }
+        return $key;
+    }
 
     /**
      * Generate an image from a text prompt using DALL-E.
@@ -41,9 +65,9 @@ class MediaGenerationService
         $quality = $options['quality'] ?? 'standard';
         $model   = $options['model']   ?? 'dall-e-3';
 
-        $apiKey = config('services.openai.key') ?? env('OPENAI_API_KEY');
+        $apiKey = $this->resolveOpenAiKey();
 
-        if (empty($apiKey) || str_contains($apiKey, 'CHANGE_ME')) {
+        if ($apiKey === null) {
             Log::info("[MediaGenerationService] No OpenAI key — returning visual brief only.");
             return [
                 'storage_key' => null,
@@ -51,7 +75,7 @@ class MediaGenerationService
                 'size'        => $size,
                 'source'      => 'brief_only',
                 'success'     => true,
-                'note'        => 'Configure OPENAI_API_KEY to enable actual image generation.',
+                'note'        => 'Configure OPENAI_API_KEY (per-business or platform default) to enable actual image generation.',
             ];
         }
 

@@ -236,7 +236,9 @@ SYS;
             messages: [
                 ['role' => 'user', 'content' => "Plan the calendar from {$ctx['window_start']} to {$ctx['window_end']}."],
             ],
-            model: 'claude-sonnet-4-6',
+            // Opus for the weekly content plan — quality matters more than cost
+            // since this is one call per business per week (~$0.50 each).
+            model: 'claude-opus-4-7',
             systemPrompt: $system,
             maxTokens: 6000,
             temperature: 0.7,

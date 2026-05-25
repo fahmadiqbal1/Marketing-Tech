@@ -519,8 +519,6 @@ class TelegramBotService
      */
     public function sendCalendarApprovalCard(\App\Models\ContentCalendar $entry, int $chatId): array
     {
-        // Display scheduled time in the business's local timezone so the owner
-        // sees their wall-clock time (not UTC).
         $tz = 'UTC';
         if ($this->businessId) {
             $tz = (string) (optional(\App\Models\Business::find($this->businessId))->settings['timezone'] ?? 'Asia/Karachi');
@@ -528,6 +526,22 @@ class TelegramBotService
         $when = $entry->scheduled_at
             ? $entry->scheduled_at->setTimezone($tz)->format('D M j · H:i T')
             : '_(unscheduled)_';
+
+        // Pull the generated image (if any) so we can send it as a photo card
+        // instead of a text card — much more compelling preview.
+        $imageMeta = $entry->metadata['image'] ?? null;
+        $imageUrl  = $imageMeta['public_url'] ?? null;
+        if (! $imageUrl && ! empty($imageMeta['storage_key'])) {
+            // Build a temporary signed URL from the configured filesystem disk.
+            try {
+                $disk = \Illuminate\Support\Facades\Storage::disk(config('filesystems.default'));
+                $imageUrl = method_exists($disk, 'temporaryUrl')
+                    ? $disk->temporaryUrl($imageMeta['storage_key'], now()->addHour())
+                    : $disk->url($imageMeta['storage_key']);
+            } catch (\Throwable) {
+                $imageUrl = null;
+            }
+        }
         $caption = \Illuminate\Support\Str::limit(strip_tags((string) $entry->draft_content), 800);
         if (empty($caption)) {
             $caption = '_(no draft text)_';
@@ -567,6 +581,18 @@ class TelegramBotService
                 ],
             ],
         ];
+
+        // If we have a public image URL, send as photo with caption (Telegram limit:
+        // 1024 chars on captions, so truncate). Otherwise plain text card.
+        if ($imageUrl) {
+            return $this->apiCall('sendPhoto', [
+                'chat_id'      => $chatId,
+                'photo'        => $imageUrl,
+                'caption'      => \Illuminate\Support\Str::limit($text, 1000),
+                'parse_mode'   => 'Markdown',
+                'reply_markup' => $keyboard,
+            ]);
+        }
 
         return $this->sendMessage($chatId, $text, $keyboard, 'Markdown');
     }
