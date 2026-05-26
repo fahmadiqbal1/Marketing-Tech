@@ -14,6 +14,10 @@ use Illuminate\Support\Facades\Storage;
 
 Route::get('/', fn() => redirect('/dashboard'));
 
+// ── Public legal pages (required by Meta App Review, OAuth providers) ───────
+Route::view('/privacy', 'legal.privacy')->name('legal.privacy');
+Route::view('/terms',   'legal.terms')->name('legal.terms');
+
 // ── Authentication routes ─────────────────────────────────────────────────────
 Route::get('/login',    [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login',   [AuthController::class, 'login']);
