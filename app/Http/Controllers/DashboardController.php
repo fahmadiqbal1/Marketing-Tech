@@ -1137,8 +1137,22 @@ class DashboardController extends Controller
         if ($request->has('error')) {
             return redirect('/dashboard/social')->with('error', 'Facebook authorization denied: ' . $request->get('error_description'));
         }
-        if ($request->get('state') !== session('oauth_facebook_state')) {
-            return redirect('/dashboard/social')->with('error', 'Facebook OAuth state mismatch — possible CSRF.');
+        $receivedState = (string) $request->get('state');
+        $expectedState = (string) session('oauth_facebook_state');
+        if ($receivedState !== $expectedState) {
+            \Illuminate\Support\Facades\Log::warning('[FB OAuth] state mismatch', [
+                'received_present' => $receivedState !== '',
+                'expected_present' => $expectedState !== '',
+                'received_len'     => strlen($receivedState),
+                'expected_len'     => strlen($expectedState),
+                'session_id'       => session()->getId(),
+            ]);
+            $hint = $expectedState === ''
+                ? 'no stored state in this session — likely opened in a new tab or session expired'
+                : ($receivedState === ''
+                    ? 'Facebook returned no state parameter'
+                    : 'states differ — likely a stale retry, click Connect once more from a single fresh tab');
+            return redirect('/dashboard/social')->with('error', "Facebook OAuth state mismatch ({$hint}).");
         }
         $svc = new FacebookService();
         try {
