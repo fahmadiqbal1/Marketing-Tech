@@ -26,9 +26,12 @@ use Illuminate\Support\Facades\Log;
  */
 class TikTokService implements SocialPlatformInterface
 {
-    private const BASE_URL  = 'https://open.tiktok.com';
+    // open.tiktok.com is the user-facing OAuth consent host; all API + token
+    // endpoints live on open.tiktokapis.com. Mixing them up returns 404 from
+    // TikTok's load balancer with no useful body.
+    private const BASE_URL  = 'https://open.tiktokapis.com';
     private const OAUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
-    private const TOKEN_URL = 'https://open.tiktok.com/v2/oauth/token/';
+    private const TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 
     public function isConfigured(): bool
     {
