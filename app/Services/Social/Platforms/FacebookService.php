@@ -43,7 +43,7 @@ class FacebookService implements SocialPlatformInterface
             // pages_manage_posts (required for actually posting) needs a "Manage Page"
             // use case to be added under My Apps → Use Cases + App Review for Live mode.
             // read_insights is deprecated → pages_read_engagement covers page metrics.
-            'scope'         => 'public_profile,email,pages_show_list,pages_read_engagement,business_management',
+            'scope'         => 'public_profile,pages_show_list,pages_read_engagement,pages_manage_posts,business_management',
             'response_type' => 'code',
             'state'         => $state,
         ]);
