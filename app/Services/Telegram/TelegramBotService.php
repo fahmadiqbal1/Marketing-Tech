@@ -160,6 +160,14 @@ class TelegramBotService
             return;
         }
 
+        // Business Awareness: detect replies to open business-profile questions
+        // BEFORE command routing so plain-text answers, photo/video replies, and
+        // voice notes don't fall through to "unknown command". Returns true
+        // when consumed → end of processing.
+        if ($this->commandHandler->tryIngestQuestionAnswer($message, $chatId)) {
+            return;
+        }
+
         if (empty($text)) {
             return;
         }

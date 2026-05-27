@@ -1,0 +1,94 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\Business;
+use App\Models\BusinessQuestion;
+use App\Services\BusinessProfileService;
+use App\Services\Telegram\TelegramBotService;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Pushes the next-highest-priority open question to the business's Telegram
+ * approval chats. Owner replies in-thread; the reply is captured by
+ * IngestTelegramAnswerJob (via CommandHandler) and applied via
+ * BusinessProfileService::applyAnswer, which dispatches the next assessment +
+ * the next question. Continues until queue is empty or confidence >= 90%.
+ *
+ * Safe to dispatch multiple times — only fires if there's an open question
+ * AND the most recent question on the same dimension is >5 min old (so we
+ * don't double-ask if two events race).
+ */
+class AskNextBusinessQuestionJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries   = 1;
+    public int $timeout = 30;
+
+    public function __construct(public readonly string $businessId)
+    {
+        $this->onQueue('low');
+    }
+
+    public function handle(
+        BusinessProfileService $profileSvc,
+        TelegramBotService     $bot,
+    ): void {
+        $business = Business::find($this->businessId);
+        if (! $business) return;
+
+        $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+        if (empty($allowed)) {
+            return; // No TG bot set up for this business — nothing to do
+        }
+
+        if (! $profileSvc->needsMoreInfo($this->businessId)) {
+            return; // Already at 90%+ — onboarding done
+        }
+
+        // Pick the next question. Skip any asked in the last 5 min (race-safe).
+        $next = BusinessQuestion::nextFor($this->businessId)
+            ->where(function ($q) {
+                $q->whereNull('asked_at')->orWhere('asked_at', '<', now()->subMinutes(5));
+            })
+            ->first();
+
+        if (! $next) {
+            return; // Queue empty — AssessBusinessProfileJob will refill it
+        }
+
+        $profile  = $profileSvc->for($this->businessId);
+        $progress = "*Business onboarding — {$profile->overall_confidence}% complete*";
+        $text     = "{$progress}\n\n"
+                  . "❓ {$next->question}\n\n"
+                  . ($next->why_we_ask ? "_Why we ask:_ {$next->why_we_ask}\n\n" : '')
+                  . "_Reply in this chat — text, photo, voice note all work._";
+
+        $bot->forBusiness($this->businessId)->withBot($business->settings['telegram_bot_token'] ?? null);
+
+        foreach ($allowed as $chatId) {
+            try {
+                $resp = $bot->sendMessage((int) $chatId, $text, null, 'Markdown');
+                if ($mid = ($resp['result']['message_id'] ?? null)) {
+                    $next->telegram_message_id = (int) $mid;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('[AskNextBusinessQuestion] send failed', [
+                    'business' => $business->slug,
+                    'chat_id'  => $chatId,
+                    'error'    => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $next->asked_at = now();
+        $next->source   = 'telegram';
+        $next->saveQuietly();
+    }
+}

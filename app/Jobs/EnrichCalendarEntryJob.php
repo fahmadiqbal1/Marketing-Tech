@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\ContentCalendar;
 use App\Services\AI\AnthropicService;
 use App\Services\AiCostTrackerService;
+use App\Services\BusinessProfileService;
 use App\Services\ComplianceFilterService;
 use App\Services\LocalizationService;
 use App\Services\Media\MediaGenerationService;
@@ -44,6 +45,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
         ComplianceFilterService $compliance,
         AiCostTrackerService    $costs,
         MediaGenerationService  $media,
+        BusinessProfileService  $profileSvc,
     ): void {
         $entry = ContentCalendar::withoutGlobalScopes()->find($this->entryId);
         if (! $entry) {
@@ -82,11 +84,22 @@ class EnrichCalendarEntryJob implements ShouldQueue
         $location = (string) ($business?->settings['location'] ?? 'Faisalabad, Pakistan');
         $audience = (string) ($business?->settings['audience'] ?? 'families seeking comprehensive healthcare');
 
-        $profileBlock = "Business profile (use this to pick HIGHLY RELEVANT hashtags):\n"
-                      . "- Name: {$businessName}\n"
-                      . "- Location: {$location}\n"
-                      . "- Services: {$services}\n"
-                      . "- Audience: {$audience}";
+        // Pull the rich BusinessProfile (services, team, brand voice, visual
+        // identity, compliance, etc.) — far deeper context than the 3 settings
+        // keys above. Falls back gracefully to the basic block if the profile
+        // is empty (new business, never assessed). Open questions are surfaced
+        // so the model knows what to NOT invent.
+        $richProfile = $business
+            ? $profileSvc->contextFor($business->id)
+            : '';
+
+        $profileBlock = trim($richProfile) !== ''
+            ? $richProfile
+            : "Business profile:\n"
+              . "- Name: {$businessName}\n"
+              . "- Location: {$location}\n"
+              . "- Services: {$services}\n"
+              . "- Audience: {$audience}";
 
         $instruction = $hasDraft
             ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce relevant hashtags.\n\n{$profileBlock}"

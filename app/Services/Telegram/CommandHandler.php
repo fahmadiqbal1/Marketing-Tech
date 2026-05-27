@@ -39,6 +39,7 @@ class CommandHandler
             '/agent'     => $this->handleAgent($args, $chatId, $userId),
             '/cancel'    => $this->handleCancel($args, $chatId),
             '/logs'      => $this->handleLogs($chatId),
+            '/profile'   => $this->handleProfile($chatId),
             default      => $this->bot()->sendMessage($chatId, "❓ Unknown command. Use /help to see available commands."),
         };
     }
@@ -377,5 +378,140 @@ MSG
         } catch (\Throwable) {
             return '🔴 Disconnected';
         }
+    }
+
+    // ── Business Awareness — /profile command ───────────────────────────
+    private function handleProfile(int $chatId): void
+    {
+        $business = $this->resolveBusinessForChat($chatId);
+        if (! $business) {
+            $this->bot()->sendMessage($chatId, '⚠️ No business associated with this chat.');
+            return;
+        }
+
+        $profileSvc = app(\App\Services\BusinessProfileService::class);
+        $profile    = $profileSvc->for($business);
+        $open       = \App\Models\BusinessQuestion::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereNull('answered_at')
+            ->orderByDesc('priority')
+            ->limit(5)
+            ->get(['dimension', 'question']);
+
+        $bar     = $this->confidenceBar($profile->overall_confidence);
+        $scores  = (array) $profile->confidence_by_dimension;
+        $dimList = [];
+        foreach (\App\Models\BusinessProfile::DIMENSION_WEIGHTS as $dim => $w) {
+            $score      = (int) ($scores[$dim] ?? 0);
+            $emoji      = $score >= 80 ? '🟢' : ($score >= 50 ? '🟡' : '🔴');
+            $dimList[]  = "{$emoji} `" . str_pad($dim, 20) . "` {$score}%";
+        }
+
+        $text = "*Business Awareness — {$business->name}*\n\n"
+              . "Overall: {$bar} *{$profile->overall_confidence}%*\n\n"
+              . "*By dimension:*\n" . implode("\n", $dimList);
+
+        if ($open->isNotEmpty()) {
+            $text .= "\n\n*Next questions ({$open->count()} open):*\n";
+            foreach ($open as $i => $q) {
+                $n = $i + 1;
+                $text .= "{$n}. _({$q->dimension})_ {$q->question}\n";
+            }
+            $text .= "\nReply to any question I send (text, photo, voice) — I'll keep asking until we hit 90%.";
+        } else {
+            if ($profile->overall_confidence >= 90) {
+                $text .= "\n\n✅ *Profile complete enough for autonomous content generation.*";
+            } else {
+                $text .= "\n\n_Generating next questions… check back in 30 seconds._";
+                \App\Jobs\AssessBusinessProfileJob::dispatch($business->id);
+            }
+        }
+
+        $this->bot()->sendMessage($chatId, $text, null, 'Markdown');
+
+        // If there are open questions and none have been asked yet, kick off
+        // the asker so the owner can start answering right away.
+        if ($open->isNotEmpty()) {
+            \App\Jobs\AskNextBusinessQuestionJob::dispatch($business->id);
+        }
+    }
+
+    /**
+     * Confidence bar like [█████░░░░░] for visual progress.
+     */
+    private function confidenceBar(int $pct): string
+    {
+        $filled = (int) round($pct / 10);
+        return '`[' . str_repeat('█', $filled) . str_repeat('░', 10 - $filled) . ']`';
+    }
+
+    /**
+     * Resolve which Business a Telegram chat_id belongs to by scanning
+     * businesses.settings.telegram_allowed_chat_ids.
+     */
+    private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
+    {
+        return \App\Models\Business::all()->first(function ($b) use ($chatId) {
+            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
+            return in_array($chatId, array_map('intval', $allowed), true);
+        });
+    }
+
+    /**
+     * Detect if an incoming Telegram message is a reply to an open business
+     * question and, if so, ingest it. Called from TelegramBotService before
+     * the normal command-routing path so question answers don't fall through
+     * to "unknown command".
+     *
+     * Returns true if the message was consumed as an answer.
+     */
+    public function tryIngestQuestionAnswer(array $message, int $chatId): bool
+    {
+        $business = $this->resolveBusinessForChat($chatId);
+        if (! $business) return false;
+
+        $replyTo  = $message['reply_to_message']['message_id'] ?? null;
+        $text     = trim((string) ($message['text'] ?? $message['caption'] ?? ''));
+
+        // Find the matching open question — by reply_to_message link if
+        // available, else by "most recently asked, still open" heuristic.
+        $q = null;
+        if ($replyTo) {
+            $q = \App\Models\BusinessQuestion::withoutGlobalScopes()
+                ->where('business_id', $business->id)
+                ->where('telegram_message_id', (int) $replyTo)
+                ->whereNull('answered_at')
+                ->first();
+        }
+        if (! $q) {
+            $q = \App\Models\BusinessQuestion::withoutGlobalScopes()
+                ->where('business_id', $business->id)
+                ->whereNotNull('asked_at')
+                ->whereNull('answered_at')
+                ->where('asked_at', '>=', now()->subHours(2))
+                ->orderByDesc('asked_at')
+                ->first();
+        }
+        if (! $q) return false;
+
+        // Capture any attached media (photo, video, voice)
+        $attachments = [];
+        if (! empty($message['photo'])) {
+            $attachments[] = ['type' => 'photo', 'telegram_file_id' => end($message['photo'])['file_id']];
+        }
+        if (! empty($message['video'])) {
+            $attachments[] = ['type' => 'video', 'telegram_file_id' => $message['video']['file_id']];
+        }
+        if (! empty($message['voice'])) {
+            $attachments[] = ['type' => 'voice', 'telegram_file_id' => $message['voice']['file_id']];
+        }
+
+        if ($text === '' && empty($attachments)) return false;
+
+        app(\App\Services\BusinessProfileService::class)
+            ->applyAnswer($q, $text, $attachments);
+
+        $this->bot()->sendMessage($chatId, '✓ Got it. Next question coming up…');
+        return true;
     }
 }
