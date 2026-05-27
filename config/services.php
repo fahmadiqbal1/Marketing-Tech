@@ -53,4 +53,17 @@ return [
         'redirect_uri'  => env('SOCIAL_YOUTUBE_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/youtube/callback'),
     ],
 
+    // Threads (Meta) — separate app from Facebook though hosted in same dashboard.
+    // App ID 863712082802761 is already configured in the Aviva Marketing app
+    // (Settings → Basic → Threads app ID).
+    'threads' => [
+        'client_id'     => env('SOCIAL_THREADS_CLIENT_ID'),
+        'client_secret' => env('SOCIAL_THREADS_CLIENT_SECRET'),
+        'redirect_uri'  => env('SOCIAL_THREADS_REDIRECT_URI', rtrim(env('APP_URL', ''), '/') . '/oauth/threads/callback'),
+    ],
+
+    // Bluesky uses per-user app passwords — no platform-level app credentials.
+    // Mastodon is federated per-instance — credentials live on each SocialAccount.
+    // Both are intentionally omitted here.
+
 ];

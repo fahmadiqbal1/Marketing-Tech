@@ -30,6 +30,9 @@ class SocialPlatformService
             'facebook'  => new FacebookService(),
             'tiktok'    => new TikTokService(),
             'youtube'   => new YouTubeService(),
+            'bluesky'   => new BlueskyService(),
+            'mastodon'  => new MastodonService(),
+            'threads'   => new ThreadsService(),
             default     => throw new \InvalidArgumentException("Unsupported social platform: {$platform}"),
         };
     }
@@ -116,6 +119,9 @@ class SocialPlatformService
             'instagram' => 200,
             'twitter'   => 500,
             'facebook'  => 200,
+            'bluesky'   => 500,   // No documented hard limit; staying conservative
+            'mastodon'  => 300,   // Most instances cap around this
+            'threads'   => 250,   // Per Meta's published guidance
             default     => 100,
         };
     }
@@ -172,7 +178,7 @@ class SocialPlatformService
      */
     public static function platforms(): array
     {
-        return ['instagram', 'twitter', 'linkedin', 'facebook', 'tiktok', 'youtube'];
+        return ['instagram', 'twitter', 'linkedin', 'facebook', 'tiktok', 'youtube', 'bluesky', 'mastodon', 'threads'];
     }
 
     /**
