@@ -1388,7 +1388,29 @@ class DashboardController extends Controller
             'hashtags'          => 'nullable|array',
             'metadata'          => 'nullable|array',
             'enrich_with_ai'    => 'sometimes|boolean',
+            // Optional uploaded video — overrides AI video generation. Max 50MB
+            // matches TikTok's published-video limit. Common containers only.
+            'video'             => 'nullable|file|mimetypes:video/mp4,video/quicktime,video/webm|max:51200',
         ]);
+
+        // Handle uploaded video — store it and pre-populate metadata.video so the
+        // enrich job skips AI generation for this entry.
+        if ($request->hasFile('video')) {
+            $file       = $request->file('video');
+            $storageKey = 'uploads/videos/' . \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
+            try {
+                \Illuminate\Support\Facades\Storage::disk('minio')->put($storageKey, file_get_contents($file->getRealPath()));
+            } catch (\Throwable) {
+                \Illuminate\Support\Facades\Storage::put($storageKey, file_get_contents($file->getRealPath()));
+            }
+            $validated['metadata']            = (array) ($validated['metadata'] ?? []);
+            $validated['metadata']['video']   = [
+                'storage_key' => $storageKey,
+                'source'      => 'manual_upload',
+                'duration'    => null,
+            ];
+        }
+        unset($validated['video']);
 
         // Interpret scheduled_at in the business's local timezone (Asia/Karachi
         // for Aviva). The HTML datetime-local input has no tz info — without

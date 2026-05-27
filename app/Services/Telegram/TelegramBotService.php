@@ -527,21 +527,27 @@ class TelegramBotService
             ? $entry->scheduled_at->setTimezone($tz)->format('D M j · H:i T')
             : '_(unscheduled)_';
 
-        // Pull the generated image (if any) so we can send it as a photo card
-        // instead of a text card — much more compelling preview.
-        $imageMeta = $entry->metadata['image'] ?? null;
-        $imageUrl  = $imageMeta['public_url'] ?? null;
-        if (! $imageUrl && ! empty($imageMeta['storage_key'])) {
-            // Build a temporary signed URL from the configured filesystem disk.
+        // Resolve a public URL for the generated media so Telegram can fetch it.
+        // Video takes precedence (TikTok/Reels/Shorts have no image), then image
+        // (LinkedIn/IG/FB/X), then text-only fallback.
+        $resolveMediaUrl = function (?array $meta): ?string {
+            if (empty($meta)) return null;
+            if (! empty($meta['public_url'])) return $meta['public_url'];
+            if (empty($meta['storage_key'])) return null;
             try {
                 $disk = \Illuminate\Support\Facades\Storage::disk(config('filesystems.default'));
-                $imageUrl = method_exists($disk, 'temporaryUrl')
-                    ? $disk->temporaryUrl($imageMeta['storage_key'], now()->addHour())
-                    : $disk->url($imageMeta['storage_key']);
+                return method_exists($disk, 'temporaryUrl')
+                    ? $disk->temporaryUrl($meta['storage_key'], now()->addHour())
+                    : $disk->url($meta['storage_key']);
             } catch (\Throwable) {
-                $imageUrl = null;
+                return null;
             }
-        }
+        };
+
+        $videoMeta = $entry->metadata['video'] ?? null;
+        $imageMeta = $entry->metadata['image'] ?? null;
+        $videoUrl  = $resolveMediaUrl($videoMeta);
+        $imageUrl  = $resolveMediaUrl($imageMeta);
         $caption = \Illuminate\Support\Str::limit(strip_tags((string) $entry->draft_content), 800);
         if (empty($caption)) {
             $caption = '_(no draft text)_';
@@ -582,8 +588,19 @@ class TelegramBotService
             ],
         ];
 
-        // If we have a public image URL, send as photo with caption (Telegram limit:
-        // 1024 chars on captions, so truncate). Otherwise plain text card.
+        // Video first (TikTok/Reels/Shorts), then image (LinkedIn/IG/FB/X),
+        // then plain text. Telegram caption limit is 1024 chars on photo/video.
+        if ($videoUrl) {
+            return $this->apiCall('sendVideo', [
+                'chat_id'      => $chatId,
+                'video'        => $videoUrl,
+                'caption'      => \Illuminate\Support\Str::limit($text, 1000),
+                'parse_mode'   => 'Markdown',
+                'reply_markup' => $keyboard,
+                'supports_streaming' => true,
+            ]);
+        }
+
         if ($imageUrl) {
             return $this->apiCall('sendPhoto', [
                 'chat_id'      => $chatId,

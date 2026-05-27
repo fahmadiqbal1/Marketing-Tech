@@ -170,11 +170,18 @@ class TikTokService implements SocialPlatformInterface
      */
     private function publishVideo(SocialAccount $account, ContentCalendar $entry): array
     {
-        $caption   = $this->buildCaption($entry);
-        $mediaUrl  = $entry->metadata['media_url'] ?? null;
+        $caption = $this->buildCaption($entry);
+
+        // Source resolution order:
+        //   1. metadata.video.storage_key  — set by EnrichCalendarEntryJob (AI) or
+        //      apiCreateCalendarEntry (manual upload). The standard path going forward.
+        //   2. metadata.media_url           — legacy slot, kept for backward compatibility.
+        $mediaUrl = $entry->metadata['video']['storage_key']
+                 ?? $entry->metadata['media_url']
+                 ?? null;
 
         if (! $mediaUrl) {
-            throw new \RuntimeException('[TikTok] Video publish requires metadata.media_url');
+            throw new \RuntimeException('[TikTok] Video publish requires metadata.video.storage_key or metadata.media_url');
         }
 
         $mediaUrl = SocialPlatformService::ensurePublicUrl($mediaUrl);

@@ -191,12 +191,48 @@ SYS;
             }
         }
 
+        // Video generation for video-first platforms (TikTok, IG Reels, YT Shorts).
+        // Skipped when the owner provided a manual upload (metadata.video.storage_key
+        // pre-populated from the Calendar entry form). Cost-gated at $0.10/video
+        // (Seedance ~$0.05 + headroom).
+        $videoMetadata = $entry->metadata['video'] ?? null;
+        $isVideoFirst  = $platform === 'tiktok'
+            || ($platform === 'instagram' && in_array($entry->content_type, ['reel', 'video'], true))
+            || ($platform === 'youtube'   && in_array($entry->content_type, ['short', 'video'], true));
+
+        if ($isVideoFirst && empty($videoMetadata['storage_key']) && $costs->canSpend($business, 0.10) !== 'capped') {
+            try {
+                $videoPrompt = "Vertical 9:16 social video for {$businessName} in {$location}. "
+                             . "Topic: " . mb_substr($refined, 0, 240) . " "
+                             . "Visual style: warm professional healthcare setting, calm teal and soft green palette, "
+                             . "natural lighting, smooth slow camera movement, clean modern clinic environment. "
+                             . "South Asian / Pakistani context. No text overlay, no logos, no on-screen captions.";
+                $vidResult = $media->forBusiness($business?->id)->generateVideo($videoPrompt, [
+                    'duration_sec' => 5,
+                    'aspect_ratio' => '9:16',
+                ]);
+                if (! empty($vidResult['storage_key'])) {
+                    $videoMetadata = [
+                        'storage_key' => $vidResult['storage_key'],
+                        'source'      => $vidResult['source'] ?? 'replicate',
+                        'duration'    => 5,
+                    ];
+                }
+            } catch (\Throwable $e) {
+                Log::warning('[EnrichCalendarEntry] video gen failed (continuing without)', [
+                    'entry' => $entry->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $entry->draft_content     = $refined;
         $entry->hashtags          = array_values(array_unique(array_filter($hashtags)));
         $entry->metadata          = array_merge((array) $entry->metadata, [
             'enriched_at' => now()->toIso8601String(),
             'compliance'  => $complianceResult,
             'image'       => $imageMetadata,
+            'video'       => $videoMetadata,
         ]);
         $entry->moderation_status = 'pending';
         $entry->save();

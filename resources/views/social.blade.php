@@ -445,7 +445,14 @@
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="text-xs text-slate-400 mb-1 block">Platform</label>
-                                    <select x-model="editEntry.platform" class="form-input w-full">
+                                    <select x-model="editEntry.platform"
+                                            @change="
+                                              if (editEntry.platform === 'tiktok') editEntry.content_type = 'reel';
+                                              else if (editEntry.platform === 'youtube' && !['video','short'].includes(editEntry.content_type)) editEntry.content_type = 'short';
+                                              else if (editEntry.platform === 'twitter' && ['reel','story','carousel','video','short'].includes(editEntry.content_type)) editEntry.content_type = 'post';
+                                              else if (editEntry.platform === 'linkedin' && ['reel','story','video','short'].includes(editEntry.content_type)) editEntry.content_type = 'post';
+                                            "
+                                            class="form-input w-full">
                                         <option value="tiktok">TikTok</option>
                                         <option value="instagram">Instagram</option>
                                         <option value="facebook">Facebook</option>
@@ -494,6 +501,23 @@
                                            class="rounded border-slate-700 bg-slate-900 text-violet-600 focus:ring-violet-500">
                                     <span>✨ <strong>Let the AI agent refine this</strong> — generates platform-tuned copy, hashtags, runs compliance check. You'll get the polished version on the Telegram approval card.</span>
                                 </label>
+                            </template>
+
+                            {{-- Optional video upload for video-first platforms (TikTok, IG Reel,
+                                 YT Short). When provided, skips AI video generation in the enrich
+                                 job and uses this footage instead — for behind-the-scenes, real
+                                 clinic walkthroughs, patient testimonials. --}}
+                            <template x-if="!editEntry.id && (editEntry.platform === 'tiktok' || (editEntry.platform === 'instagram' && ['reel','video'].includes(editEntry.content_type)) || (editEntry.platform === 'youtube' && ['short','video'].includes(editEntry.content_type)))">
+                                <div class="space-y-1">
+                                    <label class="block text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                                        Video — optional override
+                                        <span class="text-slate-500 normal-case font-normal">(if not uploaded, AI generates one from the topic)</span>
+                                    </label>
+                                    <input type="file" accept="video/mp4,video/quicktime,video/webm"
+                                           @change="editEntry.videoFile = $event.target.files[0] || null"
+                                           class="block w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-violet-600/20 file:text-violet-300 hover:file:bg-violet-600/30 cursor-pointer">
+                                    <p x-show="editEntry.videoFile" class="text-xs text-emerald-400" x-text="'✓ ' + (editEntry.videoFile?.name ?? '') + ' (' + Math.round((editEntry.videoFile?.size ?? 0) / 1024 / 1024 * 10) / 10 + ' MB)'"></p>
+                                </div>
                             </template>
                             <div class="flex gap-2 flex-wrap">
                                 <button @click="saveEntry()" :disabled="saving" class="btn-primary flex-1 text-sm py-2 flex items-center justify-center gap-1.5">
@@ -1041,12 +1065,39 @@ function calendarComponent() {
         async saveEntry() {
             this.saving = true; this.modalError = '';
             try {
-                const method = this.editEntry.id ? 'PUT' : 'POST';
-                const url = this.editEntry.id ? `/dashboard/api/content-calendar/${this.editEntry.id}` : '/dashboard/api/content-calendar';
-                const r = await (method === 'POST' ? apiPost(url, this.editEntry) : apiPut(url, this.editEntry));
+                const isCreate = !this.editEntry.id;
+                const url      = isCreate ? '/dashboard/api/content-calendar' : `/dashboard/api/content-calendar/${this.editEntry.id}`;
+                const hasVideo = isCreate && this.editEntry.videoFile instanceof File;
+
+                let r;
+                if (hasVideo) {
+                    // multipart upload — apiPost is JSON-only, so build FormData inline.
+                    const fd = new FormData();
+                    for (const [k, v] of Object.entries(this.editEntry)) {
+                        if (k === 'videoFile') continue;
+                        if (v === null || v === undefined) continue;
+                        if (Array.isArray(v) || typeof v === 'object') {
+                            fd.append(k, JSON.stringify(v));
+                        } else {
+                            fd.append(k, v);
+                        }
+                    }
+                    fd.append('video', this.editEntry.videoFile);
+                    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+                    const resp = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                        body: fd,
+                    });
+                    r = await resp.json().catch(() => ({ error: 'Upload failed: ' + resp.status }));
+                } else {
+                    r = isCreate
+                        ? await apiPost(url, this.editEntry)
+                        : await apiPut(url, this.editEntry);
+                }
                 if (r.error) { this.modalError = r.error; return; }
                 this.showModal = false;
-                showToast(this.editEntry.id ? 'Entry updated' : 'Entry created', 'success');
+                showToast(isCreate ? 'Entry created' : 'Entry updated', 'success');
                 await this.load();
             } catch(e) {
                 this.modalError = e.message;
