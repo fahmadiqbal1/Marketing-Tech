@@ -64,15 +64,21 @@ class AnthropicService
         string  $systemPrompt = '',
         array   $tools        = [],
         int     $maxTokens    = 8192,
-        float   $temperature  = 0.7,
+        ?float  $temperature  = 0.7,
         ?array  $jsonSchema   = null,
     ): array {
         $payload = [
             'model'       => $model,
             'max_tokens'  => $maxTokens,
-            'temperature' => $temperature,
             'messages'    => $messages,
         ];
+
+        // Opus 4.7 (and any future extended-thinking model) rejects `temperature`
+        // with "temperature is deprecated for this model". Auto-omit for those.
+        $modelDisallowsTemperature = str_contains($model, 'opus-4-7');
+        if ($temperature !== null && ! $modelDisallowsTemperature) {
+            $payload['temperature'] = $temperature;
+        }
 
         if (! empty($systemPrompt)) {
             $payload['system'] = $systemPrompt;
