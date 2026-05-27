@@ -1168,6 +1168,7 @@ class DashboardController extends Controller
             $pages     = $pagesResponse->ok() ? $pagesResponse->json('data', []) : [];
             $pageCount = 0;
 
+            $igCount = 0;
             foreach ($pages as $page) {
                 $pageId    = $page['id'];
                 $pageName  = $page['name'] ?? 'Facebook Page';
@@ -1193,6 +1194,49 @@ class DashboardController extends Controller
                 EvaluateSocialAccount::dispatch($fbAccount->id, 'facebook');
                 TestSocialConnectionJob::dispatch($fbAccount);
                 $pageCount++;
+
+                // Auto-discover an Instagram Business account linked to this page.
+                // IG Business accounts MUST be linked to an FB Page (Meta policy),
+                // so this is how Postiz/Buffer/Hootsuite handle IG — no separate
+                // IG OAuth flow needed. The page access token is used for posting.
+                try {
+                    $igLinkResp = \Illuminate\Support\Facades\Http::get(
+                        "https://graph.facebook.com/v19.0/{$pageId}",
+                        ['fields' => 'instagram_business_account', 'access_token' => $pageToken]
+                    );
+                    $igId = $igLinkResp->json('instagram_business_account.id');
+                    if ($igId) {
+                        $igInfo = \Illuminate\Support\Facades\Http::get(
+                            "https://graph.facebook.com/v19.0/{$igId}",
+                            ['fields' => 'username,name,profile_picture_url,followers_count', 'access_token' => $pageToken]
+                        )->json();
+                        $igHandle = $igInfo['username'] ?? $igId;
+                        $igAccount = SocialAccount::updateOrCreate(
+                            ['platform' => 'instagram', 'handle' => $igHandle],
+                            [
+                                'platform_user_id' => $igId,
+                                'display_name'     => $igInfo['name'] ?? $igInfo['username'] ?? $igHandle,
+                                'access_token'     => $pageToken, // page token grants IG access
+                                'token_expires_at' => null,
+                                'follower_count'   => (int) ($igInfo['followers_count'] ?? 0),
+                                'metadata'         => [
+                                    'ig_business_id'    => $igId,
+                                    'linked_page_id'    => $pageId,
+                                    'linked_page_name'  => $pageName,
+                                    'profile_picture'   => $igInfo['profile_picture_url'] ?? null,
+                                ],
+                                'is_connected'  => true,
+                                'last_error'    => null,
+                                'last_synced_at'=> now(),
+                            ]
+                        );
+                        EvaluateSocialAccount::dispatch($igAccount->id, 'instagram');
+                        TestSocialConnectionJob::dispatch($igAccount);
+                        $igCount++;
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("[Instagram] auto-link failed for page {$pageId}: " . $e->getMessage());
+                }
             }
 
             // Fallback: if no pages returned, store with the single page from exchangeCode
@@ -1218,7 +1262,8 @@ class DashboardController extends Controller
             }
 
             session()->forget('oauth_facebook_state');
-            return redirect('/dashboard/social')->with('success', "Facebook connected: {$pageCount} page(s) linked.");
+            $igSuffix = ($igCount ?? 0) > 0 ? " · {$igCount} Instagram account(s) auto-linked" : '';
+            return redirect('/dashboard/social')->with('success', "Facebook connected: {$pageCount} page(s) linked{$igSuffix}.");
         } catch (\Throwable $e) {
             Log::error('Facebook OAuth callback failed', ['error' => $e->getMessage()]);
             return redirect('/dashboard/social')->with('error', 'Failed to connect Facebook: ' . $e->getMessage());

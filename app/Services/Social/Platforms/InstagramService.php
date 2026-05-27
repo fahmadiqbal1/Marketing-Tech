@@ -10,7 +10,12 @@ use Illuminate\Support\Facades\Log;
 
 class InstagramService implements SocialPlatformInterface
 {
-    private const GRAPH_URL = 'https://graph.instagram.com/v19.0';
+    // graph.facebook.com works for IG Business endpoints AND accepts the
+    // Facebook page access token we store (page-linked IG model). graph.instagram.com
+    // only accepts Instagram-direct-login tokens — incompatible with our flow.
+    private const GRAPH_URL = 'https://graph.facebook.com/v19.0';
+    // OAuth endpoints kept for reference but unused — we OAuth via Facebook
+    // and auto-discover linked IG Business accounts in socialFacebookCallback.
     private const OAUTH_URL = 'https://api.instagram.com/oauth/authorize';
     private const TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
     private const LONG_TOKEN_URL = 'https://graph.instagram.com/access_token';
