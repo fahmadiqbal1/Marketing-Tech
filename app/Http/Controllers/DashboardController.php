@@ -2049,18 +2049,30 @@ class DashboardController extends Controller
         ]);
     }
 
+    /**
+     * X (Twitter) OAuth 2.0 PKCE — used by our TwitterService — has NO
+     * client_credentials grant. Only authorization_code + refresh_token, both
+     * of which require a real user. The legacy oauth2/token endpoint with
+     * client_credentials expects the OAuth 1.0a Consumer Key/Secret, NOT the
+     * OAuth 2.0 Client ID/Secret we collect — that's why this 403'd.
+     *
+     * Same pattern as YouTube and TikTok: validate format, let Connect prove.
+     *
+     * X v2 OAuth 2.0 Client ID is a base64url-encoded string typically ending
+     * with ":1:ci" (e.g. WFNpcmt...NjphTpjaQ decodes to ...:1:ci).
+     */
     private function verifyTwitterAppCredentials(string $clientId, string $clientSecret): array
     {
-        $response = Http::timeout(10)
-            ->withBasicAuth($clientId, $clientSecret)
-            ->asForm()
-            ->post('https://api.twitter.com/oauth2/token', ['grant_type' => 'client_credentials']);
+        $clientId     = trim($clientId);
+        $clientSecret = trim($clientSecret);
 
-        if ($response->successful() && ! empty($response->json('access_token'))) {
-            return [true, 'Twitter App', null];
+        if (! preg_match('#^[A-Za-z0-9_\-]{20,}$#', $clientId)) {
+            return [false, null, 'Twitter: Client ID looks malformed (expected base64url, 20+ chars).'];
         }
-
-        return [false, null, 'Twitter: ' . ($response->json('error_description') ?? $response->status())];
+        if (strlen($clientSecret) < 40) {
+            return [false, null, 'Twitter: Client Secret looks too short — re-copy from the X developer portal.'];
+        }
+        return [true, 'X App — verify via Connect', null];
     }
 
     private function verifyMetaAppCredentials(string $appId, string $appSecret): array
