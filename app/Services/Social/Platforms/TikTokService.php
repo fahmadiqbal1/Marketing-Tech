@@ -59,14 +59,22 @@ class TikTokService implements SocialPlatformInterface
 
     public function exchangeCode(string $code, string $codeVerifier): array
     {
-        return Http::asForm()->post(self::TOKEN_URL, [
+        // TikTok v2 returns fields at the top level (access_token, refresh_token,
+        // open_id, expires_in, scope, token_type). The legacy v1 wrapped it in
+        // {data:{...}} — that shape no longer exists.
+        $body = Http::asForm()->post(self::TOKEN_URL, [
             'client_key'    => config('services.tiktok.client_key'),
             'client_secret' => config('services.tiktok.client_secret'),
             'code'          => $code,
             'grant_type'    => 'authorization_code',
             'redirect_uri'  => config('services.tiktok.redirect_uri'),
             'code_verifier' => $codeVerifier,
-        ])->throw()->json('data'); // TikTok wraps response in data.{}
+        ])->throw()->json() ?? [];
+
+        if (empty($body['access_token'])) {
+            throw new \RuntimeException('TikTok token exchange returned no access_token: ' . json_encode($body));
+        }
+        return $body;
     }
 
     /**

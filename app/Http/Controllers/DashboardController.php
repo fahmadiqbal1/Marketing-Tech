@@ -1253,9 +1253,10 @@ class DashboardController extends Controller
         try {
             $tokenData = $svc->exchangeCode($request->get('code'), session('oauth_tiktok_verifier'));
             $openId    = $tokenData['open_id'] ?? null;
-            // Fetch creator info
+            // Fetch creator info — v2 endpoint is GET on open.tiktokapis.com with
+            // `fields` as a query parameter. The legacy open.tiktok.com host 404s.
             $profile   = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
-                ->post('https://open.tiktok.com/v2/user/info/', ['fields' => 'open_id,display_name,avatar_url'])
+                ->get('https://open.tiktokapis.com/v2/user/info/', ['fields' => 'open_id,display_name,avatar_url'])
                 ->json('data.user', []);
             $handle    = $openId ?? 'tiktok_user';
             $account = SocialAccount::updateOrCreate(
