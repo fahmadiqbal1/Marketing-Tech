@@ -2036,19 +2036,29 @@ class DashboardController extends Controller
         return [false, null, 'LinkedIn: ' . ($errorDesc ?: $response->status())];
     }
 
+    /**
+     * TikTok's OAuth (v2) does NOT support the client_credentials grant — only
+     * authorization_code and refresh_token (both require an actual user). So we
+     * cannot live-verify app credentials without OAuthing a real user. Same
+     * pattern as YouTube: validate format here, let Connect prove them.
+     *
+     * Sandbox client keys are 18 chars and start with "sb".
+     * Production client keys are 18 chars alphanumeric.
+     * Client secret is 32 alphanumeric chars in both modes.
+     */
     private function verifyTikTokAppCredentials(string $clientKey, string $clientSecret): array
     {
-        $response = Http::timeout(10)->asForm()->post('https://open-api.tiktok.com/oauth/access_token/v2/', [
-            'client_key'    => $clientKey,
-            'client_secret' => $clientSecret,
-            'grant_type'    => 'client_credential',
-        ]);
+        $clientKey    = trim($clientKey);
+        $clientSecret = trim($clientSecret);
 
-        if ($response->successful() && $response->json('data.error_code') === 0) {
-            return [true, 'TikTok App', null];
+        if (! preg_match('/^[a-z0-9]{16,32}$/i', $clientKey)) {
+            return [false, null, 'TikTok: Client Key looks malformed (expected 16-32 alphanumeric chars).'];
         }
-
-        return [false, null, 'TikTok: ' . ($response->json('data.description') ?? $response->status())];
+        if (strlen($clientSecret) < 24) {
+            return [false, null, 'TikTok: Client Secret looks too short — re-copy from the TikTok Developer Portal.'];
+        }
+        $mode = str_starts_with($clientKey, 'sb') ? 'Sandbox' : 'Production';
+        return [true, "TikTok App ({$mode}) — verify via Connect", null];
     }
 
     /**
