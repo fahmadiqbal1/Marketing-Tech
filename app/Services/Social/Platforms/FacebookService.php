@@ -38,7 +38,12 @@ class FacebookService implements SocialPlatformInterface
         $url   = self::OAUTH_URL . '?' . http_build_query([
             'client_id'     => config('services.facebook.client_id'),
             'redirect_uri'  => config('services.facebook.redirect_uri'),
-            'scope'         => 'pages_manage_posts,pages_read_engagement,pages_show_list,read_insights,public_profile',
+            // Scopes are gated by Meta's per-app Use Cases. Requesting one Meta hasn't
+            // enabled returns "Invalid Scopes" and aborts OAuth before consent.
+            // pages_manage_posts (required for actually posting) needs a "Manage Page"
+            // use case to be added under My Apps → Use Cases + App Review for Live mode.
+            // read_insights is deprecated → pages_read_engagement covers page metrics.
+            'scope'         => 'public_profile,email,pages_show_list,pages_read_engagement,business_management',
             'response_type' => 'code',
             'state'         => $state,
         ]);
