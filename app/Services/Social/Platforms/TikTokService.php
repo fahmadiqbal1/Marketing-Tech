@@ -286,10 +286,11 @@ class TikTokService implements SocialPlatformInterface
     public function getRecentPosts(SocialAccount $account, int $limit = 20): array
     {
         try {
+            // v2 video/list: POST on open.tiktokapis.com with `fields` as a query
+            // string param (NOT in the JSON body) and `max_count` in the body.
             $resp = Http::withToken($account->access_token)
-                ->post('https://open.tiktok.com/v2/video/list/', [
-                    'fields'   => ['id', 'title', 'create_time', 'like_count', 'comment_count', 'share_count', 'view_count'],
-                    'max_count'=> $limit,
+                ->post('https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,like_count,comment_count,share_count,view_count', [
+                    'max_count' => $limit,
                 ]);
             return collect($resp->json('data.videos', []))->map(fn($v) => [
                 'id'         => $v['id'] ?? null,
@@ -309,10 +310,12 @@ class TikTokService implements SocialPlatformInterface
     public function testConnection(SocialAccount $account): array
     {
         try {
+            // v2 user/info is GET with `fields` as a comma-separated query param.
+            // POST returns 404 from TikTok's load balancer with no body.
             $response = Http::timeout(10)
                 ->withToken($account->access_token)
-                ->post('https://open.tiktokapis.com/v2/user/info/', [
-                    'fields' => ['open_id', 'display_name'],
+                ->get('https://open.tiktokapis.com/v2/user/info/', [
+                    'fields' => 'open_id,display_name',
                 ]);
             if ($response->successful() && $response->json('data.user.open_id')) {
                 return ['healthy' => true, 'error' => null];
