@@ -209,8 +209,12 @@ class InstagramService implements SocialPlatformInterface
     public function testConnection(SocialAccount $account): array
     {
         try {
+            // FB-linked IG: query the IG Business account directly via graph.facebook.com
+            // with the page access token. graph.instagram.com/me would reject our page
+            // token ("Cannot parse access token") since it only accepts IG-direct tokens.
+            $igId    = $account->metadata['ig_business_id'] ?? $account->platform_user_id;
             $response = Http::timeout(10)
-                ->get('https://graph.instagram.com/me', [
+                ->get(self::GRAPH_URL . "/{$igId}", [
                     'fields'       => 'id,username',
                     'access_token' => $account->access_token,
                 ]);
