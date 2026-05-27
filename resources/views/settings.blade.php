@@ -42,8 +42,8 @@
                     </div>
                 </div>
                 <span class="badge text-xs"
-                      :class="config.openai_configured ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
-                      x-text="config.openai_configured ? 'Connected' : 'Not Set'"></span>
+                      :class="providerStatus('openai').classes"
+                      x-text="providerStatus('openai').label"></span>
             </div>
             <div class="space-y-3">
                 <div>
@@ -104,8 +104,8 @@
                     </div>
                 </div>
                 <span class="badge text-xs"
-                      :class="config.anthropic_configured ? 'bg-violet-500/20 text-violet-400 border border-violet-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
-                      x-text="config.anthropic_configured ? 'Connected' : 'Not Set'"></span>
+                      :class="providerStatus('anthropic').classes"
+                      x-text="providerStatus('anthropic').label"></span>
             </div>
             <div class="space-y-3">
                 <div>
@@ -166,8 +166,8 @@
                     </div>
                 </div>
                 <span class="badge text-xs"
-                      :class="config.gemini_configured ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
-                      x-text="config.gemini_configured ? 'Connected' : 'Not Set'"></span>
+                      :class="providerStatus('gemini').classes"
+                      x-text="providerStatus('gemini').label"></span>
             </div>
             <div class="space-y-3">
                 <div>
@@ -228,8 +228,8 @@
                     </div>
                 </div>
                 <span class="badge text-xs"
-                      :class="config.elevenlabs_configured ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
-                      x-text="config.elevenlabs_configured ? 'Connected' : 'Not Set'"></span>
+                      :class="providerStatus('elevenlabs').classes"
+                      x-text="providerStatus('elevenlabs').label"></span>
             </div>
             <div class="space-y-3">
                 <div>
@@ -279,8 +279,8 @@
                     </div>
                 </div>
                 <span class="badge text-xs"
-                      :class="config.replicate_configured ? 'bg-pink-500/20 text-pink-400 border border-pink-500/30' : 'bg-slate-500/20 text-slate-400 border border-slate-700'"
-                      x-text="config.replicate_configured ? 'Connected' : 'Not Set'"></span>
+                      :class="providerStatus('replicate').classes"
+                      x-text="providerStatus('replicate').label"></span>
             </div>
             <div class="space-y-3">
                 <div>
@@ -740,19 +740,42 @@ function settingsApp() {
             await this.loadCustomPlatforms();
             await this.loadMcpServers();
 
-            // Auto-test on first load per session only (prevents rate-limit churn
-            // from page reloads). User can always click the ⚡ Test button manually.
+            // Auto-test EVERY configured provider on first load per session.
+            // Earlier this only covered OpenAI/Anthropic/Gemini — meaning revoked
+            // ElevenLabs/Replicate tokens silently showed green ("Connected" =
+            // "key in DB", not "key works"). Now all five get re-verified so a
+            // revoked token surfaces as a red badge instead of dummy-green.
             try {
                 const lastTested = sessionStorage.getItem('settings_auto_test_at');
                 if (! lastTested) {
                     const autoTest = [];
-                    if (this.config.openai_configured)    autoTest.push('openai');
-                    if (this.config.anthropic_configured) autoTest.push('anthropic');
-                    if (this.config.gemini_configured)    autoTest.push('gemini');
+                    if (this.config.openai_configured)     autoTest.push('openai');
+                    if (this.config.anthropic_configured)  autoTest.push('anthropic');
+                    if (this.config.gemini_configured)     autoTest.push('gemini');
+                    if (this.config.elevenlabs_configured) autoTest.push('elevenlabs');
+                    if (this.config.replicate_configured)  autoTest.push('replicate');
                     for (const p of autoTest) { this.testConnection(p); }
                     sessionStorage.setItem('settings_auto_test_at', String(Date.now()));
                 }
             } catch (e) { /* sessionStorage might be unavailable */ }
+        },
+
+        // Three-state badge for a provider card. Reflects the LAST live test
+        // result when available, falls back to "Saved (not verified)" if a key
+        // exists but no test has been run, else "Not Set". Prevents the
+        // dummy-green problem where a revoked token still showed Connected.
+        providerStatus(provider) {
+            const r = this.testResult?.[provider];
+            const hasKey = !! this.config?.[provider + '_configured'];
+            if (r) {
+                return r.success
+                    ? { label: 'Connected',  classes: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' }
+                    : { label: 'Auth failed', classes: 'bg-red-500/20 text-red-400 border border-red-500/30' };
+            }
+            if (hasKey) {
+                return { label: 'Saved · click ⚡', classes: 'bg-amber-500/20 text-amber-400 border border-amber-500/30' };
+            }
+            return { label: 'Not Set', classes: 'bg-slate-500/20 text-slate-400 border border-slate-700' };
         },
 
         markChanged() {
