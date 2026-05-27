@@ -585,6 +585,9 @@
                             ['twitter',   'Twitter/X', '#1DA1F2'],
                             ['linkedin',  'LinkedIn',  '#0077B5'],
                             ['youtube',   'YouTube',   '#FF0000'],
+                            ['threads',   'Threads',   '#FFFFFF'],
+                            ['bluesky',   'Bluesky',   '#1185FE'],
+                            ['mastodon',  'Mastodon',  '#6364FF'],
                         ] as [$platform, $label, $color])
                         <div class="stat-card card-lift relative overflow-hidden"
                              style="border-top: 2px solid {{ $color }}40; box-shadow: 0 4px 24px rgba(0,0,0,0.4), 0 0 0 1px {{ $color }}15, inset 0 1px 0 rgba(255,255,255,0.04);">
@@ -676,8 +679,24 @@
                             </template>
                             @endif
 
-                            {{-- All platforms: real OAuth redirect --}}
+                            {{-- Connect action: OAuth redirect for 6 main platforms + Threads;
+                                 modal-based for Bluesky/Mastodon (no OAuth, user-supplied creds). --}}
                             <div class="flex gap-2 mt-auto">
+                                @if(in_array($platform, ['bluesky', 'mastodon']))
+                                <button type="button"
+                                        @click="openManualConnect('{{ $platform }}')"
+                                        class="flex-1 text-center text-xs py-1.5 rounded-lg font-medium transition-colors"
+                                        :class="accountFor('{{ $platform }}')?.is_connected
+                                            ? 'bg-slate-700 hover:bg-slate-600 text-slate-300'
+                                            : 'bg-violet-600 hover:bg-violet-500 text-white'">
+                                    <template x-if="accountFor('{{ $platform }}') && accountFor('{{ $platform }}').is_connected">
+                                        <span>Reconnect</span>
+                                    </template>
+                                    <template x-if="!accountFor('{{ $platform }}') || !accountFor('{{ $platform }}').is_connected">
+                                        <span>Connect</span>
+                                    </template>
+                                </button>
+                                @else
                                 <a href="/dashboard/social/auth/{{ $platform }}/redirect"
                                    class="flex-1 text-center text-xs py-1.5 rounded-lg font-medium transition-colors"
                                    :class="accountFor('{{ $platform }}')?.is_connected
@@ -690,6 +709,7 @@
                                         <span>Connect via OAuth</span>
                                     </template>
                                 </a>
+                                @endif
                                 <template x-if="accountFor('{{ $platform }}') && accountFor('{{ $platform }}').is_connected">
                                     <button @click="testAccount('{{ $platform }}')"
                                             :disabled="testing === '{{ $platform }}'"
@@ -715,6 +735,80 @@
                         @endforeach
                     </div>
                 </template>
+
+                {{-- Manual-credential modal — used by Bluesky (handle + app password)
+                     and Mastodon (instance URL + access token). Both bypass OAuth
+                     because they're either federated (Mastodon) or use a self-served
+                     credential model (Bluesky app passwords). --}}
+                <div x-show="manualConnect.open"
+                     x-cloak
+                     @keydown.escape.window="manualConnect.open = false"
+                     class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                    <div @click.away="manualConnect.open = false"
+                         class="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <h3 class="text-lg font-semibold text-white" x-text="manualConnect.platform === 'bluesky' ? 'Connect Bluesky' : 'Connect Mastodon'"></h3>
+                            <button @click="manualConnect.open = false" class="text-slate-500 hover:text-slate-300">&times;</button>
+                        </div>
+
+                        {{-- Bluesky fields --}}
+                        <template x-if="manualConnect.platform === 'bluesky'">
+                            <div class="space-y-3">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 uppercase mb-1">Handle</label>
+                                    <input type="text" x-model="manualConnect.handle"
+                                           placeholder="aviva.bsky.social"
+                                           class="form-input w-full text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">Without the @ — e.g. <code class="text-slate-400">aviva.bsky.social</code></p>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 uppercase mb-1">App Password</label>
+                                    <input type="password" x-model="manualConnect.appPassword"
+                                           placeholder="xxxx-xxxx-xxxx-xxxx"
+                                           class="form-input w-full text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">
+                                        Generate at
+                                        <a href="https://bsky.app/settings/app-passwords" target="_blank" class="text-violet-400 hover:text-violet-300">bsky.app/settings/app-passwords</a>
+                                        — never your account password.
+                                    </p>
+                                </div>
+                            </div>
+                        </template>
+
+                        {{-- Mastodon fields --}}
+                        <template x-if="manualConnect.platform === 'mastodon'">
+                            <div class="space-y-3">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 uppercase mb-1">Instance URL</label>
+                                    <input type="text" x-model="manualConnect.instance"
+                                           placeholder="https://mastodon.social"
+                                           class="form-input w-full text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">Your home server, e.g. <code class="text-slate-400">https://mastodon.social</code> or <code class="text-slate-400">https://mas.to</code></p>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-400 uppercase mb-1">Access Token</label>
+                                    <input type="password" x-model="manualConnect.accessToken"
+                                           class="form-input w-full text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">
+                                        On your instance: <strong>Preferences → Development → New application</strong>.
+                                        Scopes needed: <code class="text-slate-400">read write:statuses write:media</code>.
+                                    </p>
+                                </div>
+                            </div>
+                        </template>
+
+                        <p x-show="manualConnect.error" class="text-xs text-red-400 bg-red-500/10 rounded-lg px-3 py-2" x-text="manualConnect.error"></p>
+
+                        <div class="flex gap-2 pt-2">
+                            <button @click="saveManualConnect()" :disabled="manualConnect.saving"
+                                    class="btn-primary flex-1 text-sm py-2 flex items-center justify-center gap-1.5">
+                                <span x-show="manualConnect.saving" class="inline-block animate-spin text-xs">↻</span>
+                                <span x-text="manualConnect.saving ? 'Connecting…' : 'Connect'"></span>
+                            </button>
+                            <button @click="manualConnect.open = false" class="px-4 py-2 text-sm text-slate-400 hover:text-slate-200">Cancel</button>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -1178,6 +1272,61 @@ function accountsComponent() {
         accounts: [],
         accountsLoading: false,
         testing: null,
+
+        // Manual-credential modal state (Bluesky + Mastodon — non-OAuth platforms).
+        manualConnect: {
+            open: false,
+            platform: '',     // 'bluesky' | 'mastodon'
+            handle: '',       // Bluesky
+            appPassword: '',  // Bluesky
+            instance: '',     // Mastodon
+            accessToken: '',  // Mastodon
+            saving: false,
+            error: '',
+        },
+
+        openManualConnect(platform) {
+            const existing = this.accountFor(platform);
+            this.manualConnect = {
+                open: true,
+                platform,
+                handle:      existing?.handle ?? '',
+                appPassword: '',
+                instance:    existing?.metadata?.instance ?? 'https://mastodon.social',
+                accessToken: '',
+                saving: false,
+                error: '',
+            };
+        },
+
+        async saveManualConnect() {
+            const m = this.manualConnect;
+            m.error = '';
+            // Client-side validation
+            if (m.platform === 'bluesky' && (!m.handle.trim() || !m.appPassword.trim())) {
+                m.error = 'Handle and app password are required.';
+                return;
+            }
+            if (m.platform === 'mastodon' && (!m.instance.trim() || !m.accessToken.trim())) {
+                m.error = 'Instance URL and access token are required.';
+                return;
+            }
+            m.saving = true;
+            try {
+                const payload = m.platform === 'bluesky'
+                    ? { handle: m.handle.trim(), app_password: m.appPassword }
+                    : { instance: m.instance.trim().replace(/\/$/, ''), access_token: m.accessToken };
+                const r = await apiPost(`/dashboard/api/social/${m.platform}/connect`, payload);
+                if (r.error) { m.error = r.error; return; }
+                m.open = false;
+                showToast(m.platform + ' connected successfully', 'success');
+                await this.load();
+            } catch (e) {
+                m.error = e.message;
+            } finally {
+                m.saving = false;
+            }
+        },
 
         async init() { await this.load(); },
 

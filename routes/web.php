@@ -47,6 +47,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/oauth/tiktok/callback',     [DashboardController::class, 'socialTikTokCallback']);
     Route::get('/oauth/youtube/redirect',    [DashboardController::class, 'socialYouTubeRedirect']);
     Route::get('/oauth/youtube/callback',    [DashboardController::class, 'socialYouTubeCallback']);
+    Route::get('/oauth/threads/redirect',    [DashboardController::class, 'socialThreadsRedirect']);
+    Route::get('/oauth/threads/callback',    [DashboardController::class, 'socialThreadsCallback']);
 });
 
 Route::get('/health', function () {
@@ -158,6 +160,8 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
     Route::get('/social/auth/tiktok/callback',     [DashboardController::class, 'socialTikTokCallback']);
     Route::get('/social/auth/youtube/redirect',    [DashboardController::class, 'socialYouTubeRedirect']);
     Route::get('/social/auth/youtube/callback',    [DashboardController::class, 'socialYouTubeCallback']);
+    Route::get('/social/auth/threads/redirect',    [DashboardController::class, 'socialThreadsRedirect']);
+    Route::get('/social/auth/threads/callback',    [DashboardController::class, 'socialThreadsCallback']);
 
     Route::prefix('api')->group(function () {
 
@@ -245,6 +249,11 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
             Route::post('/social-credentials/{platform}/verify', [DashboardController::class, 'apiVerifySocialCredentials']);
             Route::post('/social-accounts/{id}/test', [DashboardController::class, 'apiTestSocialAccount']);
             Route::get('/social/quota-status', [DashboardController::class, 'apiSocialQuotaStatus']);
+
+            // Manual-credential platforms (no OAuth — user supplies handle+password
+            // or instance+token). Live-verified before save; never dummy-green.
+            Route::post('/social/bluesky/connect',  [DashboardController::class, 'apiConnectBluesky']);
+            Route::post('/social/mastodon/connect', [DashboardController::class, 'apiConnectMastodon']);
 
             // Intelligence layer
             Route::get('/intelligence/stats', [DashboardController::class, 'apiIntelligenceStats']);

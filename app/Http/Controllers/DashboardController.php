@@ -2219,4 +2219,148 @@ class DashboardController extends Controller
             'bandit_enabled'   => config('agents.bandit_model_selection', false),
         ]);
     }
+
+    // ── Bluesky direct-connect (no OAuth — handle + app password) ──────
+    public function apiConnectBluesky(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'handle'       => 'required|string|min:3|max:255',
+            'app_password' => 'required|string|min:8|max:255',
+        ]);
+
+        // Live-verify via login. If creds bad, fail fast and DON'T save.
+        try {
+            $svc     = new \App\Services\Social\Platforms\BlueskyService();
+            $stub    = new SocialAccount(['handle' => $validated['handle'], 'access_token' => $validated['app_password']]);
+            $health  = $svc->testConnection($stub);
+            if (! ($health['healthy'] ?? false)) {
+                return response()->json(['error' => $health['error'] ?? 'Bluesky login failed.'], 422);
+            }
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Bluesky verification error: ' . $e->getMessage()], 422);
+        }
+
+        $account = SocialAccount::updateOrCreate(
+            ['platform' => 'bluesky', 'handle' => $validated['handle']],
+            [
+                'platform_user_id'    => $validated['handle'],
+                'display_name'        => $validated['handle'],
+                'access_token'        => $validated['app_password'],
+                'refresh_token'       => null,
+                'token_expires_at'    => null,
+                'is_connected'        => true,
+                'connection_healthy'  => true,
+                'last_tested_at'      => now(),
+                'last_error'          => null,
+                'last_synced_at'      => now(),
+                'metadata'            => ['source' => 'manual_app_password'],
+            ]
+        );
+
+        return response()->json(['ok' => true, 'account_id' => $account->id]);
+    }
+
+    // ── Mastodon direct-connect (no OAuth — per-instance access token) ──
+    public function apiConnectMastodon(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'instance'     => 'required|url|max:255',
+            'access_token' => 'required|string|min:20|max:512',
+        ]);
+        $instance = rtrim($validated['instance'], '/');
+
+        try {
+            $svc    = new \App\Services\Social\Platforms\MastodonService();
+            $stub   = new SocialAccount([
+                'platform'     => 'mastodon',
+                'access_token' => $validated['access_token'],
+                'metadata'     => ['instance' => $instance],
+            ]);
+            $health = $svc->testConnection($stub);
+            if (! ($health['healthy'] ?? false)) {
+                return response()->json(['error' => $health['error'] ?? 'Mastodon verify_credentials failed.'], 422);
+            }
+
+            // Pull the verified account info for nice display_name + user_id.
+            $info = \Illuminate\Support\Facades\Http::withToken($validated['access_token'])
+                ->get($instance . '/api/v1/accounts/verify_credentials')
+                ->json();
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Mastodon verification error: ' . $e->getMessage()], 422);
+        }
+
+        $handle = ($info['username'] ?? 'user') . '@' . parse_url($instance, PHP_URL_HOST);
+        $account = SocialAccount::updateOrCreate(
+            ['platform' => 'mastodon', 'handle' => $handle],
+            [
+                'platform_user_id'   => (string) ($info['id'] ?? $handle),
+                'display_name'       => $info['display_name'] ?? $info['username'] ?? $handle,
+                'access_token'       => $validated['access_token'],
+                'is_connected'       => true,
+                'connection_healthy' => true,
+                'last_tested_at'     => now(),
+                'last_error'         => null,
+                'last_synced_at'     => now(),
+                'metadata'           => ['instance' => $instance, 'username' => $info['username'] ?? null],
+            ]
+        );
+
+        return response()->json(['ok' => true, 'account_id' => $account->id]);
+    }
+
+    // ── Threads OAuth — separate Meta app from Facebook ─────────────────
+    public function socialThreadsRedirect(): \Illuminate\Http\RedirectResponse
+    {
+        $this->loadTenantCredentialsIntoConfig('threads');
+        $svc = new \App\Services\Social\Platforms\ThreadsService();
+        if (! $svc->isConfigured()) {
+            return redirect('/dashboard/social')->with('error', 'Threads API credentials not configured. Save them in the Credentials tab first.');
+        }
+        $data = $svc->getAuthorizationUrl();
+        session(['oauth_threads_state' => $data['state']]);
+        return redirect($data['url']);
+    }
+
+    public function socialThreadsCallback(Request $request): \Illuminate\Http\RedirectResponse
+    {
+        $this->loadTenantCredentialsIntoConfig('threads');
+        if ($request->has('error')) {
+            return redirect('/dashboard/social')->with('error', 'Threads authorization denied: ' . $request->get('error_description', $request->get('error')));
+        }
+        if ($request->get('state') !== session('oauth_threads_state')) {
+            return redirect('/dashboard/social')->with('error', 'Threads OAuth state mismatch — possible CSRF.');
+        }
+        try {
+            $svc       = new \App\Services\Social\Platforms\ThreadsService();
+            $tokenData = $svc->exchangeCode($request->get('code'));
+
+            $userId = $tokenData['user_id'] ?? 'me';
+            $info   = \Illuminate\Support\Facades\Http::get('https://graph.threads.net/v1.0/me', [
+                'fields'       => 'id,username,name',
+                'access_token' => $tokenData['access_token'],
+            ])->json();
+
+            $handle = $info['username'] ?? (string) $userId;
+            $account = SocialAccount::updateOrCreate(
+                ['platform' => 'threads', 'handle' => $handle],
+                [
+                    'platform_user_id'   => (string) ($info['id'] ?? $userId),
+                    'display_name'       => $info['name'] ?? $info['username'] ?? $handle,
+                    'access_token'       => $tokenData['access_token'],
+                    'refresh_token'      => null,
+                    'token_expires_at'   => now()->addSeconds($tokenData['expires_in'] ?? 5184000),
+                    'is_connected'       => true,
+                    'last_error'         => null,
+                    'last_synced_at'     => now(),
+                ]
+            );
+            EvaluateSocialAccount::dispatch($account->id, 'threads');
+            TestSocialConnectionJob::dispatch($account);
+            session()->forget('oauth_threads_state');
+            return redirect('/dashboard/social')->with('success', "Threads connected (@{$handle}).");
+        } catch (\Throwable $e) {
+            Log::error('Threads OAuth callback failed', ['error' => $e->getMessage()]);
+            return redirect('/dashboard/social')->with('error', 'Failed to connect Threads: ' . $e->getMessage());
+        }
+    }
 }
