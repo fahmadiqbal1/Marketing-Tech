@@ -2,6 +2,7 @@
 
 namespace App\Services\Media;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -116,6 +117,12 @@ class MediaGenerationService
             ];
         }
 
+        // Serve an identical prior generation instead of paying to regenerate.
+        $cacheKey = 'genimg:' . md5("dalle|{$model}|{$size}|{$quality}|{$prompt}");
+        if ($hit = $this->cachedImage($cacheKey)) {
+            return $hit;
+        }
+
         try {
             $response = Http::withHeaders([
                 'Authorization' => "Bearer {$apiKey}",
@@ -145,13 +152,15 @@ class MediaGenerationService
                 Storage::put($storageKey, $imageContent);
             }
 
-            return [
+            $result = [
                 'storage_key' => $storageKey,
                 'prompt'      => $prompt,
                 'size'        => $size,
                 'source'      => 'dall-e',
                 'success'     => true,
             ];
+            Cache::put($cacheKey, $result, now()->addDays(7));
+            return $result;
         } catch (\Throwable $e) {
             Log::error("[MediaGenerationService] generateImage failed: " . $e->getMessage());
             return [
@@ -255,6 +264,23 @@ class MediaGenerationService
     }
 
     /**
+     * Return a previously generated image for an identical request, if the file
+     * still exists on disk. Lets us skip paying to regenerate the same creative.
+     */
+    private function cachedImage(string $cacheKey): ?array
+    {
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && ! empty($cached['storage_key'])) {
+            try {
+                if ($this->disk()->exists($cached['storage_key'])) {
+                    return array_merge($cached, ['cached' => true]);
+                }
+            } catch (\Throwable) {}
+        }
+        return null;
+    }
+
+    /**
      * Generate a platform-sized ad creative image.
      * Prefers Replicate Flux 2 Pro when REPLICATE_API_TOKEN is configured
      * (better quality + native aspect ratio support, ~$0.04/image vs DALL-E
@@ -310,6 +336,12 @@ class MediaGenerationService
         $model       = $options['model']        ?? 'black-forest-labs/flux-2-pro';
         $aspectRatio = $options['aspect_ratio'] ?? '1:1';
 
+        // Serve an identical prior generation instead of paying Replicate again.
+        $cacheKey = 'genimg:' . md5("replicate|{$model}|{$aspectRatio}|{$prompt}");
+        if ($hit = $this->cachedImage($cacheKey)) {
+            return $hit;
+        }
+
         try {
             $resp = Http::withHeaders([
                 'Authorization' => "Bearer {$apiKey}",
@@ -357,13 +389,15 @@ class MediaGenerationService
                 Storage::put($storageKey, $imageContent);
             }
 
-            return [
+            $result = [
                 'storage_key' => $storageKey,
                 'prompt'      => $prompt,
                 'size'        => $aspectRatio,
                 'source'      => 'replicate:' . $model,
                 'success'     => true,
             ];
+            Cache::put($cacheKey, $result, now()->addDays(7));
+            return $result;
         } catch (\Throwable $e) {
             Log::error("[MediaGenerationService] generateImageViaReplicate failed: " . $e->getMessage());
             return [
@@ -428,11 +462,12 @@ class MediaGenerationService
             $status     = $prediction['status']  ?? 'unknown';
             $videoUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
 
-            // Poll if still running (Prefer:wait should usually catch it, but fall back)
+            // Poll if still running (Prefer:wait should usually catch it, but fall back).
+            // NB: parenthesised in_array — the old `$a && $b || $c` form looped on
+            // 'processing' even when $pollUrl was null.
             $pollUrl = $prediction['urls']['get'] ?? null;
             $waited  = 0;
-            while ($pollUrl && $status === 'starting' || $status === 'processing') {
-                if ($waited >= 120) break;
+            while ($pollUrl && in_array($status, ['starting', 'processing'], true) && $waited < 120) {
                 sleep(3); $waited += 3;
                 $poll = Http::withToken($apiKey)->timeout(15)->get($pollUrl);
                 if ($poll->failed()) break;

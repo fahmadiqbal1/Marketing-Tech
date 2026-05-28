@@ -23,6 +23,9 @@ class TelegramBotService
     private array  $allowedUsers;
     private ?string $businessId = null;
 
+    /** Working media disk, resolved once (MinIO → default). Avoids throwing on every upload. */
+    private ?\Illuminate\Contracts\Filesystem\Filesystem $mediaDiskCache = null;
+
     public function __construct(
         private readonly AgentOrchestrator       $orchestrator,
         private readonly CommandHandler          $commandHandler,
@@ -1074,11 +1077,10 @@ SYS;
 
         $key = 'uploads/' . Str::uuid() . '.' . $ext;
         try {
-            Storage::disk('minio')->put($key, $content);
+            $this->mediaDisk()->put($key, $content);
             return $key;
         } catch (\Throwable $e) {
-            // MinIO may be unavailable — fall back to the default disk so
-            // ingestion still works (Remotion/Flux images land here too).
+            // Last-ditch fallback to the framework default helper.
             try {
                 Storage::put($key, $content);
                 return $key;
@@ -1086,6 +1088,25 @@ SYS;
                 Log::error('TelegramBotService: media upload failed', ['error' => $e2->getMessage()]);
                 return null;
             }
+        }
+    }
+
+    /**
+     * Resolve the working media disk once. MinIO needs league/flysystem-aws-s3-v3;
+     * when that isn't installed, constructing the 'minio' disk throws — so we fall
+     * back to the default disk and cache the result instead of throwing per upload.
+     */
+    private function mediaDisk(): \Illuminate\Contracts\Filesystem\Filesystem
+    {
+        if ($this->mediaDiskCache) {
+            return $this->mediaDiskCache;
+        }
+        try {
+            $d = Storage::disk('minio');
+            $d->getAdapter(); // force adapter construction so a missing S3 package fails here
+            return $this->mediaDiskCache = $d;
+        } catch (\Throwable) {
+            return $this->mediaDiskCache = Storage::disk(config('filesystems.default', 'local'));
         }
     }
 
