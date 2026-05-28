@@ -84,7 +84,7 @@ class AskNextBusinessQuestionJob implements ShouldQueue
 
         foreach ($allowed as $chatId) {
             try {
-                $resp = $tenantBot->sendMessage((int) $chatId, $text, null, 'Markdown');
+                $resp = $tenantBot->sendMessage((int) $chatId, $text, [], 'Markdown');
                 if ($mid = ($resp['result']['message_id'] ?? null)) {
                     $next->telegram_message_id = (int) $mid;
                 }

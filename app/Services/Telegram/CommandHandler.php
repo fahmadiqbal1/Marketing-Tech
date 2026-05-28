@@ -427,7 +427,7 @@ MSG
             }
         }
 
-        $this->bot()->sendMessage($chatId, $text, null, 'Markdown');
+        $this->bot()->sendMessage($chatId, $text, [], 'Markdown');
 
         // If there are open questions and none have been asked yet, kick off
         // the asker so the owner can start answering right away.
