@@ -51,13 +51,21 @@ class LessonService
         $normalised  = strtolower(preg_replace('/\s+/', ' ', $lesson));
         $contentHash = md5(($businessId ?? 'shared') . '|' . mb_substr($normalised, 0, 500));
 
-        // Dedup — same lesson for same scope already captured.
+        // 1) Exact-duplicate guard (byte-identical after normalisation).
         $existing = KnowledgeBase::withoutGlobalScopes()
             ->where('content_hash', $contentHash)
             ->first();
         if ($existing) {
             $existing->increment('access_count');
             return $existing;
+        }
+
+        // 2) SEMANTIC near-duplicate guard — if two links carry the same insight
+        //    worded differently, absorb it once. We pull the closest existing
+        //    lessons (full-text) and compare token overlap; >= threshold = dupe.
+        if ($near = $this->findNearDuplicate($businessId, $lesson)) {
+            $near->increment('access_count'); // reinforce instead of duplicate
+            return $near;
         }
 
         try {
@@ -142,6 +150,70 @@ class LessonService
         return "Lessons learned so far (apply these — they come from past results, "
              . "your own corrections, and what works across similar businesses):\n"
              . implode("\n", $lines);
+    }
+
+    /**
+     * Find an existing lesson in scope that is semantically near-identical to a
+     * candidate. Uses the Postgres full-text index to fetch the most lexically
+     * related lessons, then a token Jaccard overlap to decide duplication.
+     * No embeddings needed; fast for the lesson corpus size.
+     */
+    private function findNearDuplicate(?string $businessId, string $candidate): ?KnowledgeBase
+    {
+        $scope = KnowledgeBase::withoutGlobalScopes()
+            ->where('category', self::CATEGORY)
+            ->where(function ($q) use ($businessId) {
+                $q->whereNull('business_id');
+                if ($businessId) {
+                    $q->orWhere('business_id', $businessId);
+                }
+            });
+
+        // Candidate token set (used both for FTS query and Jaccard).
+        $candTokens = $this->tokenSet($candidate);
+        if (count($candTokens) < 3) {
+            return null; // too short to judge
+        }
+
+        $rows = collect();
+        try {
+            $rows = (clone $scope)
+                ->whereRaw("to_tsvector('english', content) @@ plainto_tsquery('english', ?)", [$candidate])
+                ->limit(15)
+                ->get(['id', 'content', 'access_count']);
+        } catch (\Throwable) {
+            // FTS unavailable — fall back to scanning the most recent lessons.
+            $rows = (clone $scope)->latest('created_at')->limit(50)->get(['id', 'content', 'access_count']);
+        }
+        if ($rows->isEmpty()) {
+            // Last resort: small corpus, compare against everything.
+            $rows = (clone $scope)->limit(200)->get(['id', 'content', 'access_count']);
+        }
+
+        foreach ($rows as $row) {
+            $sim = $this->jaccard($candTokens, $this->tokenSet((string) $row->content));
+            if ($sim >= 0.55) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /** Lowercased, stop-word-stripped unique token set for overlap scoring. */
+    private function tokenSet(string $text): array
+    {
+        static $stop = ['the','a','an','and','or','to','of','for','in','on','with','your','our','their','is','are','be','it','this','that','as','at','by','from','you','we','they','will','should','must','can','if','when','use','using','not','no','do'];
+        $words = preg_split('/[^a-z0-9]+/', strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = array_filter($words, fn ($w) => strlen($w) > 2 && ! in_array($w, $stop, true));
+        return array_values(array_unique($words));
+    }
+
+    private function jaccard(array $a, array $b): float
+    {
+        if (empty($a) || empty($b)) return 0.0;
+        $inter = count(array_intersect($a, $b));
+        $union = count(array_unique(array_merge($a, $b)));
+        return $union > 0 ? $inter / $union : 0.0;
     }
 
     /** Count of lessons in scope — for /profile-style status surfaces. */

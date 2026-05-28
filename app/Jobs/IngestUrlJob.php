@@ -86,10 +86,22 @@ class IngestUrlJob implements ShouldQueue
 
         // Comprehend — analyse for marketing-content patterns, not just summarise.
         $purposeLine = $this->purpose ?: 'understand what content style/topics work for this kind of business on social media';
+
+        // Pull what we already know so the model only surfaces NOVEL patterns —
+        // avoids re-learning the same lesson when two links overlap.
+        $alreadyKnown = $lessons->recall(null, "{$purposeLine} healthcare social media content", 12);
+        $knownBlock = empty($alreadyKnown)
+            ? '(nothing yet)'
+            : implode("\n", array_map(fn ($l) => "- {$l}", $alreadyKnown));
+
         $system = <<<SYS
 You are a social-media content strategist analysing source material for
 {$business->name} (a healthcare business). The owner shared this so we can
 {$purposeLine}.
+
+We ALREADY know these lessons — do NOT repeat any of them, even reworded. Only
+surface genuinely NEW patterns/lessons not covered below:
+{$knownBlock}
 
 Analyse the content and return via the structured tool:
 - summary: 2-4 sentences on what this source IS and its main substance.
