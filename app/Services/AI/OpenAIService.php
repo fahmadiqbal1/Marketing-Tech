@@ -106,10 +106,12 @@ class OpenAIService
     /**
      * Generate text embeddings for semantic search.
      */
-    public function embed(string|array $input): array
+    public function embed(string|array $input, ?string $model = null, ?int $dimensions = null): array
     {
-        $model      = config('agents.openai.embedding_model', 'text-embedding-3-large');
-        $dimensions = config('agents.openai.embedding_dim', 3072);
+        // Callers may pin a model/dimension (e.g. memory uses 3-small @1536 to fit
+        // pgvector's index cap); otherwise fall back to the platform default.
+        $model      = $model      ?? config('agents.openai.embedding_model', 'text-embedding-3-large');
+        $dimensions = $dimensions ?? (int) config('agents.openai.embedding_dim', 3072);
 
         $texts = is_array($input) ? $input : [$input];
 

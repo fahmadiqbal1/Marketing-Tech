@@ -12,6 +12,10 @@ use Illuminate\Support\Facades\Schedule;
 // Prune old agent memories daily at 2am
 Schedule::command('agent:prune-memories')->dailyAt('02:00');
 
+// Memory: keep the pgvector semantic store warm — embed new knowledge + lessons
+// (idempotent; powers ContextAssembler's cheap vector-first retrieval).
+Schedule::command('memory:backfill-embeddings')->everySixHours();
+
 // Social: check for due scheduled posts every minute (queue: social)
 Schedule::job(new DispatchScheduledPosts, 'social')->everyMinute();
 

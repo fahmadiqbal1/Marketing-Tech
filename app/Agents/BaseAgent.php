@@ -709,7 +709,11 @@ abstract class BaseAgent
         $contextSegments  = []; // folded into the (cached) system prompt, not chat turns
 
         // ── 1. RAG context (filtered by similarity threshold, deduplicated) ──
-        $rawContext = $this->knowledge->search($job->instruction, topK: 5, categories: $this->getRagCategories());
+        // Unified memory retrieval: vector-first (cheap ANN, tenant + shared),
+        // PageIndex/ILIKE fallback only when vector hits are thin. Replaces the
+        // per-run PageIndex LLM reasoning call once the embedding store is warm.
+        $rawContext = app(\App\Services\Memory\ContextAssembler::class)
+            ->retrieve($job->business_id, $job->instruction, 5, $this->getRagCategories());
         $seen       = [];
         $usedChunks = [];
 
