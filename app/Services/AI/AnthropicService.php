@@ -167,6 +167,74 @@ class AnthropicService
     }
 
     /**
+     * Describe + classify an image with Claude Vision. Returns structured info
+     * the Business Awareness module uses to file media into the right dimension
+     * and decide whether to cut out the background.
+     *
+     * @return array{description: string, facts: array, tags: array, linked_dimension: string|null}
+     */
+    public function visionDescribe(string $base64Image, string $mediaType, string $businessName): array
+    {
+        $system = <<<SYS
+You are a visual analyst for {$businessName}'s marketing system. Describe the
+image factually and classify it so the marketing agents can use it well.
+
+Return via the structured tool:
+- description: 2-3 sentences. What's actually in the frame, the setting, mood,
+  lighting, colours. Be concrete (a marketer should be able to write a caption
+  from this alone).
+- facts: booleans — is_team_photo, is_equipment, is_product, is_interior,
+  is_exterior, is_service_demo, has_people, has_text_overlay, is_logo.
+- tags: 3-8 short retrieval tags (e.g. "reception", "ultrasound-machine",
+  "dental-chair", "waiting-room", "staff-portrait").
+- linked_dimension: which profile dimension this most informs, one of:
+  identity, services, team, visual_identity, location_hours, or null if none.
+SYS;
+
+        $schema = [
+            'name'   => 'image_analysis',
+            'schema' => [
+                'type'                 => 'object',
+                'additionalProperties' => false,
+                'properties'           => [
+                    'description'      => ['type' => 'string'],
+                    'facts'            => [
+                        'type'                 => 'object',
+                        'additionalProperties' => false,
+                        'properties'           => array_fill_keys(
+                            ['is_team_photo','is_equipment','is_product','is_interior','is_exterior','is_service_demo','has_people','has_text_overlay','is_logo'],
+                            ['type' => 'boolean']
+                        ),
+                        'required'             => ['is_team_photo','is_equipment','is_product','is_interior','is_exterior','is_service_demo','has_people','has_text_overlay','is_logo'],
+                    ],
+                    'tags'             => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'linked_dimension' => ['type' => ['string', 'null']],
+                ],
+                'required'             => ['description', 'facts', 'tags', 'linked_dimension'],
+            ],
+        ];
+
+        return $this->chat(
+            messages: [[
+                'role'    => 'user',
+                'content' => [
+                    ['type' => 'image', 'source' => [
+                        'type'       => 'base64',
+                        'media_type' => $mediaType,
+                        'data'       => $base64Image,
+                    ]],
+                    ['type' => 'text', 'text' => 'Analyse this image for our marketing profile.'],
+                ],
+            ]],
+            model:        'claude-opus-4-7',
+            systemPrompt: $system,
+            maxTokens:    1500,
+            temperature:  null,
+            jsonSchema:   $schema,
+        );
+    }
+
+    /**
      * Count tokens for a given text (used by test-connection endpoint).
      */
     public function countTokens(string $text, string $model = 'claude-haiku-4-5-20251001'): int

@@ -494,16 +494,35 @@ MSG
         }
         if (! $q) return false;
 
-        // Capture any attached media (photo, video, voice)
+        // Download + ingest any attached media. Each becomes a BusinessMediaAsset
+        // (Claude Vision description, tags, enhanced + cutout versions) via
+        // IngestBusinessMediaJob. We download here (bot has the token) and pass
+        // the storage key to the job.
         $attachments = [];
+        $bot = $this->bot();
+
+        $downloadAndQueue = function (string $fileId, string $ext, string $mediaType) use ($bot, $q, $text) {
+            $key = $bot->downloadTelegramMedia($fileId, $ext);
+            if (! $key) return null;
+            \App\Jobs\IngestBusinessMediaJob::dispatch(
+                businessId:       $q->business_id,
+                storageKey:       $key,
+                mediaType:        $mediaType,
+                ownerCaption:     $text ?: null,
+                linkedQuestionId: $q->id,
+                source:           'telegram',
+            );
+            return ['type' => $mediaType, 'storage_key' => $key];
+        };
+
         if (! empty($message['photo'])) {
-            $attachments[] = ['type' => 'photo', 'telegram_file_id' => end($message['photo'])['file_id']];
+            if ($a = $downloadAndQueue(end($message['photo'])['file_id'], 'jpg', 'image')) $attachments[] = $a;
         }
         if (! empty($message['video'])) {
-            $attachments[] = ['type' => 'video', 'telegram_file_id' => $message['video']['file_id']];
+            if ($a = $downloadAndQueue($message['video']['file_id'], 'mp4', 'video')) $attachments[] = $a;
         }
         if (! empty($message['voice'])) {
-            $attachments[] = ['type' => 'voice', 'telegram_file_id' => $message['voice']['file_id']];
+            if ($a = $downloadAndQueue($message['voice']['file_id'], 'ogg', 'audio')) $attachments[] = $a;
         }
 
         if ($text === '' && empty($attachments)) return false;
@@ -511,7 +530,10 @@ MSG
         app(\App\Services\BusinessProfileService::class)
             ->applyAnswer($q, $text, $attachments);
 
-        $this->bot()->sendMessage($chatId, '✓ Got it. Next question coming up…');
+        $ackExtra = ! empty($attachments)
+            ? ' (' . count($attachments) . ' file(s) received — I\'ll study them)'
+            : '';
+        $this->bot()->sendMessage($chatId, "✓ Got it{$ackExtra}. Next question coming up…");
         return true;
     }
 }

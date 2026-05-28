@@ -137,6 +137,15 @@ class TelegramBotService
             return;
         }
 
+        // Business Awareness FIRST — if the business is mid-onboarding (has an
+        // open question recently asked, or this is a reply to a question), any
+        // photo/video/text is profile data, NOT a campaign. Equipment photos,
+        // setup videos, etc. get ingested + comprehended here. Must run BEFORE
+        // the campaign photo/video handlers below or they'd hijack the media.
+        if ($this->commandHandler->tryIngestQuestionAnswer($message, $chatId)) {
+            return;
+        }
+
         // Photo with caption → campaign pipeline
         if (! empty($message['photo'])) {
             $caption  = $message['caption'] ?? 'Create a campaign from this image';
@@ -157,14 +166,6 @@ class TelegramBotService
         // Document / photo upload (legacy non-campaign handler)
         if (! empty($message['document'])) {
             $this->handleFileUpload($message, $chatId, $userId);
-            return;
-        }
-
-        // Business Awareness: detect replies to open business-profile questions
-        // BEFORE command routing so plain-text answers, photo/video replies, and
-        // voice notes don't fall through to "unknown command". Returns true
-        // when consumed → end of processing.
-        if ($this->commandHandler->tryIngestQuestionAnswer($message, $chatId)) {
             return;
         }
 
@@ -874,7 +875,7 @@ class TelegramBotService
      * Download a Telegram media file and store in MinIO.
      * Returns the MinIO storage key.
      */
-    private function downloadTelegramMedia(string $fileId, string $ext): ?string
+    public function downloadTelegramMedia(string $fileId, string $ext): ?string
     {
         $fileInfo = $this->apiCall('getFile', ['file_id' => $fileId]);
         $filePath = $fileInfo['result']['file_path'] ?? null;
@@ -888,8 +889,15 @@ class TelegramBotService
             Storage::disk('minio')->put($key, $content);
             return $key;
         } catch (\Throwable $e) {
-            Log::error('TelegramBotService: MinIO upload failed', ['error' => $e->getMessage()]);
-            return null;
+            // MinIO may be unavailable — fall back to the default disk so
+            // ingestion still works (Remotion/Flux images land here too).
+            try {
+                Storage::put($key, $content);
+                return $key;
+            } catch (\Throwable $e2) {
+                Log::error('TelegramBotService: media upload failed', ['error' => $e2->getMessage()]);
+                return null;
+            }
         }
     }
 
