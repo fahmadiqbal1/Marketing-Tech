@@ -72,10 +72,20 @@ class AskNextBusinessQuestionJob implements ShouldQueue
             return;
         }
 
-        // Pick the next question — never-asked first, then oldest stale one.
-        $next = BusinessQuestion::nextFor($this->businessId)
-            ->orderByRaw('asked_at IS NULL DESC') // never-asked before re-asks
-            ->first();
+        // Pick the next question. On an explicit request (force) prefer a FRESH
+        // never-asked question so it feels like progress, only re-surfacing an
+        // already-asked one if nothing new remains. Normally, priority leads with
+        // never-asked as a tiebreaker.
+        $query = BusinessQuestion::nextFor($this->businessId);
+        if ($this->force) {
+            $query->reorder()
+                  ->orderByRaw('asked_at IS NULL DESC')
+                  ->orderByDesc('priority')
+                  ->orderBy('created_at');
+        } else {
+            $query->orderByRaw('asked_at IS NULL DESC');
+        }
+        $next = $query->first();
 
         if (! $next) {
             return; // Queue empty — AssessBusinessProfileJob will refill it
