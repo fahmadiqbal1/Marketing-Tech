@@ -149,6 +149,25 @@ class IngestBusinessMediaJob implements ShouldQueue
             'metadata'           => $assetMeta ?: null,
         ]);
 
+        // Record the asset INTO its profile dimension so the assessor knows it
+        // was provided and stops re-asking for it (the "send your logo 4 times"
+        // loop was caused by media never reaching the dimension). We append a
+        // compact marker under the dimension's `_media` bucket.
+        if ($linkedDimension && in_array($linkedDimension, array_keys(\App\Models\BusinessProfile::DIMENSION_WEIGHTS), true)) {
+            $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
+            $dim     = (array) ($profile->{$linkedDimension} ?? []);
+            $dim['_media']   ??= [];
+            $dim['_media'][] = [
+                'asset_id'    => $asset->id,
+                'type'        => $this->mediaType,
+                'description' => $description,
+                'tags'        => $tags,
+                'storage_key' => $this->storageKey,
+            ];
+            $profile->{$linkedDimension} = $dim;
+            $profile->saveQuietly();
+        }
+
         Log::info('[IngestBusinessMedia] ingested', [
             'business'    => $business->slug,
             'asset_id'    => $asset->id,

@@ -533,16 +533,113 @@ MSG
             if ($a = $downloadAndQueue($message['voice']['file_id'], 'ogg', 'audio')) $attachments[] = $a;
         }
 
-        if ($text === '' && empty($attachments)) return false;
+        $hasMedia = ! empty($attachments);
+        if ($text === '' && ! $hasMedia) return false;
 
-        app(\App\Services\BusinessProfileService::class)
-            ->applyAnswer($q, $text, $attachments);
+        $profileSvc = app(\App\Services\BusinessProfileService::class);
 
-        $ackExtra = ! empty($attachments)
-            ? ' (' . count($attachments) . ' file(s) received — I\'ll study them)'
-            : '';
-        // Use the tenant bot for the ack too (global bot token 404s).
-        $bot->sendMessage($chatId, "✓ Got it{$ackExtra}. Next question coming up…");
+        // Media with no text → the file IS the answer (e.g. "send your logo").
+        if ($hasMedia && $text === '') {
+            $profileSvc->applyAnswer($q, '[provided ' . count($attachments) . ' file(s)]', $attachments);
+            $bot->sendMessage($chatId, '✓ Got your ' . count($attachments) . ' file(s) — studying them now.');
+            return true;
+        }
+
+        // Text present → understand the INTENT instead of blindly treating it as
+        // an answer. The owner might be answering, OR asking us something back,
+        // OR confused about which question to tackle. Respond like a sharp human.
+        $decision = $this->classifyOnboardingReply($q, $text);
+
+        if (($decision['intent'] ?? 'answer') === 'answer') {
+            $profileSvc->applyAnswer($q, $decision['extracted_answer'] ?: $text, $attachments);
+            // Natural acknowledgement from the model; the next question follows
+            // separately via AskNextBusinessQuestionJob (one at a time).
+            $bot->sendMessage($chatId, $decision['reply'] ?: '✓ Noted.');
+        } else {
+            // They're asking us / unsure → answer them, keep THIS question open,
+            // do NOT advance. One-at-a-time guard means no new question fires
+            // until they actually answer this one.
+            if ($hasMedia) {
+                // We still captured their files as assets even though the text
+                // wasn't an answer.
+                $bot->sendMessage($chatId, ($decision['reply'] ?: 'Good question.') . "\n\n_(Your file was saved too.)_");
+            } else {
+                $bot->sendMessage($chatId, $decision['reply'] ?: 'Happy to clarify — could you tell me a bit more?');
+            }
+        }
         return true;
+    }
+
+    /**
+     * Decide whether an onboarding reply answers our question or is the owner
+     * talking back (asking, clarifying, picking which to do first). Returns a
+     * natural conversational reply either way. Uses the cheap AI tier.
+     *
+     * @return array{intent: string, extracted_answer: string|null, reply: string}
+     */
+    private function classifyOnboardingReply(\App\Models\BusinessQuestion $q, string $text): array
+    {
+        try {
+            $ai = app(\App\Services\AI\AiTierService::class)->forBusiness($q->business_id);
+            $business = \App\Models\Business::find($q->business_id);
+            $system = <<<SYS
+You are a warm, sharp marketing strategist onboarding a business owner over
+Telegram chat — talk like a smart human colleague, never like a form or a bot.
+
+We asked the owner this question:
+"{$q->question}"
+(Why we asked: {$q->why_we_ask})
+
+Classify their reply:
+- "answer"     → they actually answered our question (even partially).
+- "asking_us"  → they're asking US something back, pushing back, or unsure
+                 which question to tackle first.
+- "unclear"    → can't tell / off-topic / greeting.
+
+Rules for your `reply` (always conversational, 1-3 sentences, warm, concise):
+- If answer: give a brief genuine acknowledgement that shows you understood
+  the substance (reference what they said). Do NOT say "ok got it" generically.
+- If asking_us: actually ANSWER their question helpfully, THEN gently restate
+  what we still need from them. Never ignore their question.
+- If unclear: kindly steer back, restating our question in plainer words.
+- Never send more than one question of our own at a time.
+
+Business: {$business?->name}.
+Return via the structured tool.
+SYS;
+
+            $schema = [
+                'name'   => 'onboarding_reply_decision',
+                'schema' => [
+                    'type'                 => 'object',
+                    'additionalProperties' => false,
+                    'properties'           => [
+                        'intent'           => ['type' => 'string', 'enum' => ['answer', 'asking_us', 'unclear']],
+                        'extracted_answer' => ['type' => ['string', 'null']],
+                        'reply'            => ['type' => 'string'],
+                    ],
+                    'required'             => ['intent', 'extracted_answer', 'reply'],
+                ],
+            ];
+
+            $resp = $ai->chat(
+                tier:         'cheap',
+                messages:     [['role' => 'user', 'content' => "Owner's reply:\n\"\"\"\n{$text}\n\"\"\"" ]],
+                systemPrompt: $system,
+                maxTokens:    500,
+                temperature:  null,
+                jsonSchema:   $schema,
+            );
+
+            return [
+                'intent'           => $resp['intent']           ?? 'answer',
+                'extracted_answer' => $resp['extracted_answer'] ?? null,
+                'reply'            => $resp['reply']             ?? '',
+            ];
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[Onboarding] classify failed, treating as answer: ' . $e->getMessage());
+            // Fail safe: treat as a plain answer so we never lose the owner's input.
+            return ['intent' => 'answer', 'extracted_answer' => $text, 'reply' => '✓ Noted.'];
+        }
     }
 }

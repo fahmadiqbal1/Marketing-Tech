@@ -53,11 +53,24 @@ class AskNextBusinessQuestionJob implements ShouldQueue
             return; // Already at 90%+ — onboarding done
         }
 
-        // Pick the next question. Skip any asked in the last 5 min (race-safe).
+        // STRICT one-at-a-time: if a question is already outstanding (asked,
+        // not yet answered, within the last 6h) do NOT send another. This is
+        // what stops the owner getting two questions at once. We only move on
+        // when the current one is answered (applyAnswer re-dispatches this job)
+        // or it goes stale after 6h.
+        $outstanding = BusinessQuestion::withoutGlobalScopes()
+            ->where('business_id', $this->businessId)
+            ->whereNotNull('asked_at')
+            ->whereNull('answered_at')
+            ->where('asked_at', '>=', now()->subHours(6))
+            ->exists();
+        if ($outstanding) {
+            return;
+        }
+
+        // Pick the next question — never-asked first, then oldest stale one.
         $next = BusinessQuestion::nextFor($this->businessId)
-            ->where(function ($q) {
-                $q->whereNull('asked_at')->orWhere('asked_at', '<', now()->subMinutes(5));
-            })
+            ->orderByRaw('asked_at IS NULL DESC') // never-asked before re-asks
             ->first();
 
         if (! $next) {

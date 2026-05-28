@@ -98,6 +98,11 @@ Your job has THREE parts. Return them all in the structured tool call.
 2. SCORE — Give each of the 10 dimensions a 0-100 confidence score representing
    how well the dimension is filled. Empty/null = 0. Few fields = 20-40.
    Rich, specific, owner-confirmed = 80-100. Be honest — don't inflate.
+   IMPORTANT: if a dimension contains a `_media` array, the owner HAS ALREADY
+   provided that media (logo, equipment photo, etc). Treat it as supplied —
+   score the dimension accordingly and NEVER generate a question asking for
+   media that already exists in `_media`. Keep the `_media` array intact in
+   your synthesised output; do not delete it.
 
 3. ASK — Generate up to 8 new questions for the LOWEST-confidence dimensions.
    Each question must be:
