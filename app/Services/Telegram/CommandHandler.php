@@ -496,10 +496,18 @@ MSG
 
         // Download + ingest any attached media. Each becomes a BusinessMediaAsset
         // (Claude Vision description, tags, enhanced + cutout versions) via
-        // IngestBusinessMediaJob. We download here (bot has the token) and pass
-        // the storage key to the job.
+        // IngestBusinessMediaJob.
+        //
+        // CRITICAL: use the TENANT-bound bot (the file was sent to the business's
+        // own bot — getFile with the global/default token 404s). Resolve it from
+        // the business + its stored token, same as AskNextBusinessQuestionJob.
         $attachments = [];
-        $bot = $this->bot();
+        try {
+            $bot = app(TelegramBotService::class)->forBusiness($business, app(\App\Services\ApiCredentialService::class));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[BusinessProfile] no tenant bot for media ingest: ' . $e->getMessage());
+            $bot = $this->bot();
+        }
 
         $downloadAndQueue = function (string $fileId, string $ext, string $mediaType) use ($bot, $q, $text) {
             $key = $bot->downloadTelegramMedia($fileId, $ext);
@@ -533,7 +541,8 @@ MSG
         $ackExtra = ! empty($attachments)
             ? ' (' . count($attachments) . ' file(s) received — I\'ll study them)'
             : '';
-        $this->bot()->sendMessage($chatId, "✓ Got it{$ackExtra}. Next question coming up…");
+        // Use the tenant bot for the ack too (global bot token 404s).
+        $bot->sendMessage($chatId, "✓ Got it{$ackExtra}. Next question coming up…");
         return true;
     }
 }
