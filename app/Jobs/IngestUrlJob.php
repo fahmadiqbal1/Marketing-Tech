@@ -148,8 +148,19 @@ SYS;
         $patterns = $analysis['content_patterns']   ?? [];
         $applic   = $analysis['applicable_lessons'] ?? [];
 
-        // 1) Store the comprehension in the knowledge base for RAG retrieval.
+        // 1) Store the comprehension in the knowledge base for RAG retrieval —
+        //    but only once per source. Re-ingesting the same URL replaces the
+        //    prior copy instead of piling up duplicates.
         try {
+            \App\Models\KnowledgeBase::withoutGlobalScopes()
+                ->where('category', 'research')
+                ->where('source', $this->url)
+                ->get(['id'])
+                ->each(function ($r) {
+                    \App\Models\KnowledgeBase::withoutGlobalScopes()
+                        ->where('id', $r->id)->orWhere('parent_id', $r->id)->forceDelete();
+                });
+
             $vectorStore->store(
                 title:    'Research: ' . ($extracted['title'] ?: parse_url($this->url, PHP_URL_HOST)),
                 content:  "Source: {$this->url}\n\n{$summary}\n\nContent patterns observed:\n- " . implode("\n- ", $patterns),

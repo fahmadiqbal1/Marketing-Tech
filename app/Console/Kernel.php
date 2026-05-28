@@ -62,6 +62,13 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(30)
             ->name('mine_failures_into_lessons');
 
+        // Autonomous knowledge dedup — keeps the lesson/research store clean
+        // without manual intervention. Daily at 03:00 UTC.
+        $schedule->command('knowledge:dedupe')
+            ->dailyAt('03:00')
+            ->withoutOverlapping(30)
+            ->name('knowledge_dedupe');
+
         // Prune old workflow logs — daily at 2am
         $schedule->call(function () {
             WorkflowLog::where('logged_at', '<', now()->subDays(30))->delete();
