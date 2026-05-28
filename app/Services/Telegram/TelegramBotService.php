@@ -489,18 +489,46 @@ class TelegramBotService
             ->where('business_id', $this->businessId)
             ->whereNull('answered_at')->count();
 
-        // Make sure there are questions queued, then push the next one.
+        // Keep scoring + the question queue fresh in the background.
         \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
-        \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId);
 
+        // Already done — nothing to ask.
+        if (($profile->overall_confidence ?? 0) >= 90) {
+            $this->sendMessage(
+                $chatId,
+                "You're already at *{$profile->overall_confidence}%* — your profile is in great shape. "
+                . "Just tell me anything you'd like to refine (services, hours, tone) and I'll update it.",
+                parseMode: 'Markdown',
+            );
+            return;
+        }
+
+        if ($open > 0) {
+            // The owner explicitly asked — surface the next question NOW, in this
+            // request, forcing past the one-at-a-time guard so it never goes silent.
+            $this->sendMessage(
+                $chatId,
+                "We're at *{$profile->overall_confidence}%* — here's the next question 👇\n"
+                . "_Reply with text, a photo, or a voice note — whatever's easiest._",
+                parseMode: 'Markdown',
+            );
+            try {
+                \App\Jobs\AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
+            } catch (\Throwable $e) {
+                Log::warning('[Onboarding] sync ask failed: ' . $e->getMessage());
+                $this->sendMessage($chatId, "Give me a moment — I'll send the next question shortly.");
+            }
+            return;
+        }
+
+        // No questions queued yet — let the assessment generate them, then ask.
         $this->sendMessage(
             $chatId,
-            "Let's keep building your profile — we're at *{$profile->overall_confidence}%*.\n\n"
-            . ($open > 0
-                ? "I'll send the next question now. Just reply to each one (text, photo, or voice all work) and I'll keep going until we hit 90%+."
-                : "Let me work out what's still missing — the next question will arrive in a few seconds."),
+            "We're at *{$profile->overall_confidence}%* — let me work out what's still missing. "
+            . "The next question will arrive in a few seconds.",
             parseMode: 'Markdown',
         );
+        \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId, true)->delay(now()->addSeconds(8));
     }
 
     /**
@@ -734,8 +762,10 @@ SYS;
                         return 'No business is linked to this chat, so onboarding cannot be started here.';
                     }
                     \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
-                    \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId);
-                    return 'Onboarding resumed; the next profile question will arrive in this chat shortly.';
+                    // Force past the one-at-a-time guard and send the next question
+                    // now, in-request, so an explicit ask is never met with silence.
+                    \App\Jobs\AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
+                    return 'The next profile question has been sent to this chat.';
 
                 case 'draft_post':
                     $platform = strtolower(trim((string) ($args['platform'] ?? 'instagram')));

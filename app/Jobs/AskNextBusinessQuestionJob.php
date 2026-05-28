@@ -31,8 +31,10 @@ class AskNextBusinessQuestionJob implements ShouldQueue
     public int $tries   = 1;
     public int $timeout = 30;
 
-    public function __construct(public readonly string $businessId)
-    {
+    public function __construct(
+        public readonly string $businessId,
+        public readonly bool   $force = false,   // explicit owner request — bypass the one-at-a-time guard
+    ) {
         $this->onQueue('low');
     }
 
@@ -64,7 +66,9 @@ class AskNextBusinessQuestionJob implements ShouldQueue
             ->whereNull('answered_at')
             ->where('asked_at', '>=', now()->subHours(6))
             ->exists();
-        if ($outstanding) {
+        // One-at-a-time guard — but if the owner EXPLICITLY asked for the next
+        // question ($force), always surface one rather than going silent.
+        if ($outstanding && ! $this->force) {
             return;
         }
 
