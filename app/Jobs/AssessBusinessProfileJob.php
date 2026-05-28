@@ -176,10 +176,20 @@ USR;
         $profile->save();
         $newOverall = $profile->recomputeOverallConfidence();
 
-        // ── 3. Insert new questions (skip if confidence already >= 90) ──
+        // ── 3. Insert new questions (skip if confidence >= 90 OR queue is full) ──
+        // Cap the open queue so repeated assessments don't pile up hundreds of
+        // questions. We only top up to TARGET_OPEN_QUESTIONS; the owner works
+        // the queue down by answering, and the next assessment refills it.
+        $TARGET_OPEN_QUESTIONS = 12;
         $newQuestionsCount = 0;
-        if ($newOverall < 90) {
-            $newQuestions = $resp['new_questions'] ?? [];
+        $openCount = BusinessQuestion::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereNull('answered_at')
+            ->count();
+
+        if ($newOverall < 90 && $openCount < $TARGET_OPEN_QUESTIONS) {
+            $slotsLeft    = $TARGET_OPEN_QUESTIONS - $openCount;
+            $newQuestions = array_slice($resp['new_questions'] ?? [], 0, $slotsLeft);
             foreach ($newQuestions as $q) {
                 if (empty($q['question']) || empty($q['dimension'])) {
                     continue;
