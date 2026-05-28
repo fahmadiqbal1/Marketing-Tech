@@ -192,7 +192,7 @@ class LessonService
 
         foreach ($rows as $row) {
             $sim = $this->jaccard($candTokens, $this->tokenSet((string) $row->content));
-            if ($sim >= 0.55) {
+            if ($sim >= 0.45) { // backstop; the LLM novelty gate is the primary defence
                 return $row;
             }
         }
@@ -214,6 +214,96 @@ class LessonService
         $inter = count(array_intersect($a, $b));
         $union = count(array_unique(array_merge($a, $b)));
         return $union > 0 ? $inter / $union : 0.0;
+    }
+
+    /**
+     * Semantic novelty filter — the reliable dedup. Given candidate lessons,
+     * returns only those NOT already covered (in meaning) by existing lessons
+     * in scope. Uses one cheap-tier LLM call as the judge, because token
+     * overlap can't tell "same insight, reworded" from "genuinely new".
+     *
+     * @param  string[] $candidates
+     * @return string[] novel candidates only
+     */
+    public function filterNovel(?string $businessId, array $candidates): array
+    {
+        $candidates = array_values(array_filter(array_map('trim', $candidates)));
+        if (empty($candidates)) {
+            return [];
+        }
+        $existing = $this->allInScope($businessId, 80);
+        if (empty($existing)) {
+            return $candidates; // nothing to dedup against
+        }
+
+        try {
+            $existingList  = implode("\n", array_map(fn ($l, $i) => ($i + 1) . ". {$l}", $existing, array_keys($existing)));
+            $candidateList = implode("\n", array_map(fn ($l, $i) => ($i + 1) . ". {$l}", $candidates, array_keys($candidates)));
+
+            $system = <<<SYS
+You deduplicate a knowledge base of marketing lessons. Decide which CANDIDATE
+lessons express an insight NOT already covered (in meaning, not wording) by the
+EXISTING lessons. A candidate that restates an existing lesson differently is a
+DUPLICATE — exclude it. Only keep candidates that add genuinely new substance.
+Return the 1-based indices of the candidates to KEEP.
+SYS;
+            $schema = [
+                'name'   => 'novel_lessons',
+                'schema' => [
+                    'type'                 => 'object',
+                    'additionalProperties' => false,
+                    'properties'           => [
+                        'keep_indices' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                    ],
+                    'required'             => ['keep_indices'],
+                ],
+            ];
+
+            $resp = app(\App\Services\AI\AiTierService::class)->forBusiness($businessId)->chat(
+                tier:         'cheap',
+                messages:     [['role' => 'user', 'content' => "EXISTING lessons:\n{$existingList}\n\nCANDIDATE lessons:\n{$candidateList}\n\nWhich candidate indices are genuinely new?"]],
+                systemPrompt: $system,
+                maxTokens:    300,
+                temperature:  null,
+                jsonSchema:   $schema,
+            );
+
+            $keep = array_map('intval', $resp['keep_indices'] ?? []);
+            if (empty($keep)) {
+                return []; // judge says all duplicates
+            }
+            $novel = [];
+            foreach ($keep as $idx) {
+                if (isset($candidates[$idx - 1])) {
+                    $novel[] = $candidates[$idx - 1];
+                }
+            }
+            return $novel;
+        } catch (\Throwable $e) {
+            Log::warning('[LessonService] novelty filter failed, keeping all: ' . $e->getMessage());
+            return $candidates; // fail-open so we never lose a real lesson
+        }
+    }
+
+    /**
+     * ALL lessons in scope (own + shared), newest first. Used for novelty
+     * gating during ingestion — the LLM must see every existing lesson to avoid
+     * regenerating a reworded duplicate (FTS-filtered recall misses these).
+     */
+    public function allInScope(?string $businessId, int $limit = 80): array
+    {
+        return KnowledgeBase::withoutGlobalScopes()
+            ->where('category', self::CATEGORY)
+            ->where(function ($q) use ($businessId) {
+                $q->whereNull('business_id');
+                if ($businessId) {
+                    $q->orWhere('business_id', $businessId);
+                }
+            })
+            ->latest('created_at')
+            ->limit($limit)
+            ->pluck('content')
+            ->all();
     }
 
     /** Count of lessons in scope — for /profile-style status surfaces. */

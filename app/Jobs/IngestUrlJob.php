@@ -87,9 +87,10 @@ class IngestUrlJob implements ShouldQueue
         // Comprehend — analyse for marketing-content patterns, not just summarise.
         $purposeLine = $this->purpose ?: 'understand what content style/topics work for this kind of business on social media';
 
-        // Pull what we already know so the model only surfaces NOVEL patterns —
-        // avoids re-learning the same lesson when two links overlap.
-        $alreadyKnown = $lessons->recall(null, "{$purposeLine} healthcare social media content", 12);
+        // Pull EVERYTHING we already know (own + shared) so the model only
+        // surfaces NOVEL patterns. Must be the full set, not an FTS-filtered
+        // subset — otherwise reworded duplicates slip through.
+        $alreadyKnown = $lessons->allInScope($business->id, 80);
         $knownBlock = empty($alreadyKnown)
             ? '(nothing yet)'
             : implode("\n", array_map(fn ($l) => "- {$l}", $alreadyKnown));
@@ -162,7 +163,11 @@ SYS;
 
         // 2) Distill applicable lessons into the ReasoningBank (shared — content
         //    patterns for healthcare social media generalise across clinics).
-        foreach ($applic as $lesson) {
+        //    Semantic novelty filter first: only record lessons not already
+        //    covered (in meaning) by existing ones, so overlapping links don't
+        //    duplicate knowledge.
+        $novel = $lessons->filterNovel(null, $applic);
+        foreach ($novel as $lesson) {
             $lessons->record(
                 businessId: null, // shared skill
                 signalType: 'research',
@@ -171,6 +176,7 @@ SYS;
                 tags:       ['social_media', 'healthcare', 'from_url'],
             );
         }
+        $applic = $novel; // report only what was actually newly learned
 
         // 3) Report back to the owner.
         $reply  = "✅ *Studied that link.*\n\n";
