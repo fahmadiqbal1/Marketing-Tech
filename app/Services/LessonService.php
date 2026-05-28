@@ -225,7 +225,7 @@ class LessonService
      * @param  string[] $candidates
      * @return string[] novel candidates only
      */
-    public function filterNovel(?string $businessId, array $candidates): array
+    public function filterNovel(?string $businessId, array $candidates, ?string $authBusinessId = null): array
     {
         $candidates = array_values(array_filter(array_map('trim', $candidates)));
         if (empty($candidates)) {
@@ -235,6 +235,10 @@ class LessonService
         if (empty($existing)) {
             return $candidates; // nothing to dedup against
         }
+        // The LLM call needs a VALID API key. When the lessons are shared
+        // (businessId null) we still authenticate with the ingesting tenant's
+        // key — otherwise it falls back to the (often stale) env key and fails.
+        $keyBusiness = $authBusinessId ?? $businessId;
 
         try {
             $existingList  = implode("\n", array_map(fn ($l, $i) => ($i + 1) . ". {$l}", $existing, array_keys($existing)));
@@ -259,7 +263,7 @@ SYS;
                 ],
             ];
 
-            $resp = app(\App\Services\AI\AiTierService::class)->forBusiness($businessId)->chat(
+            $resp = app(\App\Services\AI\AiTierService::class)->forBusiness($keyBusiness)->chat(
                 tier:         'cheap',
                 messages:     [['role' => 'user', 'content' => "EXISTING lessons:\n{$existingList}\n\nCANDIDATE lessons:\n{$candidateList}\n\nWhich candidate indices are genuinely new?"]],
                 systemPrompt: $system,

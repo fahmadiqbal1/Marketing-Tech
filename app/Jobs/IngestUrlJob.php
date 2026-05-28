@@ -166,7 +166,9 @@ SYS;
         //    Semantic novelty filter first: only record lessons not already
         //    covered (in meaning) by existing ones, so overlapping links don't
         //    duplicate knowledge.
-        $novel = $lessons->filterNovel(null, $applic);
+        // Scope = shared (null); authenticate the novelty LLM with the ingesting
+        // tenant's key so it doesn't fall back to a stale env key.
+        $novel = $lessons->filterNovel(null, $applic, $this->businessId);
         foreach ($novel as $lesson) {
             $lessons->record(
                 businessId: null, // shared skill
