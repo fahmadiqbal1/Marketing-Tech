@@ -381,12 +381,15 @@ class TelegramBotService
             return;
         }
 
-        // Classify intent via ConversationalRouter (fast deterministic + LLM fallback)
+        // Classify intent via ConversationalRouter (fast deterministic + LLM fallback).
+        // Pass recent conversation so the router can resolve follow-ups like "yes,
+        // do it" / "the second one" against what was just discussed.
         $context = [
             'business_id'   => $this->businessId,
             'business_name' => $this->businessId
                 ? optional(\App\Models\Business::find($this->businessId))->name
                 : null,
+            'recent'        => app(\App\Services\ConversationMemory::class)->recentTranscript($chatId, 6),
         ];
         $intent = $this->router->classify($text, $context);
 
@@ -396,6 +399,20 @@ class TelegramBotService
             'confidence'  => $intent['confidence'],
             'source'      => $intent['source'],
         ]);
+
+        // Low-confidence guard: never fire a concrete ACTION on a shaky read — a
+        // misread "approve"/"create" is the costly mistake (wrong post goes live,
+        // wrong draft approved). Drop into the conversational handler instead; it
+        // has the full history and will confirm or clarify naturally.
+        $actionIntents = ['approve', 'reject', 'cancel_job', 'schedule_post', 'create_content'];
+        if (in_array($intent['intent'], $actionIntents, true) && (float) $intent['confidence'] < 0.55) {
+            Log::info('[TelegramBot] low-confidence action — routing to conversational clarify', [
+                'intent'     => $intent['intent'],
+                'confidence' => $intent['confidence'],
+            ]);
+            $this->handleConversational($text, $chatId);
+            return;
+        }
 
         switch ($intent['intent']) {
             case 'help':

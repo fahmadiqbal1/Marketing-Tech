@@ -98,12 +98,24 @@ Available intents:
 
 The owner may write in English, Urdu, Roman Urdu, or a mix.
 
+You may be given the recent conversation for context. Use it to resolve short or
+referential messages ("yes", "do it", "the second one", "the instagram one",
+"go ahead") against what was just discussed — classify the FOLLOW-UP as the
+action it confirms, and reflect your certainty in `confidence`. If a short reply
+has no clear referent in the conversation, prefer 'chat' and a low confidence.
+
 Return ONLY a JSON object: {"intent": "...", "args": {...}, "confidence": 0.0-1.0}
 SYS;
 
+        $recent      = trim((string) ($context['recent'] ?? ''));
+        $convoBlock  = $recent !== '' ? "Recent conversation (oldest first):\n{$recent}\n\n" : '';
+        $userContent = $convoBlock
+            . "Latest message to classify:\n\"{$text}\"\n\n"
+            . "Classify the latest message, resolving any references against the recent conversation.";
+
         $resp = $this->anthropic->chat(
             messages: [
-                ['role' => 'user', 'content' => "Message:\n\"{$text}\"\n\nClassify."],
+                ['role' => 'user', 'content' => $userContent],
             ],
             model: 'claude-haiku-4-5-20251001',
             systemPrompt: $system,
