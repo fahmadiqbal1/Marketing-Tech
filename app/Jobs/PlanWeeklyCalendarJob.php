@@ -4,7 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Business;
 use App\Models\ContentCalendar;
-use App\Services\AI\AnthropicService;
+use App\Services\AI\AiTierService;
 use App\Services\BrandBrainService;
 use App\Services\LocalizationService;
 use Carbon\Carbon;
@@ -39,7 +39,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
     }
 
     public function handle(
-        AnthropicService                       $anthropic,
+        AiTierService                          $ai,
         BrandBrainService                      $brandBrain,
         LocalizationService                    $localization,
         \App\Services\ComplianceFilterService  $compliance,
@@ -98,9 +98,8 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         }
 
         $context = $this->buildContext($business, $platforms, $localization);
-        // Bind to this business so AnthropicService uses their saved key (queue worker has no auth).
-        $anthropic->forBusiness($business->id);
-        $plan    = $this->callPlannerLLM($anthropic, $context);
+        // Bind to this business so the tier service uses their saved key (queue worker has no auth).
+        $plan    = $this->callPlannerLLM($ai->forBusiness($business->id), $context);
 
         if (empty($plan['posts'])) {
             Log::warning('[PlanWeeklyCalendar] LLM returned empty plan', ['business' => $business->slug]);
@@ -205,7 +204,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         ];
     }
 
-    private function callPlannerLLM(AnthropicService $anthropic, array $ctx): array
+    private function callPlannerLLM(AiTierService $ai, array $ctx): array
     {
         $platformsList = implode(', ', $ctx['platforms']);
 
@@ -232,16 +231,16 @@ Constraints:
 Output JSON only.
 SYS;
 
-        $resp = $anthropic->chat(
+        $resp = $ai->chat(
+            // 'creative' tier — this writes full publishable captions. One call
+            // per business per week, so quality is worth the spend. Config-driven.
+            tier: 'creative',
             messages: [
                 ['role' => 'user', 'content' => "Plan the calendar from {$ctx['window_start']} to {$ctx['window_end']}."],
             ],
-            // Opus for the weekly content plan — quality matters more than cost
-            // since this is one call per business per week (~$0.50 each).
-            model: 'claude-opus-4-7',
             systemPrompt: $system,
             maxTokens: 6000,
-            temperature: 0.7,
+            temperature: null,
             jsonSchema: [
                 'name'   => 'weekly_content_plan',
                 'schema' => [

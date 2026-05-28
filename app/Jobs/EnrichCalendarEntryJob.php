@@ -4,7 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Business;
 use App\Models\ContentCalendar;
-use App\Services\AI\AnthropicService;
+use App\Services\AI\AiTierService;
 use App\Services\AiCostTrackerService;
 use App\Services\BusinessProfileService;
 use App\Services\ComplianceFilterService;
@@ -40,7 +40,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
     }
 
     public function handle(
-        AnthropicService        $anthropic,
+        AiTierService           $ai,
         LocalizationService     $localization,
         ComplianceFilterService $compliance,
         AiCostTrackerService    $costs,
@@ -132,20 +132,17 @@ Return JSON only via the structured tool.
 SYS;
 
         try {
-            // Bind to this entry's business so we use the tenant's saved Anthropic key
-            // (queue worker has no auth context — without this we fall back to env).
-            $anthropic->forBusiness($business?->id);
-            $resp = $anthropic->chat(
+            // 'creative' tier — this is the public-facing caption, the actual
+            // product. Per-tenant key binding preserved via forBusiness. Switch
+            // provider/model in config/ai_tiers.php (e.g. to Grok) with no code change.
+            $resp = $ai->forBusiness($business?->id)->chat(
+                tier: 'creative',
                 messages: [
                     ['role' => 'user', 'content' => $instruction],
                 ],
-                // Opus 4.7 for content quality (user explicitly requested — Haiku
-                // produced generic hashtags). ~10x cost of Haiku (~$0.10/run vs $0.01)
-                // — still cheap enough to fit comfortably in monthly cap.
-                model: 'claude-opus-4-7',
                 systemPrompt: $system,
                 maxTokens: 2000,
-                temperature: 0.7,
+                temperature: null,
                 jsonSchema: [
                     'name'   => 'enriched_post',
                     'schema' => [

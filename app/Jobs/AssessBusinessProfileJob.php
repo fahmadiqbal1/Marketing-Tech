@@ -5,7 +5,7 @@ namespace App\Jobs;
 use App\Models\Business;
 use App\Models\BusinessProfile;
 use App\Models\BusinessQuestion;
-use App\Services\AI\AnthropicService;
+use App\Services\AI\AiTierService;
 use App\Services\AiCostTrackerService;
 use App\Services\BusinessProfileService;
 use Illuminate\Bus\Queueable;
@@ -45,7 +45,7 @@ class AssessBusinessProfileJob implements ShouldQueue
 
     public function handle(
         BusinessProfileService $profileSvc,
-        AnthropicService       $anthropic,
+        AiTierService          $ai,
         AiCostTrackerService   $costs,
     ): void {
         $business = Business::find($this->businessId);
@@ -134,13 +134,14 @@ USR;
         $startedAt = microtime(true);
 
         try {
-            $anthropic->forBusiness($business->id);
-            $resp = $anthropic->chat(
+            // 'standard' tier — assessment is reasoning/scoring, not public copy.
+            // Cheaper than the creative tier; flip via config/ai_tiers.php.
+            $resp = $ai->forBusiness($business->id)->chat(
+                tier:         'standard',
                 messages:     [['role' => 'user', 'content' => $userPrompt]],
-                model:        'claude-opus-4-7',
                 systemPrompt: $systemPrompt,
                 maxTokens:    4000,
-                temperature:  null,  // Opus 4.7 doesn't accept temperature
+                temperature:  null,
                 jsonSchema:   $this->responseSchema(),
             );
         } catch (\Throwable $e) {
@@ -168,7 +169,7 @@ USR;
         $profile->confidence_by_dimension = $cleanScores;
         $profile->last_assessed_at        = now();
         $profile->assessment_metadata     = [
-            'model'    => 'claude-opus-4-7',
+            'model'    => $ai->modelFor('standard'),
             'took_ms'  => (int) ((microtime(true) - $startedAt) * 1000),
             'run_at'   => now()->toIso8601String(),
         ];

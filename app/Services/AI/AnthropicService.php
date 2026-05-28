@@ -214,6 +214,14 @@ SYS;
             ],
         ];
 
+        // Model comes from the 'vision' tier so cost is config-controlled.
+        // Must be a Claude model (this method uses Anthropic's vision message
+        // format); if the vision tier points elsewhere, fall back to a Claude default.
+        $visionModel = (string) config('ai_tiers.vision.model', 'claude-opus-4-7');
+        if (! str_starts_with($visionModel, 'claude')) {
+            $visionModel = 'claude-opus-4-7';
+        }
+
         return $this->chat(
             messages: [[
                 'role'    => 'user',
@@ -226,7 +234,7 @@ SYS;
                     ['type' => 'text', 'text' => 'Analyse this image for our marketing profile.'],
                 ],
             ]],
-            model:        'claude-opus-4-7',
+            model:        $visionModel,
             systemPrompt: $system,
             maxTokens:    1500,
             temperature:  null,
