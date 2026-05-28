@@ -93,29 +93,26 @@ class DedupeKnowledgeCommand extends Command
         }
         $this->info(($dry ? '[dry] ' : '') . "Lessons: merged near-duplicates → removed {$lessonRemoved}.");
 
-        // ── Pass 3: media assets — same subject photographed twice ───────
+        // ── Pass 3: media assets — same physical subject photographed twice.
+        // Prose descriptions of the same scene vary too much for token overlap,
+        // so we let a cheap LLM cluster them by actual subject (one call per
+        // business). Keep the oldest in each cluster, drop the rest.
         $mediaRemoved = 0;
         $media = \App\Models\BusinessMediaAsset::withoutGlobalScopes()
             ->whereNotNull('ai_description')
-            ->get(['id', 'business_id', 'ai_description', 'created_at']);
-        foreach ($media->groupBy('business_id') as $group) {
+            ->orderBy('created_at')
+            ->get(['id', 'business_id', 'ai_description']);
+
+        foreach ($media->groupBy('business_id') as $businessId => $group) {
             $items = $group->values()->all();
-            $n     = count($items);
-            $keep  = array_fill(0, $n, true);
-            for ($i = 0; $i < $n; $i++) {
-                if (! $keep[$i]) continue;
-                $tokI = $this->tokenSet($items[$i]->ai_description);
-                for ($j = $i + 1; $j < $n; $j++) {
-                    if (! $keep[$j]) continue;
-                    if ($this->jaccard($tokI, $this->tokenSet($items[$j]->ai_description)) >= 0.6) {
-                        // Keep the older (first uploaded); drop the later dup.
-                        $keep[$j] = false;
-                        if (! $dry) {
-                            \App\Models\BusinessMediaAsset::withoutGlobalScopes()->where('id', $items[$j]->id)->forceDelete();
-                        }
-                        $mediaRemoved++;
-                    }
+            if (count($items) < 2) continue;
+            $dropIdx = $this->llmDuplicateClusters($businessId, $items);
+            foreach ($dropIdx as $idx) {
+                if (! isset($items[$idx])) continue;
+                if (! $dry) {
+                    \App\Models\BusinessMediaAsset::withoutGlobalScopes()->where('id', $items[$idx]->id)->forceDelete();
                 }
+                $mediaRemoved++;
             }
         }
         $this->info(($dry ? '[dry] ' : '') . "Media: collapsed duplicate photos → removed {$mediaRemoved}.");
@@ -126,6 +123,48 @@ class DedupeKnowledgeCommand extends Command
 
         $this->info('Done. Total removed: ' . ($removed + $lessonRemoved + $mediaRemoved));
         return self::SUCCESS;
+    }
+
+    /**
+     * Ask the cheap LLM to cluster media descriptions by SAME physical subject
+     * and return the 0-based indices to DROP (keeping the first/oldest of each
+     * duplicate cluster). Falls back to none on error (never deletes blindly).
+     */
+    private function llmDuplicateClusters(string $businessId, array $items): array
+    {
+        try {
+            $list = '';
+            foreach ($items as $i => $it) {
+                $list .= ($i) . ". " . \Illuminate\Support\Str::limit((string) $it->ai_description, 220) . "\n";
+            }
+            $system = <<<SYS
+Each line is a 0-indexed description of a photo a business shared. Group photos
+that show the SAME physical subject/scene (e.g. the same reception desk shot
+twice). Different rooms/objects are NOT duplicates. For every duplicate cluster,
+keep the LOWEST index and return all the OTHER indices as duplicates to remove.
+Return only indices that are genuine duplicates of an earlier-indexed photo.
+SYS;
+            $schema = [
+                'name'   => 'dup_media',
+                'schema' => [
+                    'type' => 'object', 'additionalProperties' => false,
+                    'properties' => ['remove_indices' => ['type' => 'array', 'items' => ['type' => 'integer']]],
+                    'required' => ['remove_indices'],
+                ],
+            ];
+            $resp = app(\App\Services\AI\AiTierService::class)->forBusiness($businessId)->chat(
+                tier: 'cheap',
+                messages: [['role' => 'user', 'content' => "Photos:\n{$list}\nWhich indices are duplicates of an earlier one?"]],
+                systemPrompt: $system,
+                maxTokens: 200,
+                temperature: null,
+                jsonSchema: $schema,
+            );
+            return array_values(array_unique(array_map('intval', $resp['remove_indices'] ?? [])));
+        } catch (\Throwable $e) {
+            Log::info('[knowledge:dedupe] media LLM cluster skipped: ' . $e->getMessage());
+            return [];
+        }
     }
 
     private function tokenSet(string $text): array
