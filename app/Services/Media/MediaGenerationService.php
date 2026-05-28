@@ -40,6 +40,28 @@ class MediaGenerationService
         return $this;
     }
 
+    /**
+     * Working media disk. MinIO requires the league/flysystem-aws-s3-v3 package;
+     * when it isn't installed/configured, constructing the 'minio' disk throws.
+     * Fall back to the default (local) disk so media storage always works.
+     * Resolved once and cached on the instance.
+     */
+    private ?\Illuminate\Contracts\Filesystem\Filesystem $diskCache = null;
+    private function disk(): \Illuminate\Contracts\Filesystem\Filesystem
+    {
+        if ($this->diskCache) {
+            return $this->diskCache;
+        }
+        try {
+            $d = Storage::disk('minio');
+            // Force adapter construction so a missing S3 package fails here.
+            $d->getAdapter();
+            return $this->diskCache = $d;
+        } catch (\Throwable) {
+            return $this->diskCache = Storage::disk(config('filesystems.default', 'local'));
+        }
+    }
+
     private function resolveOpenAiKey(): ?string
     {
         return $this->resolveKey('OPENAI_API_KEY', config('services.openai.key'));
@@ -117,7 +139,7 @@ class MediaGenerationService
             $storageKey   = 'generated/' . Str::uuid() . '.png';
 
             try {
-                Storage::disk('minio')->put($storageKey, $imageContent);
+                $this->disk()->put($storageKey, $imageContent);
             } catch (\Throwable) {
                 // MinIO may not be configured — fall back to local storage
                 Storage::put($storageKey, $imageContent);
@@ -211,7 +233,7 @@ class MediaGenerationService
 
             $storageKey = 'generated/collages/' . Str::uuid() . '.jpg';
             $bytes = file_get_contents($finalPath);
-            try { Storage::disk('minio')->put($storageKey, $bytes); }
+            try { $this->disk()->put($storageKey, $bytes); }
             catch (\Throwable) { Storage::put($storageKey, $bytes); }
 
             return ['storage_key' => $storageKey, 'source' => 'collage', 'success' => true, 'tiles' => count($inPaths)];
@@ -226,7 +248,7 @@ class MediaGenerationService
 
     private function readImageBytes(string $key): ?string
     {
-        try { return Storage::disk('minio')->get($key); }
+        try { return $this->disk()->get($key); }
         catch (\Throwable) {}
         try { return Storage::get($key); }
         catch (\Throwable) { return null; }
@@ -330,7 +352,7 @@ class MediaGenerationService
             $storageKey   = 'generated/' . Str::uuid() . '.png';
 
             try {
-                Storage::disk('minio')->put($storageKey, $imageContent);
+                $this->disk()->put($storageKey, $imageContent);
             } catch (\Throwable) {
                 Storage::put($storageKey, $imageContent);
             }
@@ -428,7 +450,7 @@ class MediaGenerationService
             $storageKey   = 'generated/videos/' . Str::uuid() . '.mp4';
 
             try {
-                Storage::disk('minio')->put($storageKey, $videoContent);
+                $this->disk()->put($storageKey, $videoContent);
             } catch (\Throwable) {
                 Storage::put($storageKey, $videoContent);
             }
@@ -527,7 +549,7 @@ class MediaGenerationService
         $storageKey = 'generated/videos/branded/' . $uuid . '.mp4';
         $bytes      = file_get_contents($outPath);
         try {
-            Storage::disk('minio')->put($storageKey, $bytes);
+            $this->disk()->put($storageKey, $bytes);
         } catch (\Throwable) {
             Storage::put($storageKey, $bytes);
         }
@@ -593,7 +615,7 @@ class MediaGenerationService
 
             $storageKey = 'generated/audio/' . Str::uuid() . '.mp3';
             try {
-                Storage::disk('minio')->put($storageKey, $resp->body());
+                $this->disk()->put($storageKey, $resp->body());
             } catch (\Throwable) {
                 Storage::put($storageKey, $resp->body());
             }
@@ -622,7 +644,7 @@ class MediaGenerationService
     public function removeBackground(string $storageKey): array
     {
         try {
-            $content  = Storage::disk('minio')->get($storageKey);
+            $content  = $this->disk()->get($storageKey);
             $tempPath = storage_path('app/temp/' . Str::uuid() . '.png');
             @mkdir(dirname($tempPath), 0755, true);
             file_put_contents($tempPath, $content);
@@ -630,7 +652,7 @@ class MediaGenerationService
             $outputPath = $this->imageService->removeBackground($tempPath, ['fuzz' => 10, 'bg_color' => '#FFFFFF']);
             $outputKey  = 'processed/bg_removed_' . Str::uuid() . '.png';
 
-            Storage::disk('minio')->put($outputKey, file_get_contents($outputPath));
+            $this->disk()->put($outputKey, file_get_contents($outputPath));
             @unlink($tempPath);
             @unlink($outputPath);
 
@@ -647,7 +669,7 @@ class MediaGenerationService
     public function enhanceImage(string $storageKey, array $options = []): array
     {
         try {
-            $content  = Storage::disk('minio')->get($storageKey);
+            $content  = $this->disk()->get($storageKey);
             $ext      = pathinfo($storageKey, PATHINFO_EXTENSION) ?: 'jpg';
             $tempPath = storage_path('app/temp/' . Str::uuid() . '.' . $ext);
             @mkdir(dirname($tempPath), 0755, true);
@@ -661,7 +683,7 @@ class MediaGenerationService
             ], $options));
 
             $outputKey = 'enhanced/' . Str::uuid() . '.' . $ext;
-            Storage::disk('minio')->put($outputKey, file_get_contents($outputPath));
+            $this->disk()->put($outputKey, file_get_contents($outputPath));
             @unlink($tempPath);
             @unlink($outputPath);
 
