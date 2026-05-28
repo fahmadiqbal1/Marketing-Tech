@@ -9,10 +9,14 @@
 ```
 Queue Job (RunAgentJob) → BaseAgent::run()
   → PromptTemplateService::render()   (injects {date}, {business_name}, {agent_type})
-  → buildInitialMessages()            (RAG context — RAGFlow-first → PageIndex → ILIKE)
+  → buildInitialMessages()            (context via ContextAssembler: pgvector-first →
+                                       PageIndex/ILIKE fallback when <3 hits;
+                                       context FOLDED INTO the cached system prompt,
+                                       not user+assistant ACK pairs)
   → AI loop (tool calls):
     → getAllToolDefinitions()          (agent tools + universal mcp_tool)
-    → callAI()                        (AIRouter → provider)
+    → callAI()                        (AIRouter → provider; Anthropic system+tools
+                                       prefix cached via cache_control — do not strip)
     → executeToolWithReliability()
         → isToolBlocked()             (circuit breaker check)
         → dispatchTool()              (MCP intercept OR executeTool)

@@ -44,6 +44,10 @@
 | 33 | frontend | Never use Math.random() for chart data — replace with real API call; viewDetail() must fetch /campaigns/{id}/detail to drive chart | 2026-03-23 | Audit |
 | 34 | jobs | Queueable already defines `\$queue`; declaring a typed `public string \$queue` on jobs causes a PHP trait composition fatal — set the queue in `__construct()` via `onQueue()` instead | 2026-03-23 | Launch Audit |
 | 35 | mysql | When running this app on MySQL, guard PostgreSQL-only `ilike`, pgvector, and raw SQL migrations behind driver checks and provide portable fallbacks for local development | 2026-03-23 | MySQL Migration |
+| 36 | ai-cost | AnthropicService marks `cache_control:ephemeral` on the system block + last tool. Below ~1024 tokens Anthropic no-ops it (safe). NEVER strip it — it is the main token saver on the agent loop. Cache hits logged as `[AnthropicService] prompt cache` | 2026-05-28 | P0 |
+| 37 | agents | ContextAssembler is the SINGLE retrieval entry for agent context: vector-first via `memory_embeddings` (pgvector, 1536-dim text-embedding-3-small), falls back to PageIndex only when <3 hits. Keep warm via `memory:backfill-embeddings` (every 6h). Tenant isolation = `business_id = tenant OR NULL` | 2026-05-28 | P1 |
+| 38 | agents | AiTierService::chat accepts OpenAI-format `$tools` and converts for Anthropic. Conversational Telegram handler runs a bounded (≤3) tool loop. Anthropic rejects consecutive same-role turns — always pass history through `normalizeTurns()` first | 2026-05-28 | P1 |
+| 39 | content | EnrichCalendarEntryJob runs a conservative self-critique (standard tier, revises only on genuine issues, re-runs compliance) + injects recently-rejected drafts ("do not repeat"). This is the public-copy quality gate before approval | 2026-05-28 | P2 |
 
 ---
 
@@ -60,6 +64,15 @@
 ---
 
 ## Session Log
+
+### 2026-05-28 — Architecture audit + P0→P2 roadmap (token, conversation, memory, media, quality)
+- P0 token: AnthropicService prompt caching (system+tools cache_control); BaseAgent folds RAG/patterns/campaign/failure context into the cached system prompt and drops the 5× "I have reviewed…" ACK pairs (re-sent every loop step). Cache hits logged.
+- P0 conversation: ConversationalRouter now receives last 6 turns (resolves "yes/do it/the second one"); TelegramBotService low-confidence (<0.55) action guard routes to clarify instead of firing wrong actions.
+- P1 conversational tool-use: handleConversational runs a bounded (≤3) tool loop — continue_onboarding / draft_post / approve_draft / show_pending / show_status. AiTierService::chat gained `$tools`; normalizeTurns() prevents consecutive same-role turns.
+- P1 memory: `memory_embeddings` (pgvector 1536/3-small, HNSW) + MemoryEmbeddingService + ContextAssembler (vector-first, PageIndex fallback <3 hits) wired into BaseAgent — replaces the per-run PageIndex LLM call once warm. Backfill command + 6h schedule. VERIFIED live on VPS: 9 rows embedded, ANN query returns ranked results, tenant isolation intact.
+- P1 media: fixed generateVideo poll precedence bug, bounded polls, image caching by prompt hash (DALL-E + Replicate), resilient media disk in downloadTelegramMedia.
+- P2 quality: EnrichCalendarEntryJob self-correction pass (conservative editor, revises only on real issues, re-runs compliance) + cross-job rejection memory ("do not repeat" rejected angles).
+- Commits 84f2866→ec7d71c on main (auto-deployed). GitNexus index stale until re-analyze.
 
 ### 2026-03-22 — Phase 9.0 (Memory Modularization)
 - Slimmed root CLAUDE.md from 291 → ~140 lines
