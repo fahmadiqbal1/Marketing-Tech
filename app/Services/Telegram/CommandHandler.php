@@ -604,6 +604,12 @@ Rules for your `reply` (always conversational, 1-3 sentences, warm, concise):
 - If unclear: kindly steer back, restating our question in plainer words.
 - Never send more than one question of our own at a time.
 
+Also extract `durable_lesson`: if the owner expressed a lasting PREFERENCE,
+CORRECTION, or instruction about how the system should behave or about their
+business that we should remember forever (e.g. "we're regulated by PMC not CQC",
+"always keep captions under 100 words", "never use stock-photo clichés"), write
+it as one imperative sentence. If there's nothing durable to remember, return null.
+
 Business: {$business?->name}.
 Return via the structured tool.
 SYS;
@@ -617,8 +623,9 @@ SYS;
                         'intent'           => ['type' => 'string', 'enum' => ['answer', 'asking_us', 'unclear']],
                         'extracted_answer' => ['type' => ['string', 'null']],
                         'reply'            => ['type' => 'string'],
+                        'durable_lesson'   => ['type' => ['string', 'null']],
                     ],
-                    'required'             => ['intent', 'extracted_answer', 'reply'],
+                    'required'             => ['intent', 'extracted_answer', 'reply', 'durable_lesson'],
                 ],
             ];
 
@@ -630,6 +637,21 @@ SYS;
                 temperature:  null,
                 jsonSchema:   $schema,
             );
+
+            // Capture any durable preference/correction into the ReasoningBank.
+            if (! empty($resp['durable_lesson'])) {
+                try {
+                    app(\App\Services\LessonService::class)->record(
+                        businessId: $q->business_id,
+                        signalType: 'owner_feedback',
+                        title:      Str::limit($resp['durable_lesson'], 60),
+                        lesson:     $resp['durable_lesson'],
+                        tags:       ['onboarding', $q->dimension],
+                    );
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('[Onboarding] lesson capture failed: ' . $e->getMessage());
+                }
+            }
 
             return [
                 'intent'           => $resp['intent']           ?? 'answer',

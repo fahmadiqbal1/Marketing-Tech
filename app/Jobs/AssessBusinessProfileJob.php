@@ -85,6 +85,21 @@ class AssessBusinessProfileJob implements ShouldQueue
             ->map(fn ($q) => "- ({$q->dimension}) {$q->question}")
             ->implode("\n");
 
+        // Answered Q&A history — so the assessor does NOT regenerate questions
+        // about topics already covered (the core cause of the "asks the same
+        // thing again" loop). Includes the answer so it can judge sufficiency.
+        $answeredList = BusinessQuestion::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereNotNull('answered_at')
+            ->latest('answered_at')
+            ->limit(40)
+            ->get(['dimension', 'question', 'answer'])
+            ->map(fn ($q) => "- ({$q->dimension}) Q: {$q->question}\n    A: " . Str::limit((string) $q->answer, 160))
+            ->implode("\n");
+        if ($answeredList === '') {
+            $answeredList = '(none yet)';
+        }
+
         $systemPrompt = <<<SYS
 You are the Business Awareness assessor for a marketing automation platform.
 
@@ -110,7 +125,8 @@ Your job has THREE parts. Return them all in the structured tool call.
      - Specific (not "tell me about your brand" — ask "what 3 phrases would
        customers use to describe how you make them feel?")
      - Avoid duplicating any question in the existing open list
-     - Avoid asking things already answered in the current profile
+     - NEVER ask about a topic that appears in the ALREADY ANSWERED list with a
+       real answer — not even reworded. This is the #1 rule: no repeats.
      - Include `why_we_ask` — a one-liner the owner sees explaining why the
        question matters (e.g. "We need this so our IG captions name the
        service correctly instead of using generic phrases.")
@@ -132,6 +148,12 @@ Current profile JSON:
 
 Currently-open questions (do NOT regenerate any of these):
 {$openQuestionsList}
+
+ALREADY ANSWERED — do NOT ask about any of these topics again, even reworded.
+If an answer looks like a clarifying question, an empty string, or junk
+(e.g. "which one first?"), IGNORE it as unanswered and you MAY re-ask that
+ONE topic clearly — but never duplicate a topic that has a real answer:
+{$answeredList}
 
 Assess and return: synthesised profile, confidence per dimension, new questions.
 USR;

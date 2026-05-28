@@ -101,6 +101,20 @@ class EnrichCalendarEntryJob implements ShouldQueue
               . "- Services: {$services}\n"
               . "- Audience: {$audience}";
 
+        // ReasoningBank — inject lessons learned (from past results, the owner's
+        // own corrections, and shared cross-business skills) so each post applies
+        // what the system has learned instead of repeating mistakes.
+        $lessonsBlock = '';
+        try {
+            $lessonsBlock = app(\App\Services\LessonService::class)
+                ->recallBlock($business?->id, "{$platform} {$topic}", 6);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::info('[EnrichCalendarEntry] lesson recall skipped: ' . $e->getMessage());
+        }
+        $profileBlock = trim($lessonsBlock) !== ''
+            ? $profileBlock . "\n\n" . $lessonsBlock
+            : $profileBlock;
+
         $instruction = $hasDraft
             ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce relevant hashtags.\n\n{$profileBlock}"
             : "Write a {$platform} post about this topic for {$businessName}:\n\"\"\"\n{$topic}\n\"\"\"\n\nProduce a complete polished caption + 8-15 relevant hashtags.\n\n{$profileBlock}";
