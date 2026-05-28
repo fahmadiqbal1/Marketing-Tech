@@ -80,8 +80,16 @@ class AnthropicService
             $payload['temperature'] = $temperature;
         }
 
+        // Prompt caching: send the system prompt as a cacheable block. Anthropic
+        // ignores cache_control below the minimum cacheable length (~1024 tokens),
+        // so this is a no-op on short prompts and a ~90%-discount on the large,
+        // identical prefixes re-sent across agent-loop steps. Always safe to mark.
         if (! empty($systemPrompt)) {
-            $payload['system'] = $systemPrompt;
+            $payload['system'] = [[
+                'type'          => 'text',
+                'text'          => $systemPrompt,
+                'cache_control' => ['type' => 'ephemeral'],
+            ]];
         }
 
         if (! empty($tools)) {
@@ -102,15 +110,39 @@ class AnthropicService
             $payload['tool_choice'] = ['type' => 'tool', 'name' => $jsonToolName];
         }
 
+        // Cache the tool definitions too — identical on every agent-loop step.
+        // Marking the LAST tool caches the whole tools prefix up to and including it.
+        if (! empty($payload['tools'])) {
+            $lastToolIdx = array_key_last($payload['tools']);
+            $payload['tools'][$lastToolIdx]['cache_control'] = ['type' => 'ephemeral'];
+        }
+
         $response = $this->request('messages', $payload);
 
         // Record cost (best-effort — never block the caller on tracking failure)
         try {
             $usage = $response['usage'] ?? [];
+
+            // Cache visibility: cache_read_input_tokens are billed at ~10% and
+            // cache_creation at ~125%. Logging them proves caching is working
+            // and lets us measure the real saving in production.
+            $cacheRead  = (int) ($usage['cache_read_input_tokens']     ?? 0);
+            $cacheWrite = (int) ($usage['cache_creation_input_tokens'] ?? 0);
+            if ($cacheRead > 0 || $cacheWrite > 0) {
+                Log::debug('[AnthropicService] prompt cache', [
+                    'model'       => $model,
+                    'cache_read'  => $cacheRead,
+                    'cache_write' => $cacheWrite,
+                    'input'       => (int) ($usage['input_tokens'] ?? 0),
+                ]);
+            }
+
             app(\App\Services\AiCostTrackerService::class)->recordChat(
                 provider:     'anthropic',
                 model:        $model,
-                inputTokens:  (int) ($usage['input_tokens']  ?? 0),
+                // Count cached reads as input so cost telemetry stays complete
+                // (slight over-estimate; cached reads actually bill at ~10%).
+                inputTokens:  (int) ($usage['input_tokens'] ?? 0) + $cacheRead + $cacheWrite,
                 outputTokens: (int) ($usage['output_tokens'] ?? 0),
             );
         } catch (\Throwable $e) {

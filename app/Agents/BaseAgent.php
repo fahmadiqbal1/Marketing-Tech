@@ -706,6 +706,7 @@ abstract class BaseAgent
         $this->promptUsed = 0; // reset budget for this run
         $messages         = [];
         $knowledgeScores  = [];
+        $contextSegments  = []; // folded into the (cached) system prompt, not chat turns
 
         // ── 1. RAG context (filtered by similarity threshold, deduplicated) ──
         $rawContext = $this->knowledge->search($job->instruction, topK: 5, categories: $this->getRagCategories());
@@ -743,8 +744,7 @@ abstract class BaseAgent
             }
             $trimmed = $this->addSection('rag', $contextText);
             if (! empty($trimmed)) {
-                $messages[] = ['role' => 'user',      'content' => $trimmed];
-                $messages[] = ['role' => 'assistant',  'content' => 'I have reviewed the relevant knowledge context and will use it to inform my response.'];
+                $contextSegments[] = $trimmed;
             }
         }
 
@@ -753,8 +753,7 @@ abstract class BaseAgent
         if (! empty($patterns)) {
             $trimmed = $this->addSection('patterns', $patterns);
             if (! empty($trimmed)) {
-                $messages[] = ['role' => 'user',      'content' => $trimmed];
-                $messages[] = ['role' => 'assistant',  'content' => 'I will apply these proven high-performing patterns to maximise effectiveness.'];
+                $contextSegments[] = "[PROVEN HIGH-PERFORMING PATTERNS — apply these]\n" . $trimmed;
             }
         }
 
@@ -763,8 +762,7 @@ abstract class BaseAgent
         if (! empty($globalPatterns)) {
             $trimmed = $this->addSection('global', $globalPatterns);
             if (! empty($trimmed)) {
-                $messages[] = ['role' => 'user',      'content' => $trimmed];
-                $messages[] = ['role' => 'assistant',  'content' => 'I have noted these global high-performing patterns and will incorporate them.'];
+                $contextSegments[] = "[GLOBAL PATTERNS — incorporate where relevant]\n" . $trimmed;
             }
         }
 
@@ -775,8 +773,7 @@ abstract class BaseAgent
                 $campaignCtx = $this->iterationEngine->sanitizeForPrompt($rawCampaignCtx);
                 $trimmed     = $this->addSection('campaign', $campaignCtx);
                 if (! empty($trimmed)) {
-                    $messages[] = ['role' => 'user',      'content' => $trimmed];
-                    $messages[] = ['role' => 'assistant',  'content' => 'I have reviewed the campaign history and will ensure continuity with prior work.'];
+                    $contextSegments[] = "[CAMPAIGN HISTORY — ensure continuity with prior work]\n" . $trimmed;
                 }
             }
         }
@@ -815,12 +812,23 @@ abstract class BaseAgent
                 . implode("\n", $failureLines);
             $trimmed = $this->addSection('failures', $failureContext);
             if (! empty($trimmed)) {
-                $messages[] = ['role' => 'user',      'content' => $trimmed];
-                $messages[] = ['role' => 'assistant',  'content' => 'I understand these previous failures and will avoid repeating the same mistakes.'];
+                $contextSegments[] = $trimmed;
             }
         }
 
-        // ── 6. The actual instruction ─────────────────────────────────────
+        // ── Fold all context into the (cached) system prompt instead of emitting
+        // throwaway user/assistant ACK pairs. This removes ~300-500 tokens of
+        // "I have reviewed…" filler that was re-sent on EVERY loop step, and lets
+        // Anthropic prompt caching cover the whole stable context prefix (it no
+        // longer lives in the mutating messages array). Provider-agnostic: OpenAI
+        // and Gemini receive it as the system message all the same.
+        if (! empty($contextSegments)) {
+            $this->systemPrompt .= "\n\n# CONTEXT FOR THIS TASK\n"
+                . "Use the information below to inform your work. Do not repeat it back verbatim.\n\n"
+                . implode("\n\n", $contextSegments);
+        }
+
+        // ── The actual instruction — the only chat turn we open with ──
         $messages[] = ['role' => 'user', 'content' => $job->instruction];
 
         return [$messages, $knowledgeScores];
