@@ -2,139 +2,124 @@
 
 namespace App\Jobs;
 
-use App\Services\Campaign\AutonomousCampaignService;
-use App\Services\Campaign\CampaignApprovalService;
-use App\Services\Campaign\CampaignBrief;
-use App\Services\Campaign\CampaignIntentAnalyzer;
-use App\Services\Campaign\CampaignPreviewBuilder;
+use App\Models\Business;
+use App\Models\ContentCalendar;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * Main autonomous campaign orchestration pipeline.
+ * Free-text / photo "make me a campaign" request from Telegram → routed into
+ * the SAME proven pipeline the dashboard + weekly planner use:
  *
- * Flow:
- *   1. Analyze Telegram input → CampaignBrief (gpt-4o-mini, ~200ms)
- *   2. Parallel agent fan-out → content + marketing + growth (async queue)
- *   3. Poll until complete (max 120s) or timeout
- *   4. Build preview package
- *   5. Store pending campaign in Redis (24h TTL)
- *   6. Send preview + approval buttons to Telegram
+ *   create ContentCalendar entry (pending) → EnrichCalendarEntryJob
+ *   (refine copy + hashtags + image/video + compliance) → approval card.
+ *
+ * Previously this job depended on three classes that were never built
+ * (CampaignIntentAnalyzer, CampaignBrief, AutonomousCampaignService) and
+ * crashed every time. Rather than maintain a parallel half-built campaign
+ * engine, we reuse the one that works. One path, one set of bugs.
  */
 class ProcessCampaignRequest implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int   $tries   = 2;
-    public int   $timeout = 300;
-    public array $backoff = [30, 60];
+    public int   $timeout = 120;
+    public array $backoff = [20, 60];
 
     public function __construct(
         private readonly int     $chatId,
         private readonly string  $instruction,
-        private readonly ?string $mediaKey,     // MinIO key or null
+        private readonly ?string $mediaKey,     // storage key or null
         private readonly string  $mediaType,    // 'image' | 'video' | 'none'
     ) {
         $this->onQueue('agents');
     }
 
-    public function handle(
-        CampaignIntentAnalyzer   $analyzer,
-        AutonomousCampaignService $campaignSvc,
-        CampaignPreviewBuilder   $previewBuilder,
-        TelegramBotService       $telegram,
-    ): void {
-        Log::info('ProcessCampaignRequest: starting', [
-            'chat_id'    => $this->chatId,
-            'media_type' => $this->mediaType,
+    public function handle(TelegramBotService $telegram): void
+    {
+        $business = $this->resolveBusiness();
+        if (! $business) {
+            Log::warning('ProcessCampaignRequest: no business for chat', ['chat_id' => $this->chatId]);
+            return;
+        }
+
+        // Pick the target platform — the business's first connected account,
+        // else instagram as a sensible default for a clinic.
+        $platform = $business->socialAccounts()
+            ->where('is_connected', true)
+            ->orderBy('platform')
+            ->value('platform') ?? 'instagram';
+
+        // Map media into the metadata slots EnrichCalendarEntryJob + publishers read.
+        $metadata = ['source' => 'telegram_freetext'];
+        if ($this->mediaKey && $this->mediaType === 'image') {
+            $metadata['image'] = ['storage_key' => $this->mediaKey, 'source' => 'owner_upload'];
+        } elseif ($this->mediaKey && $this->mediaType === 'video') {
+            $metadata['video'] = ['storage_key' => $this->mediaKey, 'source' => 'owner_upload'];
+        }
+
+        $entry = ContentCalendar::create([
+            'id'                => (string) Str::uuid(),
+            'business_id'       => $business->id,
+            'title'             => Str::limit($this->instruction, 120),
+            'platform'          => $platform,
+            'content_type'      => $platform === 'tiktok' ? 'reel' : 'post',
+            'draft_content'     => $this->instruction,
+            'status'            => 'scheduled',
+            'moderation_status' => 'pending',
+            'scheduled_at'      => now()->addDay()->setTime(9, 0),
+            'metadata'          => $metadata,
         ]);
 
-        // Step 1: Analyze intent
-        $brief = $analyzer->analyze($this->instruction, $this->mediaType);
+        // Enrich → refines copy, hashtags, image/video, compliance, then fires
+        // the Telegram approval card.
+        EnrichCalendarEntryJob::dispatch($entry->id);
 
-        // Step 2: Fan out to agents in parallel
-        $results = $campaignSvc->orchestrate($brief, null);
+        // Bind the tenant bot so the ack uses the right token.
+        try {
+            $bot = $telegram->forBusiness($business, app(\App\Services\ApiCredentialService::class));
+        } catch (\Throwable) {
+            $bot = $telegram;
+        }
+        $bot->sendMessage(
+            $this->chatId,
+            "✅ Got it — drafting a *{$platform}* post from that. "
+            . "You'll get an approval card here shortly to review, edit, or approve."
+        );
 
-        // Step 3: Build preview
-        $preview = $previewBuilder->build($brief, $results, null);
-
-        // Step 4: Store in Redis for approval flow (24h TTL)
-        $campaignId = (string) Str::uuid();
-        Cache::put("pending_campaign:{$campaignId}", [
-            'brief'    => $brief->toArray(),
-            'results'  => $results,
-            'preview'  => $preview,
+        Log::info('ProcessCampaignRequest: routed to calendar pipeline', [
             'chat_id'  => $this->chatId,
-            'media_key'=> $this->mediaKey,
-        ], now()->addHours(24));
-
-        // Step 5: Send preview to Telegram
-        $this->sendPreview($telegram, $preview, $brief, $campaignId);
-
-        Log::info('ProcessCampaignRequest: preview sent', [
-            'campaign_id' => $campaignId,
-            'chat_id'     => $this->chatId,
-            'platforms'   => $brief->targetPlatforms,
+            'entry_id' => $entry->id,
+            'platform' => $platform,
         ]);
     }
 
     public function failed(\Throwable $e): void
     {
-        Log::error('ProcessCampaignRequest: all retries exhausted', [
+        Log::error('ProcessCampaignRequest: failed', [
             'chat_id' => $this->chatId,
             'error'   => $e->getMessage(),
         ]);
         try {
             app(TelegramBotService::class)->sendMessage(
                 $this->chatId,
-                '⚠️ *Campaign generation failed* after multiple attempts. Please try again or simplify your request.'
+                '⚠️ Could not start that post. Please try again or rephrase.'
             );
         } catch (\Throwable) {}
     }
 
-    private function sendPreview(
-        TelegramBotService $telegram,
-        array              $preview,
-        CampaignBrief      $brief,
-        string             $campaignId,
-    ): void {
-        // Summary message
-        $telegram->sendMessage(
-            $this->chatId,
-            "✅ *{$preview['headline']}*\n\n"
-            . "📋 {$preview['summary']}\n"
-            . "💡 *Growth tip:* {$preview['growth_tip']}"
-        );
-
-        // Per-platform variants
-        foreach ($preview['variants'] as $platform => $variant) {
-            $platformLabel = ucfirst($platform);
-            $scheduledAt   = $preview['schedule'][$platform] ?? 'TBD';
-            $telegram->sendMessage(
-                $this->chatId,
-                "*{$platformLabel}* (scheduled: {$scheduledAt})\n\n"
-                . "{$variant['caption']}\n\n"
-                . "_" . implode(' ', (array)($variant['hashtags'] ?? [])) . "_"
-            );
-        }
-
-        // Approval buttons
-        $telegram->sendMessage(
-            $this->chatId,
-            "Ready to publish? Choose an option:",
-            replyMarkup: $telegram->inlineKeyboard([
-                [['text' => '✅ Approve & Schedule', 'callback_data' => "campaign:approve:{$campaignId}"]],
-                [['text' => '🔄 Regenerate',          'callback_data' => "campaign:regen:{$campaignId}"]],
-                [['text' => '✏️ Edit Brief',           'callback_data' => "campaign:edit:{$campaignId}"]],
-                [['text' => '❌ Cancel',               'callback_data' => "campaign:cancel:{$campaignId}"]],
-            ])
-        );
+    private function resolveBusiness(): ?Business
+    {
+        return Business::all()->first(function (Business $b) {
+            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
+            return in_array($this->chatId, array_map('intval', $allowed), true);
+        });
     }
 }
