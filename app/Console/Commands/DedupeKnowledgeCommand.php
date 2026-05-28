@@ -93,11 +93,38 @@ class DedupeKnowledgeCommand extends Command
         }
         $this->info(($dry ? '[dry] ' : '') . "Lessons: merged near-duplicates → removed {$lessonRemoved}.");
 
-        if (! $dry && ($removed + $lessonRemoved) > 0) {
-            Log::info('[knowledge:dedupe] purged', ['research' => $removed, 'lessons' => $lessonRemoved]);
+        // ── Pass 3: media assets — same subject photographed twice ───────
+        $mediaRemoved = 0;
+        $media = \App\Models\BusinessMediaAsset::withoutGlobalScopes()
+            ->whereNotNull('ai_description')
+            ->get(['id', 'business_id', 'ai_description', 'created_at']);
+        foreach ($media->groupBy('business_id') as $group) {
+            $items = $group->values()->all();
+            $n     = count($items);
+            $keep  = array_fill(0, $n, true);
+            for ($i = 0; $i < $n; $i++) {
+                if (! $keep[$i]) continue;
+                $tokI = $this->tokenSet($items[$i]->ai_description);
+                for ($j = $i + 1; $j < $n; $j++) {
+                    if (! $keep[$j]) continue;
+                    if ($this->jaccard($tokI, $this->tokenSet($items[$j]->ai_description)) >= 0.6) {
+                        // Keep the older (first uploaded); drop the later dup.
+                        $keep[$j] = false;
+                        if (! $dry) {
+                            \App\Models\BusinessMediaAsset::withoutGlobalScopes()->where('id', $items[$j]->id)->forceDelete();
+                        }
+                        $mediaRemoved++;
+                    }
+                }
+            }
+        }
+        $this->info(($dry ? '[dry] ' : '') . "Media: collapsed duplicate photos → removed {$mediaRemoved}.");
+
+        if (! $dry && ($removed + $lessonRemoved + $mediaRemoved) > 0) {
+            Log::info('[knowledge:dedupe] purged', ['research' => $removed, 'lessons' => $lessonRemoved, 'media' => $mediaRemoved]);
         }
 
-        $this->info('Done. Total removed: ' . ($removed + $lessonRemoved));
+        $this->info('Done. Total removed: ' . ($removed + $lessonRemoved + $mediaRemoved));
         return self::SUCCESS;
     }
 

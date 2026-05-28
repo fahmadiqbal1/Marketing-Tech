@@ -106,6 +106,23 @@ class IngestBusinessMediaJob implements ShouldQueue
             }
         }
 
+        // ── CONTENT DEDUP — same thing photographed twice gets absorbed once.
+        // Compare this image's Vision description against existing assets for
+        // the business; if it's clearly the same subject, drop the duplicate
+        // (delete the just-downloaded file) instead of storing another copy.
+        if ($description && $this->mediaType === 'image') {
+            $dupOf = $this->findDuplicateByDescription($business->id, $description, $linkedDimension);
+            if ($dupOf) {
+                try { Storage::disk('minio')->delete($this->storageKey); } catch (\Throwable) {}
+                try { Storage::delete($this->storageKey); } catch (\Throwable) {}
+                Log::info('[IngestBusinessMedia] duplicate image skipped', [
+                    'business'  => $business->slug,
+                    'duplicate_of' => $dupOf->id,
+                ]);
+                return; // do not store a second copy
+            }
+        }
+
         // ── Pre-process images per owner rule (enhance + cutout) ─────────
         if ($this->mediaType === 'image') {
             try {
@@ -180,6 +197,50 @@ class IngestBusinessMediaJob implements ShouldQueue
         // Re-assess the profile — a clear photo of, say, the lab equipment can
         // raise the services/visual_identity confidence on its own.
         \App\Jobs\AssessBusinessProfileJob::dispatch($business->id);
+    }
+
+    /**
+     * Is this image the same subject as one we already have? Compares Vision
+     * descriptions via token overlap (no image-hashing dependency). Same
+     * dimension + high overlap = duplicate.
+     */
+    private function findDuplicateByDescription(string $businessId, string $description, ?string $dimension): ?BusinessMediaAsset
+    {
+        $cand = $this->tokenSet($description);
+        if (count($cand) < 4) return null;
+
+        $existing = BusinessMediaAsset::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('media_type', 'image')
+            ->whereNotNull('ai_description')
+            ->when($dimension, fn ($q) => $q->where(fn ($w) => $w->where('linked_dimension', $dimension)->orWhereNull('linked_dimension')))
+            ->latest()
+            ->limit(40)
+            ->get(['id', 'ai_description']);
+
+        foreach ($existing as $a) {
+            $sim = $this->jaccard($cand, $this->tokenSet((string) $a->ai_description));
+            if ($sim >= 0.6) {
+                return $a;
+            }
+        }
+        return null;
+    }
+
+    private function tokenSet(string $text): array
+    {
+        static $stop = ['the','a','an','and','or','to','of','for','in','on','with','featuring','clean','area','room','inside','this','that','is','are'];
+        $words = preg_split('/[^a-z0-9]+/', strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = array_filter($words, fn ($w) => strlen($w) > 2 && ! in_array($w, $stop, true));
+        return array_values(array_unique($words));
+    }
+
+    private function jaccard(array $a, array $b): float
+    {
+        if (empty($a) || empty($b)) return 0.0;
+        $i = count(array_intersect($a, $b));
+        $u = count(array_unique(array_merge($a, $b)));
+        return $u > 0 ? $i / $u : 0.0;
     }
 
     private function extractVideoFrame(string $videoKey): ?string

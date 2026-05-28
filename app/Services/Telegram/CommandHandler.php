@@ -538,36 +538,53 @@ MSG
 
         $profileSvc = app(\App\Services\BusinessProfileService::class);
 
-        // Media with no text → the file IS the answer (e.g. "send your logo").
+        // Media with no text. The photos are ALWAYS ingested + understood (they
+        // fill premises/visual dimensions via Vision). They only count as the
+        // ANSWER to the current question if that question actually asked for a
+        // photo/logo/upload of this kind — otherwise we acknowledge them and
+        // keep the current question open (with a skip option), instead of
+        // wrongly marking an unrelated question answered.
         if ($hasMedia && $text === '') {
-            $profileSvc->applyAnswer($q, '[provided ' . count($attachments) . ' file(s)]', $attachments);
-            $bot->sendMessage($chatId, '✓ Got your ' . count($attachments) . ' file(s) — studying them now.');
+            if ($this->questionWantsMedia($q)) {
+                $profileSvc->applyAnswer($q, '[provided ' . count($attachments) . ' file(s)]', $attachments);
+                $bot->sendMessage($chatId, '✓ Got your ' . count($attachments) . ' file(s) — exactly what I needed. Studying them now.');
+            } else {
+                $bot->sendMessage(
+                    $chatId,
+                    "✓ Got your " . count($attachments) . " photo(s) — analysing them now; they fill in your premises & visual setup.\n\n"
+                    . "Back to my question:\n*{$q->question}*\n\n_Reply with an answer, or say *skip* if it doesn't apply yet._",
+                    [],
+                    'Markdown'
+                );
+            }
             return true;
         }
 
         // Text present → understand the INTENT instead of blindly treating it as
-        // an answer. The owner might be answering, OR asking us something back,
-        // OR confused about which question to tackle. Respond like a sharp human.
+        // an answer. Could be: answering, skipping, asking us back, or unclear.
         $decision = $this->classifyOnboardingReply($q, $text);
+        $intent   = $decision['intent'] ?? 'answer';
 
-        if (($decision['intent'] ?? 'answer') === 'answer') {
+        if ($intent === 'answer') {
             $profileSvc->applyAnswer($q, $decision['extracted_answer'] ?: $text, $attachments);
-            // Natural acknowledgement from the model; the next question follows
-            // separately via AskNextBusinessQuestionJob (one at a time).
             $bot->sendMessage($chatId, $decision['reply'] ?: '✓ Noted.');
+        } elseif ($intent === 'skip') {
+            // Owner can't/won't answer (pre-launch, no staff, not applicable).
+            // Mark it addressed so the assessor stops re-asking, and move on.
+            $profileSvc->applyAnswer($q, 'N/A — owner skipped (not applicable right now)', $attachments);
+            $bot->sendMessage($chatId, $decision['reply'] ?: "No problem — skipping that one. Next question coming up.");
         } else {
-            // They're asking us / unsure → answer them, keep THIS question open,
-            // do NOT advance. One-at-a-time guard means no new question fires
-            // until they actually answer this one.
-            if ($hasMedia) {
-                // We still captured their files as assets even though the text
-                // wasn't an answer.
-                $bot->sendMessage($chatId, ($decision['reply'] ?: 'Good question.') . "\n\n_(Your file was saved too.)_");
-            } else {
-                $bot->sendMessage($chatId, $decision['reply'] ?: 'Happy to clarify — could you tell me a bit more?');
-            }
+            // asking_us / unclear → answer them, keep THIS question open.
+            $suffix = $hasMedia ? "\n\n_(Your file was saved and analysed too.)_" : '';
+            $bot->sendMessage($chatId, ($decision['reply'] ?: 'Happy to clarify — tell me a bit more?') . $suffix);
         }
         return true;
+    }
+
+    /** Does the current question ask the owner to send a photo/logo/video? */
+    private function questionWantsMedia(\App\Models\BusinessQuestion $q): bool
+    {
+        return (bool) preg_match('/\b(photo|pic|picture|snap|image|logo|screenshot|upload|send (me )?(a|the|your)?\s*(photo|pic|image|logo))\b/i', $q->question);
     }
 
     /**
@@ -592,6 +609,9 @@ We asked the owner this question:
 
 Classify their reply:
 - "answer"     → they actually answered our question (even partially).
+- "skip"       → they can't or don't want to answer THIS question right now
+                 (e.g. "skip", "not yet", "no one yet", "we're pre-launch",
+                 "N/A", "don't have that", "no staff yet", "later"). Honour it.
 - "asking_us"  → they're asking US something back, pushing back, or unsure
                  which question to tackle first.
 - "unclear"    → can't tell / off-topic / greeting.
@@ -599,6 +619,7 @@ Classify their reply:
 Rules for your `reply` (always conversational, 1-3 sentences, warm, concise):
 - If answer: give a brief genuine acknowledgement that shows you understood
   the substance (reference what they said). Do NOT say "ok got it" generically.
+- If skip: warmly confirm we're skipping it and moving on — no pressure.
 - If asking_us: actually ANSWER their question helpfully, THEN gently restate
   what we still need from them. Never ignore their question.
 - If unclear: kindly steer back, restating our question in plainer words.
@@ -620,7 +641,7 @@ SYS;
                     'type'                 => 'object',
                     'additionalProperties' => false,
                     'properties'           => [
-                        'intent'           => ['type' => 'string', 'enum' => ['answer', 'asking_us', 'unclear']],
+                        'intent'           => ['type' => 'string', 'enum' => ['answer', 'skip', 'asking_us', 'unclear']],
                         'extracted_answer' => ['type' => ['string', 'null']],
                         'reply'            => ['type' => 'string'],
                         'durable_lesson'   => ['type' => ['string', 'null']],
