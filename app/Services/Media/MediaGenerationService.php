@@ -144,6 +144,95 @@ class MediaGenerationService
     }
 
     /**
+     * Build a collage from 2-4 of the business's own photos using ImageMagick
+     * montage, sized for the target platform. Returns the stored collage key.
+     *
+     * @param string[] $storageKeys 2-4 image storage keys (owner's real photos)
+     * @return array{storage_key: string|null, source: string, success: bool}
+     */
+    public function makeCollage(array $storageKeys, string $platform = 'instagram'): array
+    {
+        $keys = array_slice(array_values(array_filter($storageKeys)), 0, 4);
+        if (count($keys) < 2) {
+            return ['storage_key' => null, 'source' => 'collage', 'success' => false, 'error' => 'need at least 2 images'];
+        }
+
+        $convert = config('agents.media.imagemagick', '/usr/bin/convert');
+        $montage = str_replace('convert', 'montage', $convert);
+        $size    = self::PLATFORM_SIZES[strtolower($platform)] ?? self::PLATFORM_SIZES['default'];
+        $tile    = match (count($keys)) { 2 => '2x1', 3 => '3x1', default => '2x2' };
+
+        $tmpDir = storage_path('app/temp/collage/' . Str::uuid());
+        @mkdir($tmpDir, 0775, true);
+        $inPaths = [];
+
+        try {
+            foreach ($keys as $i => $key) {
+                $bytes = $this->readImageBytes($key);
+                if (empty($bytes)) continue;
+                $p = "{$tmpDir}/in{$i}.png";
+                file_put_contents($p, $bytes);
+                $inPaths[] = $p;
+            }
+            if (count($inPaths) < 2) {
+                throw new \RuntimeException('could not read enough source images');
+            }
+
+            $gridPath = "{$tmpDir}/grid.jpg";
+            // Equal cells, small white gutter; each cell filled (^ + extent via -geometry).
+            $cell = $tile === '2x2' ? '540x540' : ($tile === '3x1' ? '360x540' : '540x540');
+            $cmd  = sprintf(
+                '%s %s -tile %s -geometry %s^+6+6 -background white %s 2>&1',
+                escapeshellarg($montage),
+                implode(' ', array_map('escapeshellarg', $inPaths)),
+                escapeshellarg($tile),
+                escapeshellarg($cell),
+                escapeshellarg($gridPath)
+            );
+            exec($cmd, $o1, $c1);
+            if ($c1 !== 0 || ! file_exists($gridPath)) {
+                throw new \RuntimeException('montage failed: ' . implode(' ', array_slice($o1, -3)));
+            }
+
+            // Fit/crop to exact platform size.
+            $finalPath = "{$tmpDir}/collage.jpg";
+            $cmd2 = sprintf(
+                '%s %s -resize %s^ -gravity center -extent %s -quality 88 %s 2>&1',
+                escapeshellarg($convert),
+                escapeshellarg($gridPath),
+                escapeshellarg($size),
+                escapeshellarg($size),
+                escapeshellarg($finalPath)
+            );
+            exec($cmd2, $o2, $c2);
+            if ($c2 !== 0 || ! file_exists($finalPath)) {
+                throw new \RuntimeException('resize failed');
+            }
+
+            $storageKey = 'generated/collages/' . Str::uuid() . '.jpg';
+            $bytes = file_get_contents($finalPath);
+            try { Storage::disk('minio')->put($storageKey, $bytes); }
+            catch (\Throwable) { Storage::put($storageKey, $bytes); }
+
+            return ['storage_key' => $storageKey, 'source' => 'collage', 'success' => true, 'tiles' => count($inPaths)];
+        } catch (\Throwable $e) {
+            Log::warning('[MediaGenerationService] makeCollage failed: ' . $e->getMessage());
+            return ['storage_key' => null, 'source' => 'collage', 'success' => false, 'error' => $e->getMessage()];
+        } finally {
+            foreach (glob("{$tmpDir}/*") ?: [] as $f) { @unlink($f); }
+            @rmdir($tmpDir);
+        }
+    }
+
+    private function readImageBytes(string $key): ?string
+    {
+        try { return Storage::disk('minio')->get($key); }
+        catch (\Throwable) {}
+        try { return Storage::get($key); }
+        catch (\Throwable) { return null; }
+    }
+
+    /**
      * Generate a platform-sized ad creative image.
      * Prefers Replicate Flux 2 Pro when REPLICATE_API_TOKEN is configured
      * (better quality + native aspect ratio support, ~$0.04/image vs DALL-E

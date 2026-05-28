@@ -193,19 +193,29 @@ SYS;
         $imageFriendly = in_array($platform, ['instagram', 'facebook', 'linkedin', 'twitter'], true);
         if ($imageFriendly && $costs->canSpend($business, 0.05) !== 'capped') {
             try {
-                $visualPrompt = "Marketing visual for {$businessName} on {$platform}. "
-                              . "Post about: " . mb_substr($refined, 0, 280) . " "
-                              . "Style: clean, professional healthcare branding. "
-                              . "Calm modern palette (teal, soft green, white). "
-                              . "Faisalabad / South Asian audience. No text overlay.";
-                $imgResult = $media->forBusiness($business?->id)->generateAdCreative($visualPrompt, $platform);
-                if (! empty($imgResult['storage_key'])) {
-                    $imageMetadata = [
-                        'storage_key' => $imgResult['storage_key'],
-                        'size'        => $imgResult['size']        ?? null,
-                        'source'      => $imgResult['source']      ?? 'dall-e',
-                        'public_url'  => $imgResult['public_url']  ?? null,
-                    ];
+                // PREFER the business's OWN photos over AI generation — real
+                // clinic visuals beat generic AI for a local healthcare brand.
+                //   - facility/showcase topic + 2+ photos → collage
+                //   - a photo relevant to the topic → its enhanced version
+                //   - otherwise → AI-generated creative (fallback)
+                $ownImage = $this->selectOwnPhoto($business?->id, $refined, $platform, $media);
+                if ($ownImage) {
+                    $imageMetadata = $ownImage;
+                } else {
+                    $visualPrompt = "Marketing visual for {$businessName} on {$platform}. "
+                                  . "Post about: " . mb_substr($refined, 0, 280) . " "
+                                  . "Style: clean, professional healthcare branding. "
+                                  . "Calm modern palette (teal, soft green, white). "
+                                  . "Faisalabad / South Asian audience. No text overlay.";
+                    $imgResult = $media->forBusiness($business?->id)->generateAdCreative($visualPrompt, $platform);
+                    if (! empty($imgResult['storage_key'])) {
+                        $imageMetadata = [
+                            'storage_key' => $imgResult['storage_key'],
+                            'size'        => $imgResult['size']        ?? null,
+                            'source'      => $imgResult['source']      ?? 'dall-e',
+                            'public_url'  => $imgResult['public_url']  ?? null,
+                        ];
+                    }
                 }
             } catch (\Throwable $e) {
                 Log::warning('[EnrichCalendarEntry] image gen failed (continuing without)', [
@@ -274,5 +284,64 @@ SYS;
             'hashtags' => count($hashtags),
             'draft_len' => strlen($refined),
         ]);
+    }
+
+    /**
+     * Choose a REAL business photo for this post when appropriate, preferring
+     * the enhanced version. Returns image metadata, or null to fall back to AI.
+     *
+     *   - facility/showcase topic + >=2 photos → collage of up to 4
+     *   - a photo whose description matches the topic → that photo (enhanced)
+     *   - else null (let the caller AI-generate)
+     */
+    private function selectOwnPhoto(?string $businessId, string $topic, string $platform, MediaGenerationService $media): ?array
+    {
+        if (! $businessId) return null;
+
+        $assets = \App\Models\BusinessMediaAsset::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('media_type', 'image')
+            ->latest()
+            ->limit(20)
+            ->get(['storage_key', 'ai_description', 'metadata']);
+        if ($assets->isEmpty()) return null;
+
+        // Prefer the enhanced copy when available.
+        $resolved = fn ($a) => $a->metadata['enhanced_key'] ?? $a->storage_key;
+
+        $isShowcase = (bool) preg_match('/\b(tour|facilit|premises|our (clinic|space|setup|centre|center)|inside|reception|walk\s*through|state[- ]of[- ]the[- ]art|brand new|now open|opening)\b/i', $topic);
+
+        if ($isShowcase && $assets->count() >= 2) {
+            $keys = $assets->take(4)->map($resolved)->all();
+            $collage = $media->forBusiness($businessId)->makeCollage($keys, $platform);
+            if (! empty($collage['storage_key'])) {
+                return ['storage_key' => $collage['storage_key'], 'size' => null, 'source' => 'owner_collage', 'public_url' => null];
+            }
+        }
+
+        // Topic-relevant single photo via token overlap on the description.
+        $topicTokens = $this->tokens($topic);
+        $best = null; $bestSim = 0.0;
+        foreach ($assets as $a) {
+            $sim = $this->overlap($topicTokens, $this->tokens((string) $a->ai_description));
+            if ($sim > $bestSim) { $bestSim = $sim; $best = $a; }
+        }
+        if ($best && $bestSim >= 0.12) {
+            return ['storage_key' => $resolved($best), 'size' => null, 'source' => 'owner_photo', 'public_url' => null];
+        }
+
+        return null; // nothing relevant — AI generate instead
+    }
+
+    private function tokens(string $t): array
+    {
+        $w = preg_split('/[^a-z0-9]+/', strtolower($t), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        return array_values(array_unique(array_filter($w, fn ($x) => strlen($x) > 3)));
+    }
+
+    private function overlap(array $a, array $b): float
+    {
+        if (empty($a) || empty($b)) return 0.0;
+        return count(array_intersect($a, $b)) / count($a);
     }
 }
