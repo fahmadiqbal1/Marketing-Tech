@@ -120,6 +120,31 @@ class ApiCredentialService
     }
 
     /**
+     * Most-recently-updated VALID stored value for an env key, across all
+     * businesses (business-scoped or platform). Skips the env fallback entirely.
+     *
+     * Background jobs run with no auth, so retrieve('auto') can't see a tenant's
+     * saved key and falls through to the (often stale) env var. This lets such
+     * jobs use a real saved key instead. Returns null if nothing is stored.
+     */
+    public function retrieveAnyStored(string $envKey): ?string
+    {
+        try {
+            $credential = ApiCredential::where('env_key', $envKey)
+                ->where('is_valid', true)
+                ->orderByRaw('business_id IS NULL')      // prefer business-scoped over platform
+                ->orderByDesc('updated_at')
+                ->first();
+            if ($credential) {
+                return Crypt::decryptString($credential->encrypted_value);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("[ApiCredentialService] retrieveAnyStored failed for {$envKey}: " . $e->getMessage());
+        }
+        return null;
+    }
+
+    /**
      * Whether the requested credential exists (considering override + platform + env).
      */
     public function exists(string $envKey, string|null $businessId = 'auto'): bool

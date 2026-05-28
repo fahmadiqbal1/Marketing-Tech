@@ -86,7 +86,15 @@ Available intents:
                       effort ISO 8601 in UTC; null if unclear), brief (the topic)
 - create_content    : generic "draft me a post" / "write something about X" — falls through
                       to the AI agents
-- unclear           : message is ambiguous; we should ask the user to clarify
+- onboarding        : owner wants to set up / complete their business profile, asks "what
+                      info do you need", "let's finish onboarding", "what do you still need
+                      from me", or is answering profile-setup questions
+- chat              : a genuine question or conversation — about their business, marketing
+                      strategy, what the system knows/can do, how something works, advice,
+                      etc. ANYTHING that deserves a real intelligent answer rather than an
+                      action. Prefer this over 'unclear' whenever the message is a sensible
+                      question or statement.
+- unclear           : truly unintelligible / empty / random — use this RARELY
 
 The owner may write in English, Urdu, Roman Urdu, or a mix.
 
@@ -109,7 +117,8 @@ SYS;
                         'intent' => [
                             'type' => 'string',
                             'enum' => ['help', 'status', 'list_pending', 'approve', 'reject',
-                                       'cancel_job', 'schedule_post', 'create_content', 'unclear'],
+                                       'cancel_job', 'schedule_post', 'create_content',
+                                       'onboarding', 'chat', 'unclear'],
                         ],
                         'args' => ['type' => 'object'],
                         'confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],

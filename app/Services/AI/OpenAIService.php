@@ -24,6 +24,17 @@ class OpenAIService
      */
     private function apiKey(): string
     {
+        // When the resolved key comes from env (no auth context, e.g. a queue
+        // worker), prefer a real SAVED key — the env copy is often stale while
+        // the dashboard-saved per-business key is the valid one.
+        $source = $this->credentials->source('OPENAI_API_KEY');
+        if ($source === 'env' || $source === 'missing') {
+            $stored = $this->credentials->retrieveAnyStored('OPENAI_API_KEY');
+            if (! empty($stored) && ! str_contains($stored, 'CHANGE_ME')) {
+                return $stored;
+            }
+        }
+
         $key = $this->credentials->retrieve('OPENAI_API_KEY')
             ?? config('agents.openai.api_key')
             ?? '';

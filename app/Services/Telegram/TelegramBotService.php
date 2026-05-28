@@ -431,20 +431,123 @@ class TelegramBotService
                 );
                 return;
 
+            case 'onboarding':
+                $this->handleOnboardingRequest($chatId);
+                return;
+
+            case 'chat':
             case 'unclear':
             default:
-                $this->sendMessage(
-                    $chatId,
-                    "🤔 I didn't fully catch that. You can ask me to:\n"
-                    . "• *Draft a post about X for Friday*\n"
-                    . "• *What's pending approval?*\n"
-                    . "• *Status* — see what's running\n"
-                    . "• *Approve post 42* / *Reject 42*\n"
-                    . "• *Help* — full list\n\n"
-                    . "Or just describe what you'd like to do.",
-                    parseMode: 'Markdown',
-                );
+                // Intelligent conversational reply — full context, real answer.
+                // No more canned "I didn't catch that" menu.
+                $this->handleConversational($text, $chatId);
                 return;
+        }
+    }
+
+    /**
+     * Owner wants to set up / continue their business profile. Summarise where
+     * we are and fire the next question (resumes the onboarding Q&A loop).
+     */
+    private function handleOnboardingRequest(int $chatId): void
+    {
+        if (! $this->businessId) {
+            $this->handleConversational('help me get started', $chatId);
+            return;
+        }
+        $profileSvc = app(\App\Services\BusinessProfileService::class);
+        $profile    = $profileSvc->for($this->businessId);
+        $open       = \App\Models\BusinessQuestion::withoutGlobalScopes()
+            ->where('business_id', $this->businessId)
+            ->whereNull('answered_at')->count();
+
+        // Make sure there are questions queued, then push the next one.
+        \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
+        \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId);
+
+        $this->sendMessage(
+            $chatId,
+            "Let's keep building your profile — we're at *{$profile->overall_confidence}%*.\n\n"
+            . ($open > 0
+                ? "I'll send the next question now. Just reply to each one (text, photo, or voice all work) and I'll keep going until we hit 90%+."
+                : "Let me work out what's still missing — the next question will arrive in a few seconds."),
+            parseMode: 'Markdown',
+        );
+    }
+
+    /**
+     * Genuinely intelligent free-form reply. Gives the model the business
+     * context, onboarding state, and what the platform can do, so it answers
+     * like a sharp marketing partner instead of a fixed-command bot.
+     */
+    private function handleConversational(string $text, int $chatId): void
+    {
+        try {
+            $businessName = $this->businessId
+                ? (optional(\App\Models\Business::find($this->businessId))->name ?? 'your business')
+                : 'your business';
+
+            $stateBlock = '';
+            $lessonsBlock = '';
+            if ($this->businessId) {
+                $profile = app(\App\Services\BusinessProfileService::class)->for($this->businessId);
+                $open    = \App\Models\BusinessQuestion::withoutGlobalScopes()
+                    ->where('business_id', $this->businessId)->whereNull('answered_at')
+                    ->orderByDesc('priority')->limit(3)->pluck('question')->all();
+                $stateBlock = "Profile confidence: {$profile->overall_confidence}%."
+                    . (empty($open) ? '' : " Open onboarding questions: " . implode(' | ', $open));
+                $lessonsBlock = app(\App\Services\LessonService::class)
+                    ->recallBlock($this->businessId, $text, 4);
+            }
+
+            $system = <<<SYS
+You are the AI marketing partner for {$businessName}, chatting with the owner on
+Telegram. Be warm, sharp, and genuinely helpful — like a smart colleague, never
+a rigid command bot. Answer their actual question or statement directly.
+
+What you (the platform) can actually do, so you can guide them naturally:
+- Build their business profile through conversation (onboarding) to learn the
+  business deeply.
+- Draft + schedule social posts (LinkedIn, Facebook, Instagram, TikTok, X,
+  YouTube) with AI-generated copy, hashtags, images, and short video.
+- Send approval cards here in Telegram before anything goes live.
+- Learn from results, your corrections, and links you share.
+
+Current state: {$stateBlock}
+{$lessonsBlock}
+
+If they're asking to set up / finish onboarding, tell them you'll continue the
+profile questions. If they ask what you need, name the top open questions. If
+it's a marketing question, answer it with real substance. Keep replies concise
+(2-5 sentences) and end with a natural next step or offer. Plain text, no JSON.
+SYS;
+
+            $reply = app(\App\Services\AI\AiTierService::class)
+                ->forBusiness($this->businessId)
+                ->chat(
+                    tier:         'standard',
+                    messages:     [['role' => 'user', 'content' => $text]],
+                    systemPrompt: $system,
+                    maxTokens:    600,
+                    temperature:  null,
+                );
+
+            $msg = '';
+            foreach ($reply['content'] ?? [] as $block) {
+                if (($block['type'] ?? '') === 'text') { $msg .= $block['text']; }
+            }
+            $msg = trim($msg);
+            if ($msg === '') {
+                $msg = "I'm here — tell me what you'd like to do: build your profile, draft a post, or ask me anything about your marketing.";
+            }
+            $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
+        } catch (\Throwable $e) {
+            Log::warning('[TelegramBot] conversational reply failed: ' . $e->getMessage());
+            $this->sendMessage(
+                $chatId,
+                "I'm here to help with your marketing — building your business profile, drafting and scheduling posts, or answering questions. What would you like to do?",
+                parseMode: 'Markdown',
+            );
         }
     }
 
