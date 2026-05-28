@@ -173,6 +173,13 @@ class TelegramBotService
             return;
         }
 
+        // URL(s) shared → ingest + comprehend into the knowledge base / lessons.
+        // Catches both "/learn <url>" and any bare URL pasted in chat. Runs
+        // before campaign routing so links aren't treated as campaign briefs.
+        if ($this->routeSharedUrls($text, $chatId)) {
+            return;
+        }
+
         // Route commands vs free-form messages
         if (str_starts_with($text, '/')) {
             $this->commandHandler->handle($text, $message, $chatId, $userId);
@@ -180,6 +187,52 @@ class TelegramBotService
             // Free-form text → check if it looks like a campaign request, else fall through to agent
             $this->handleFreeText($text, $message, $chatId, $userId);
         }
+    }
+
+    /**
+     * Detect URLs in a message and dispatch IngestUrlJob for each. Returns true
+     * if the message was consumed as a learn-this-link request. Triggered by
+     * "/learn <url> [why]" or by any message that is primarily URL(s).
+     */
+    private function routeSharedUrls(string $text, int $chatId): bool
+    {
+        $isLearnCmd = (bool) preg_match('#^/learn\b#i', $text);
+        $body       = $isLearnCmd ? trim(preg_replace('#^/learn\b#i', '', $text)) : $text;
+
+        preg_match_all('#https?://[^\s]+#i', $body, $m);
+        $urls = $m[0] ?? [];
+        if (empty($urls)) {
+            return false;
+        }
+
+        // Only auto-consume bare links if the message is mostly the link(s)
+        // (avoid hijacking a campaign brief that happens to include a URL).
+        $nonUrl = trim(preg_replace('#https?://[^\s]+#i', '', $body));
+        if (! $isLearnCmd && mb_strlen($nonUrl) > 80) {
+            return false;
+        }
+
+        $business = $this->resolveBusinessForChat($chatId);
+        if (! $business) {
+            return false;
+        }
+
+        $purpose = $isLearnCmd && $nonUrl !== '' ? $nonUrl : null;
+        foreach (array_slice($urls, 0, 5) as $url) {
+            \App\Jobs\IngestUrlJob::dispatch($business->id, rtrim($url, '.,);'), $chatId, $purpose);
+        }
+        $n = min(count($urls), 5);
+        $this->sendMessage($chatId, "🔎 Got {$n} link(s) — reading and learning from them now. I'll report what I find shortly.");
+        return true;
+    }
+
+    /** Resolve which business a chat belongs to via allowed_chat_ids. */
+    private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
+    {
+        return \App\Models\Business::all()->first(function ($b) use ($chatId) {
+            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
+            return in_array($chatId, array_map('intval', $allowed), true);
+        });
     }
 
     /**

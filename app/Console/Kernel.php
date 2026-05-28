@@ -55,6 +55,13 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping(60)
             ->name('fetch_social_metrics');
 
+        // Learn from mistakes — distill recurring queue failures into shared
+        // ReasoningBank lessons every 6 hours. Closes the mistake-learning loop.
+        $schedule->command('lessons:mine-failures')
+            ->everySixHours()
+            ->withoutOverlapping(30)
+            ->name('mine_failures_into_lessons');
+
         // Prune old workflow logs — daily at 2am
         $schedule->call(function () {
             WorkflowLog::where('logged_at', '<', now()->subDays(30))->delete();
