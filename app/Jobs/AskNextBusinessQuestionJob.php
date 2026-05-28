@@ -37,8 +37,9 @@ class AskNextBusinessQuestionJob implements ShouldQueue
     }
 
     public function handle(
-        BusinessProfileService $profileSvc,
-        TelegramBotService     $bot,
+        BusinessProfileService             $profileSvc,
+        TelegramBotService                 $bot,
+        \App\Services\ApiCredentialService $credentials,
     ): void {
         $business = Business::find($this->businessId);
         if (! $business) return;
@@ -70,11 +71,20 @@ class AskNextBusinessQuestionJob implements ShouldQueue
                   . ($next->why_we_ask ? "_Why we ask:_ {$next->why_we_ask}\n\n" : '')
                   . "_Reply in this chat — text, photo, voice note all work._";
 
-        $bot->forBusiness($this->businessId)->withBot($business->settings['telegram_bot_token'] ?? null);
+        // Bind a tenant-scoped bot instance (correct signature: Business + creds).
+        try {
+            $tenantBot = $bot->forBusiness($business, $credentials);
+        } catch (\Throwable $e) {
+            Log::warning('[AskNextBusinessQuestion] no bot token', [
+                'business' => $business->slug,
+                'error'    => $e->getMessage(),
+            ]);
+            return;
+        }
 
         foreach ($allowed as $chatId) {
             try {
-                $resp = $bot->sendMessage((int) $chatId, $text, null, 'Markdown');
+                $resp = $tenantBot->sendMessage((int) $chatId, $text, null, 'Markdown');
                 if ($mid = ($resp['result']['message_id'] ?? null)) {
                     $next->telegram_message_id = (int) $mid;
                 }
@@ -90,5 +100,10 @@ class AskNextBusinessQuestionJob implements ShouldQueue
         $next->asked_at = now();
         $next->source   = 'telegram';
         $next->saveQuietly();
+        Log::info('[AskNextBusinessQuestion] sent', [
+            'business'    => $business->slug,
+            'question_id' => $next->id,
+            'dimension'   => $next->dimension,
+        ]);
     }
 }
