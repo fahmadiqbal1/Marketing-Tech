@@ -103,23 +103,17 @@ class AssessBusinessProfileJob implements ShouldQueue
         $systemPrompt = <<<SYS
 You are the Business Awareness assessor for a marketing automation platform.
 
-Your job has THREE parts. Return them all in the structured tool call.
+Your job has TWO parts. Return them in the structured tool call. Do NOT echo the
+profile back — only scores and questions (keeps the response small + reliable).
 
-1. SYNTHESISE — Look at any `_raw_answers` array inside each dimension. Merge the
-   answers into clean structured fields for that dimension. Then delete the
-   `_raw_answers` array from your output (it's been processed). For dimensions
-   with no raw answers, just return the dimension's existing structure unchanged.
+1. SCORE — Give each of the 10 dimensions a 0-100 confidence score representing
+   how well the dimension is filled by the profile data + answered Q&A below.
+   Empty/null = 0. A little info = 20-40. Rich, specific, owner-confirmed = 80-100.
+   Be honest — don't inflate, but DO credit information present in `_raw_answers`
+   and `_media` (media means the owner already provided that asset — count it as
+   supplied and never ask for it again).
 
-2. SCORE — Give each of the 10 dimensions a 0-100 confidence score representing
-   how well the dimension is filled. Empty/null = 0. Few fields = 20-40.
-   Rich, specific, owner-confirmed = 80-100. Be honest — don't inflate.
-   IMPORTANT: if a dimension contains a `_media` array, the owner HAS ALREADY
-   provided that media (logo, equipment photo, etc). Treat it as supplied —
-   score the dimension accordingly and NEVER generate a question asking for
-   media that already exists in `_media`. Keep the `_media` array intact in
-   your synthesised output; do not delete it.
-
-3. ASK — Generate up to 8 new questions for the LOWEST-confidence dimensions.
+2. ASK — Generate up to 8 new questions for the LOWEST-confidence dimensions.
    Each question must be:
      - Short, conversational (the owner answers via Telegram on their phone)
      - Specific (not "tell me about your brand" — ask "what 3 phrases would
@@ -155,7 +149,7 @@ If an answer looks like a clarifying question, an empty string, or junk
 ONE topic clearly — but never duplicate a topic that has a real answer:
 {$answeredList}
 
-Assess and return: synthesised profile, confidence per dimension, new questions.
+Assess and return: confidence per dimension, and new questions.
 USR;
 
         $startedAt = microtime(true);
@@ -193,14 +187,9 @@ USR;
             return;
         }
 
-        // ── 1. Persist synthesised dimension data (only non-empty dims) ──
-        $synth = $resp['synthesised_profile'] ?? [];
-        foreach (array_keys(BusinessProfile::DIMENSION_WEIGHTS) as $dim) {
-            // Never overwrite existing data with empty synthesis.
-            if (array_key_exists($dim, $synth) && ! empty($synth[$dim])) {
-                $profile->{$dim} = $synth[$dim];
-            }
-        }
+        // Profile dimensions are left as-is (raw answers + media stay in place;
+        // contextFor renders them for content generation). We only persist
+        // scores + questions now — small, reliable, no truncation.
 
         // ── 2. Persist confidence scores ─────────────────────────────────
         $cleanScores = [];
@@ -277,16 +266,6 @@ USR;
 
     private function responseSchema(): array
     {
-        $dimensionsObj = [
-            'type'                 => 'object',
-            'additionalProperties' => false,
-            'properties'           => array_fill_keys(
-                array_keys(BusinessProfile::DIMENSION_WEIGHTS),
-                ['type' => ['object', 'array', 'null']]
-            ),
-            'required'             => array_keys(BusinessProfile::DIMENSION_WEIGHTS),
-        ];
-
         $scoresObj = [
             'type'                 => 'object',
             'additionalProperties' => false,
@@ -303,7 +282,6 @@ USR;
                 'type'                 => 'object',
                 'additionalProperties' => false,
                 'properties'           => [
-                    'synthesised_profile'     => $dimensionsObj,
                     'confidence_by_dimension' => $scoresObj,
                     'new_questions'           => [
                         'type'  => 'array',
@@ -321,7 +299,7 @@ USR;
                         ],
                     ],
                 ],
-                'required' => ['synthesised_profile', 'confidence_by_dimension', 'new_questions'],
+                'required' => ['confidence_by_dimension', 'new_questions'],
             ],
         ];
     }
