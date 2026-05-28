@@ -541,37 +541,71 @@ What you (the platform) can actually do, so you can guide them naturally:
 - Send approval cards here in Telegram before anything goes live.
 - Learn from results, your corrections, and links you share.
 
+You can ALSO take these actions directly via the provided tools — prefer DOING the
+thing over merely describing it:
+- continue_onboarding — when they want to set up / finish their profile or ask
+  what info you still need.
+- draft_post — when they ask you to create / write / draft / schedule a post.
+- approve_draft — when they approve a specific draft by number.
+- show_pending / show_status — when they ask what's waiting or what's running.
+Only use a tool when the message clearly calls for that action. If they're just
+asking a question or chatting, answer directly with NO tool.
+
 Current state: {$stateBlock}
 {$lessonsBlock}
 
-If they're asking to set up / finish onboarding, tell them you'll continue the
-profile questions. If they ask what you need, name the top open questions. If
-it's a marketing question, answer it with real substance. Keep replies concise
-(2-5 sentences) and end with a natural next step or offer. Plain text, no JSON.
+After any tool runs, confirm in one short, natural sentence. Keep replies concise
+(2-5 sentences), plain text, no JSON.
 SYS;
 
-            // Prepend recent conversation so the bot remembers what was said.
-            // The current message is already recorded, so it's the last 'user' turn.
+            // Prepend recent conversation so the bot remembers what was said. The
+            // current message is already recorded, so it's the last 'user' turn.
+            // Normalise so Anthropic never sees two same-role turns in a row.
             $history  = app(\App\Services\ConversationMemory::class)->recentMessages($chatId);
-            $messages = ! empty($history) ? $history : [['role' => 'user', 'content' => $text]];
+            $messages = $this->normalizeTurns(! empty($history) ? $history : [['role' => 'user', 'content' => $text]]);
 
-            $reply = app(\App\Services\AI\AiTierService::class)
-                ->forBusiness($this->businessId)
-                ->chat(
+            $ai        = app(\App\Services\AI\AiTierService::class)->forBusiness($this->businessId);
+            $tools     = $this->conversationTools();
+            $finalText = '';
+
+            // Bounded tool loop: let the model call an action, see the result, then
+            // produce a natural confirmation. Capped at 3 iterations.
+            for ($i = 0; $i < 3; $i++) {
+                $reply       = $ai->chat(
                     tier:         'standard',
                     messages:     $messages,
                     systemPrompt: $system,
-                    maxTokens:    600,
+                    maxTokens:    700,
                     temperature:  null,
+                    tools:        $tools,
                 );
+                $isAnthropic = isset($reply['content']) && is_array($reply['content']);
+                $toolCalls   = $this->extractToolCallsFromReply($reply);
+                $textPart    = $this->extractTextFromReply($reply);
 
-            $msg = '';
-            foreach ($reply['content'] ?? [] as $block) {
-                if (($block['type'] ?? '') === 'text') { $msg .= $block['text']; }
+                if (empty($toolCalls) || ! $isAnthropic) {
+                    $finalText = $textPart;
+                    break;
+                }
+
+                // Echo the assistant's tool_use turn, then feed back tool results.
+                $messages[]   = ['role' => 'assistant', 'content' => $reply['content']];
+                $resultBlocks = [];
+                foreach ($toolCalls as $tc) {
+                    $status = $this->runConversationTool($tc['name'], $tc['arguments'], $chatId);
+                    $resultBlocks[] = [
+                        'type'        => 'tool_result',
+                        'tool_use_id' => $tc['id'],
+                        'content'     => $status,
+                    ];
+                }
+                $messages[] = ['role' => 'user', 'content' => $resultBlocks];
+                $finalText  = $textPart; // fallback if the loop ends without more text
             }
-            $msg = trim($msg);
+
+            $msg = trim($finalText);
             if ($msg === '') {
-                $msg = "I'm here — tell me what you'd like to do: build your profile, draft a post, or ask me anything about your marketing.";
+                $msg = "Done. Anything else you'd like me to take care of?";
             }
             $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
             app(\App\Services\ConversationMemory::class)
@@ -583,6 +617,161 @@ SYS;
                 "I'm here to help with your marketing — building your business profile, drafting and scheduling posts, or answering questions. What would you like to do?",
                 parseMode: 'Markdown',
             );
+        }
+    }
+
+    /**
+     * Tool definitions (OpenAI function format) the conversational handler can
+     * call. AiTierService converts to Anthropic input_schema for the Claude path.
+     */
+    private function conversationTools(): array
+    {
+        $fn = fn (string $name, string $desc, array $props = [], array $required = []) => [
+            'type'     => 'function',
+            'function' => [
+                'name'        => $name,
+                'description' => $desc,
+                'parameters'  => [
+                    'type'       => 'object',
+                    'properties' => (object) $props,
+                    'required'   => $required,
+                ],
+            ],
+        ];
+
+        return [
+            $fn('continue_onboarding', 'Resume the business-profile onboarding questions when the owner wants to set up or finish their profile, or asks what information you still need from them.'),
+            $fn('draft_post', 'Start drafting a social post/campaign for the owner to approve. Use when they ask you to create, write, draft, make, or schedule a post.', [
+                'platform' => ['type' => 'string', 'enum' => ['linkedin', 'facebook', 'instagram', 'twitter', 'tiktok', 'youtube', 'all'], 'description' => 'Target platform, or "all" for multi-platform.'],
+                'topic'    => ['type' => 'string', 'description' => 'What the post should be about.'],
+            ], ['platform', 'topic']),
+            $fn('approve_draft', 'Approve a specific pending draft the owner refers to by number.', [
+                'reference' => ['type' => 'string', 'description' => 'The draft number / ID, e.g. "42".'],
+            ], ['reference']),
+            $fn('show_pending', 'List the drafts currently awaiting the owner\'s approval.'),
+            $fn('show_status', 'Show the agent jobs currently running for this business.'),
+        ];
+    }
+
+    /** Extract tool calls from either an Anthropic or OpenAI shaped response. */
+    private function extractToolCallsFromReply(array $reply): array
+    {
+        if (isset($reply['content']) && is_array($reply['content'])) {
+            $calls = [];
+            foreach ($reply['content'] as $block) {
+                if (($block['type'] ?? '') === 'tool_use') {
+                    $calls[] = [
+                        'id'        => $block['id']    ?? (string) Str::uuid(),
+                        'name'      => $block['name']  ?? '',
+                        'arguments' => $block['input'] ?? [],
+                    ];
+                }
+            }
+            return $calls;
+        }
+
+        $tcs = $reply['choices'][0]['message']['tool_calls'] ?? [];
+        return array_map(fn ($tc) => [
+            'id'        => $tc['id'] ?? (string) Str::uuid(),
+            'name'      => $tc['function']['name'] ?? '',
+            'arguments' => json_decode($tc['function']['arguments'] ?? '[]', true) ?: [],
+        ], $tcs);
+    }
+
+    /** Extract plain text from either an Anthropic or OpenAI shaped response. */
+    private function extractTextFromReply(array $reply): string
+    {
+        if (isset($reply['content']) && is_array($reply['content'])) {
+            $t = '';
+            foreach ($reply['content'] as $block) {
+                if (($block['type'] ?? '') === 'text') {
+                    $t .= $block['text'] ?? '';
+                }
+            }
+            return trim($t);
+        }
+        return trim((string) ($reply['choices'][0]['message']['content'] ?? ''));
+    }
+
+    /**
+     * Collapse consecutive same-role turns and ensure the sequence starts with a
+     * user turn — Anthropic rejects two messages of the same role in a row.
+     */
+    private function normalizeTurns(array $messages): array
+    {
+        $out = [];
+        foreach ($messages as $m) {
+            $role    = ($m['role'] ?? 'user') === 'assistant' ? 'assistant' : 'user';
+            $content = $m['content'] ?? '';
+            if (empty($out) && $role === 'assistant') {
+                continue; // must start with user
+            }
+            $lastIdx = count($out) - 1;
+            if ($lastIdx >= 0 && $out[$lastIdx]['role'] === $role
+                && is_string($content) && is_string($out[$lastIdx]['content'])) {
+                $out[$lastIdx]['content'] .= "\n" . $content;
+                continue;
+            }
+            $out[] = ['role' => $role, 'content' => $content];
+        }
+        if (empty($out)) {
+            $out[] = ['role' => 'user', 'content' => ''];
+        }
+        return $out;
+    }
+
+    /**
+     * Execute a conversational tool and return a short status string fed back to
+     * the model. Display/confirm tools send their own message; create/onboarding
+     * tools are silent (the queued jobs report progress later).
+     */
+    private function runConversationTool(string $name, array $args, int $chatId): string
+    {
+        try {
+            switch ($name) {
+                case 'continue_onboarding':
+                    if (! $this->businessId) {
+                        return 'No business is linked to this chat, so onboarding cannot be started here.';
+                    }
+                    \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
+                    \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId);
+                    return 'Onboarding resumed; the next profile question will arrive in this chat shortly.';
+
+                case 'draft_post':
+                    $platform = strtolower(trim((string) ($args['platform'] ?? 'instagram')));
+                    $topic    = trim((string) ($args['topic'] ?? ''));
+                    if ($topic === '') {
+                        return 'No topic was provided, so nothing was drafted.';
+                    }
+                    $allowed = ['linkedin', 'facebook', 'instagram', 'twitter', 'tiktok', 'youtube', 'all'];
+                    if (! in_array($platform, $allowed, true)) {
+                        $platform = 'instagram';
+                    }
+                    $instruction = $platform === 'all'
+                        ? "Draft a social post about: {$topic}"
+                        : "Draft a {$platform} post about: {$topic}";
+                    \App\Jobs\ProcessCampaignRequest::dispatch($chatId, $instruction, null, 'none')->onQueue('agents');
+                    $label = $platform === 'all' ? 'multi-platform' : $platform;
+                    return "Started drafting a {$label} post about \"{$topic}\". It will come back here as an approval card.";
+
+                case 'approve_draft':
+                    $this->handleApproveRejectByReference('approve', (string) ($args['reference'] ?? ''), $chatId);
+                    return 'Approval handled (a confirmation was sent to the user).';
+
+                case 'show_pending':
+                    $this->sendPendingApprovals($chatId);
+                    return 'Listed the drafts awaiting approval.';
+
+                case 'show_status':
+                    $this->sendStatusReport($chatId);
+                    return 'Showed the currently running jobs.';
+
+                default:
+                    return "Unknown tool: {$name}.";
+            }
+        } catch (\Throwable $e) {
+            Log::warning('[TelegramBot] conversation tool failed', ['tool' => $name, 'error' => $e->getMessage()]);
+            return 'That action hit an error: ' . Str::limit($e->getMessage(), 120);
         }
     }
 

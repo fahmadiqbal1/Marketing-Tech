@@ -56,28 +56,33 @@ class AiTierService
         int     $maxTokens     = 4000,
         ?float  $temperature   = 0.7,
         ?array  $jsonSchema    = null,
+        array   $tools         = [],
     ): array {
         ['provider' => $provider, 'model' => $model] = $this->resolve($tier);
 
         if ($provider === 'anthropic') {
             $this->anthropic->forBusiness($this->businessId);
+            // Tools come in OpenAI function format; Anthropic needs input_schema.
             return $this->anthropic->chat(
                 messages:     $messages,
                 model:        $model,
                 systemPrompt: $systemPrompt,
+                tools:        $tools ? $this->router->convertToolsForAnthropic($tools) : [],
                 maxTokens:    $maxTokens,
                 temperature:  $temperature,
                 jsonSchema:   $jsonSchema,
             );
         }
 
-        // openai / custom:<Name> → AIRouter (multi-provider, custom platforms)
+        // openai / custom:<Name> → AIRouter (multi-provider, custom platforms).
+        // AIRouter converts OpenAI-format tools for Anthropic-backed fallbacks itself.
         return $this->router->chat(
             messages:    $messages,
             model:       $model,
             maxTokens:   $maxTokens,
             temperature: $temperature ?? 0.7,
             system:      $systemPrompt,
+            tools:       $tools,
             provider:    $provider,
             jsonSchema:  $jsonSchema,
         );
