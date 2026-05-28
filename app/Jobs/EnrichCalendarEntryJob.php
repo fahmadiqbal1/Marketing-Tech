@@ -115,6 +115,14 @@ class EnrichCalendarEntryJob implements ShouldQueue
             ? $profileBlock . "\n\n" . $lessonsBlock
             : $profileBlock;
 
+        // Cross-job rejection memory — surface drafts the owner recently rejected
+        // for this platform so the writer leans away from angles already turned
+        // down instead of repeating them blind.
+        $rejectedBlock = $this->recentlyRejected($business?->id, $platform);
+        if ($rejectedBlock !== '') {
+            $profileBlock .= "\n\n" . $rejectedBlock;
+        }
+
         $instruction = $hasDraft
             ? "Original draft for {$platform}:\n\"\"\"\n{$topic}\n\"\"\"\n\nRefine it and produce relevant hashtags.\n\n{$profileBlock}"
             : "Write a {$platform} post about this topic for {$businessName}:\n\"\"\"\n{$topic}\n\"\"\"\n\nProduce a complete polished caption + 8-15 relevant hashtags.\n\n{$profileBlock}";
@@ -183,6 +191,19 @@ SYS;
 
         // Compliance evaluation
         $complianceResult = $compliance->evaluate($refined, $business, $entry->platform);
+
+        // Self-correction pass — a conservative editor reviews the draft against
+        // brand voice, factual restraint, platform limits and the flagged issues,
+        // and revises only when there's a genuine problem (returns it unchanged
+        // otherwise, so strong copy is never degraded). Re-runs compliance on any
+        // revision. This is the "no compromise on quality" gate before approval.
+        try {
+            [$refined, $complianceResult] = $this->selfCritique(
+                $ai, $compliance, $business, $entry->platform, $refined, $complianceResult, $directive, $costs
+            );
+        } catch (\Throwable $e) {
+            Log::info('[EnrichCalendarEntry] self-critique skipped: ' . $e->getMessage());
+        }
 
         // Image generation for image-friendly platforms. Skip for text-only ones
         // (twitter is borderline). Generates a single platform-sized DALL-E 3 image
@@ -343,5 +364,116 @@ SYS;
     {
         if (empty($a) || empty($b)) return 0.0;
         return count(array_intersect($a, $b)) / count($a);
+    }
+
+    /**
+     * Build a short "do not repeat" block from drafts the owner recently rejected
+     * for this platform. Returns '' when there are none.
+     */
+    private function recentlyRejected(?string $businessId, string $platform): string
+    {
+        if (! $businessId) return '';
+
+        $rejected = ContentCalendar::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('platform', $platform)
+            ->where('moderation_status', 'rejected')
+            ->where('updated_at', '>=', now()->subDays(60))
+            ->latest('updated_at')
+            ->limit(5)
+            ->pluck('draft_content')
+            ->filter()
+            ->map(fn ($d) => '- "' . \Illuminate\Support\Str::limit(trim(strip_tags((string) $d)), 160) . '"')
+            ->all();
+
+        if (empty($rejected)) return '';
+
+        return "[RECENTLY REJECTED BY THE OWNER — do NOT repeat these angles or phrasings]\n"
+            . implode("\n", $rejected)
+            . "\nLean toward a clearly different angle unless the brief explicitly asks otherwise.";
+    }
+
+    /**
+     * One conservative editorial revision. Returns [caption, complianceResult] —
+     * the revised caption (+ fresh compliance) when a genuine issue was found, or
+     * the originals unchanged. Never degrades already-good copy.
+     */
+    private function selfCritique(
+        AiTierService           $ai,
+        ComplianceFilterService $compliance,
+        ?Business               $business,
+        string                  $platform,
+        string                  $caption,
+        array                   $complianceResult,
+        string                  $directive,
+        AiCostTrackerService    $costs,
+    ): array {
+        if ($costs->canSpend($business, 0.03) === 'capped') {
+            return [$caption, $complianceResult];
+        }
+
+        $bn       = $business?->name ?? 'this business';
+        $severity = $complianceResult['severity'] ?? 'none';
+
+        $issuesHint = '';
+        if ($severity !== 'none') {
+            $previews = collect($complianceResult['issues'] ?? [])->take(5)
+                ->map(fn ($i) => '- ' . ($i['why'] ?? ($i['matched'] ?? 'flagged')))
+                ->implode("\n");
+            $issuesHint .= "Compliance flagged ({$severity}):\n{$previews}\n";
+        }
+        if ($platform === 'twitter' && mb_strlen($caption) > 280) {
+            $issuesHint .= "The caption exceeds X/Twitter's 280-character limit — tighten it under 280 including nothing else.\n";
+        }
+
+        $system = <<<SYS
+You are a meticulous editor for {$bn}'s {$platform} content.
+{$directive}
+
+Review the draft against: brand voice, factual restraint (NEVER invent services,
+prices, outcomes, guarantees, or medical claims), {$platform} norms and length
+limits, and any flagged issues below.
+
+Be CONSERVATIVE. If the draft is already strong, compliant and on-brand, return it
+UNCHANGED with has_issues=false. Only rewrite when there is a genuine problem.
+Preserve the author's intent, language, and any real facts. Do not add hashtags.
+SYS;
+
+        $user = "Draft:\n\"\"\"\n{$caption}\n\"\"\"\n\n{$issuesHint}\nReturn the final caption.";
+
+        $resp = $ai->forBusiness($business?->id)->chat(
+            tier:         'standard',
+            messages:     [['role' => 'user', 'content' => $user]],
+            systemPrompt: $system,
+            maxTokens:    1200,
+            temperature:  null,
+            jsonSchema:   [
+                'name'   => 'critique',
+                'schema' => [
+                    'type'                 => 'object',
+                    'properties'           => [
+                        'has_issues'       => ['type' => 'boolean'],
+                        'improved_caption' => ['type' => 'string'],
+                    ],
+                    'required'             => ['has_issues', 'improved_caption'],
+                    'additionalProperties' => false,
+                ],
+            ],
+        );
+
+        $hasIssues = (bool) ($resp['has_issues'] ?? false);
+        $improved  = trim((string) ($resp['improved_caption'] ?? ''));
+
+        if ($hasIssues && $improved !== '' && $improved !== trim($caption)) {
+            $newCompliance = $compliance->evaluate($improved, $business, $platform);
+            Log::info('[EnrichCalendarEntry] self-critique revised draft', [
+                'platform'        => $platform,
+                'before_severity' => $severity,
+                'after_severity'  => $newCompliance['severity'] ?? 'none',
+            ]);
+            return [$improved, $newCompliance];
+        }
+
+        return [$caption, $complianceResult];
     }
 }
