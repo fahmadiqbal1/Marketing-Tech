@@ -179,16 +179,30 @@ USR;
             return;
         }
 
-        // ── 1. Persist synthesised dimension data ────────────────────────
+        // ── GUARD: a malformed/empty LLM response must NOT wipe the profile.
+        // If scores are missing or all-zero while we already have data, bail
+        // and keep what we have (this is what zeroed confidence to 0% before).
+        $scores = (array) ($resp['confidence_by_dimension'] ?? []);
+        $hasRealScores = false;
+        foreach ($scores as $v) { if ((int) $v > 0) { $hasRealScores = true; break; } }
+        $alreadyHadConfidence = ($profile->overall_confidence ?? 0) > 0;
+        if (! $hasRealScores && $alreadyHadConfidence) {
+            Log::warning('[AssessBusinessProfile] empty/zero scores returned — preserving existing confidence', [
+                'business' => $business->slug,
+            ]);
+            return;
+        }
+
+        // ── 1. Persist synthesised dimension data (only non-empty dims) ──
         $synth = $resp['synthesised_profile'] ?? [];
         foreach (array_keys(BusinessProfile::DIMENSION_WEIGHTS) as $dim) {
-            if (array_key_exists($dim, $synth)) {
-                $profile->{$dim} = $synth[$dim] ?: null;
+            // Never overwrite existing data with empty synthesis.
+            if (array_key_exists($dim, $synth) && ! empty($synth[$dim])) {
+                $profile->{$dim} = $synth[$dim];
             }
         }
 
         // ── 2. Persist confidence scores ─────────────────────────────────
-        $scores = (array) ($resp['confidence_by_dimension'] ?? []);
         $cleanScores = [];
         foreach (array_keys(BusinessProfile::DIMENSION_WEIGHTS) as $dim) {
             $cleanScores[$dim] = max(0, min(100, (int) ($scores[$dim] ?? 0)));

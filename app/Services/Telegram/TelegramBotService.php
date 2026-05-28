@@ -111,6 +111,14 @@ class TelegramBotService
             return;
         }
 
+        // Conversational memory — record the owner's turn (text or caption) so
+        // the bot remembers context across messages.
+        $inbound = trim((string) ($message['text'] ?? $message['caption'] ?? ''));
+        if ($inbound !== '') {
+            app(\App\Services\ConversationMemory::class)
+                ->remember($this->businessId, $chatId, 'user', $inbound);
+        }
+
         // Voice note → transcribe → hiring or campaign pipeline
         if (! empty($message['voice'])) {
             $transcript = $this->transcribeVoice($message['voice'], $chatId);
@@ -522,11 +530,16 @@ it's a marketing question, answer it with real substance. Keep replies concise
 (2-5 sentences) and end with a natural next step or offer. Plain text, no JSON.
 SYS;
 
+            // Prepend recent conversation so the bot remembers what was said.
+            // The current message is already recorded, so it's the last 'user' turn.
+            $history  = app(\App\Services\ConversationMemory::class)->recentMessages($chatId);
+            $messages = ! empty($history) ? $history : [['role' => 'user', 'content' => $text]];
+
             $reply = app(\App\Services\AI\AiTierService::class)
                 ->forBusiness($this->businessId)
                 ->chat(
                     tier:         'standard',
-                    messages:     [['role' => 'user', 'content' => $text]],
+                    messages:     $messages,
                     systemPrompt: $system,
                     maxTokens:    600,
                     temperature:  null,
@@ -541,6 +554,8 @@ SYS;
                 $msg = "I'm here — tell me what you'd like to do: build your profile, draft a post, or ask me anything about your marketing.";
             }
             $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
+            app(\App\Services\ConversationMemory::class)
+                ->remember($this->businessId, $chatId, 'assistant', $msg);
         } catch (\Throwable $e) {
             Log::warning('[TelegramBot] conversational reply failed: ' . $e->getMessage());
             $this->sendMessage(
