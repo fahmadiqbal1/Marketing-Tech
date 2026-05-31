@@ -128,13 +128,32 @@ class AnthropicService
             // and lets us measure the real saving in production.
             $cacheRead  = (int) ($usage['cache_read_input_tokens']     ?? 0);
             $cacheWrite = (int) ($usage['cache_creation_input_tokens'] ?? 0);
+            $rawInput   = (int) ($usage['input_tokens'] ?? 0);
             if ($cacheRead > 0 || $cacheWrite > 0) {
                 Log::debug('[AnthropicService] prompt cache', [
                     'model'       => $model,
                     'cache_read'  => $cacheRead,
                     'cache_write' => $cacheWrite,
-                    'input'       => (int) ($usage['input_tokens'] ?? 0),
+                    'input'       => $rawInput,
                 ]);
+            }
+
+            // Daily counters powering the Agent OS Context-kernel panel.
+            try {
+                $day = now()->toDateString();
+                $ttl = now()->addDays(45);
+                foreach ([
+                    'input' => $rawInput,
+                    'read'  => $cacheRead,
+                    'write' => $cacheWrite,
+                ] as $key => $val) {
+                    if ($val <= 0) continue;
+                    $cacheKey = "ai:cache:{$day}:{$key}";
+                    \Illuminate\Support\Facades\Cache::add($cacheKey, 0, $ttl);
+                    \Illuminate\Support\Facades\Cache::increment($cacheKey, $val);
+                }
+            } catch (\Throwable) {
+                // counters are observability, never block the call
             }
 
             app(\App\Services\AiCostTrackerService::class)->recordChat(

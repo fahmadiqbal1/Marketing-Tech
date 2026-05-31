@@ -146,6 +146,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
     Route::get('/knowledge',      [DashboardController::class, 'knowledge']);
     Route::get('/social',         [DashboardController::class, 'social']);
     Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
+    Route::view('/agent-os',      'agent-os')->name('dashboard.agent-os');
 
     // Social OAuth flows — all platforms (no throttle — user-initiated)
     Route::get('/social/auth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
@@ -195,6 +196,19 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
             Route::get('/trend-insights',              [DashboardController::class, 'apiTrendInsights']);
             Route::get('/social/health',               [DashboardController::class, 'apiSocialHealth']);
             Route::get('/social-credentials',         [DashboardController::class, 'apiSocialCredentials']);
+
+            // Agent OS — mission control reads
+            Route::get('/agent-os/overview',          [\App\Http\Controllers\AgentOsController::class, 'overview']);
+            Route::get('/agent-os/processes',         [\App\Http\Controllers\AgentOsController::class, 'processes']);
+            Route::get('/agent-os/syscalls',          [\App\Http\Controllers\AgentOsController::class, 'syscalls']);
+            Route::get('/agent-os/kernel/scheduler',  [\App\Http\Controllers\AgentOsController::class, 'kernelScheduler']);
+            Route::get('/agent-os/kernel/memory',     [\App\Http\Controllers\AgentOsController::class, 'kernelMemory']);
+            Route::get('/agent-os/kernel/storage',    [\App\Http\Controllers\AgentOsController::class, 'kernelStorage']);
+            Route::get('/agent-os/kernel/tools',      [\App\Http\Controllers\AgentOsController::class, 'kernelTools']);
+            Route::get('/agent-os/kernel/context',    [\App\Http\Controllers\AgentOsController::class, 'kernelContext']);
+            Route::get('/agent-os/kernel/policy',     [\App\Http\Controllers\AgentOsController::class, 'kernelPolicy']);
+            Route::get('/agent-os/capabilities',      [\App\Http\Controllers\AgentOsController::class, 'capabilities']);
+            Route::get('/agent-os/onboarding',        [\App\Http\Controllers\AgentOsController::class, 'onboarding']);
         });
 
         // ── Write / action endpoints ──────────────────────────────────────────────
@@ -217,6 +231,10 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
             Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);
             Route::post('/agents/{name}/prompt',                [DashboardController::class,      'apiUpdatePrompt']);
             Route::post('/knowledge',                           [DashboardController::class,      'apiKnowledgeCreate']);
+
+            // Agent OS — semantic terminal (rate-limited separately below — this is for owner-typed commands).
+            Route::post('/agent-os/terminal',                   [\App\Http\Controllers\AgentOsController::class, 'terminal'])
+                ->middleware('throttle:30,1');
             Route::delete('/knowledge/{id}',                    [DashboardController::class,      'apiKnowledgeDelete']);
             Route::post('/custom-platforms',                    [DashboardController::class,      'apiCustomPlatformCreate']);
             Route::delete('/custom-platforms/{id}',             [DashboardController::class,      'apiCustomPlatformDelete']);
