@@ -642,12 +642,23 @@ SYS;
             app(\App\Services\ConversationMemory::class)
                 ->remember($this->businessId, $chatId, 'assistant', $msg);
         } catch (\Throwable $e) {
-            Log::warning('[TelegramBot] conversational reply failed: ' . $e->getMessage());
-            $this->sendMessage(
-                $chatId,
-                "I'm here to help with your marketing — building your business profile, drafting and scheduling posts, or answering questions. What would you like to do?",
-                parseMode: 'Markdown',
-            );
+            $err = $e->getMessage();
+            Log::warning('[TelegramBot] conversational reply failed: ' . $err);
+
+            // Surface real causes rather than a generic fallback — the owner
+            // can't fix what they can't see.
+            $isAuthIssue = str_contains($err, 'x-api-key')
+                || str_contains($err, 'invalid_api_key')
+                || str_contains(strtolower($err), '401')
+                || str_contains($err, 'not configured');
+            $isRateLimit = str_contains(strtolower($err), 'rate limit') || str_contains($err, '429') || str_contains($err, '529');
+
+            $msg = match (true) {
+                $isAuthIssue => "⚠️ My AI key for this business isn't valid. Please open the dashboard → Settings → API Credentials and add a working Anthropic key. (Or OpenAI if that's the tier you've chosen.)",
+                $isRateLimit => "⚠️ The AI service is rate-limited right now. Give it a moment and try again — your message wasn't lost.",
+                default      => "⚠️ I hit a snag answering that. The team's been notified — please try again in a moment, or rephrase your request.",
+            };
+            $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
         }
     }
 

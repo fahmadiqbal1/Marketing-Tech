@@ -34,19 +34,29 @@ class AnthropicService
     }
 
     /**
-     * Resolve the API key at call-time: business override → platform default →
-     * env. The business override applies whenever forBusiness() was called or
-     * an authed user is present (ApiCredentialService 'auto' mode).
+     * Resolve the API key at call-time:
+     *   1) per-business saved key (most specific)
+     *   2) ANY business's saved key (`retrieveAnyStored` — newest valid stored
+     *      key across tenants, never env) — mirrors OpenAIService so a tenant
+     *      who hasn't entered their own key inherits one from the platform's
+     *      owner-controlled vault. Keeps the UI-managed-credentials policy
+     *      intact while letting newer tenants work out-of-the-box.
+     *   3) env-level default (legacy fallback)
+     *   4) throw
      */
     private function apiKey(): string
     {
-        // If a businessIdOverride is set, use it explicitly; otherwise let
-        // ApiCredentialService resolve via Auth ('auto') and fall back.
         $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
 
-        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', $businessId)
-            ?? config('agents.anthropic.api_key')
-            ?? '';
+        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', $businessId);
+
+        if (empty($key) || str_contains($key, 'CHANGE_ME')) {
+            $key = $this->credentials->retrieveAnyStored('ANTHROPIC_API_KEY');
+        }
+
+        if (empty($key) || str_contains($key, 'CHANGE_ME')) {
+            $key = config('agents.anthropic.api_key') ?? '';
+        }
 
         if (empty($key) || str_contains($key, 'CHANGE_ME')) {
             throw new \RuntimeException('Anthropic API key is not configured for this business.');
