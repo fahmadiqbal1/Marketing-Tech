@@ -576,6 +576,9 @@ thing over merely describing it:
 - draft_post — when they ask you to create / write / draft / schedule a post.
 - approve_draft — when they approve a specific draft by number.
 - show_pending / show_status — when they ask what's waiting or what's running.
+- log_enquiry — when the owner tells you about a patient enquiry that came in
+  ("had someone from Susan Road asking about dental"). Capture the location and
+  service so it shows on the Catchment Map. Always provide `location`.
 Only use a tool when the message clearly calls for that action. If they're just
 asking a question or chatting, answer directly with NO tool.
 
@@ -678,6 +681,13 @@ SYS;
             ], ['reference']),
             $fn('show_pending', 'List the drafts currently awaiting the owner\'s approval.'),
             $fn('show_status', 'Show the agent jobs currently running for this business.'),
+            $fn('log_enquiry', 'Log a patient enquiry into the Catchment table (used when an enquiry comes through the chat). Provide whatever the owner told you; missing fields are fine.', [
+                'location'  => ['type' => 'string', 'description' => 'Where they are (e.g. "Madina Town", "Susan Road").'],
+                'interest'  => ['type' => 'string', 'description' => 'Which service they asked about (dental, lab, ultrasound, hydrafacial, gp, etc.).'],
+                'name'      => ['type' => 'string', 'description' => 'Optional name.'],
+                'phone'     => ['type' => 'string', 'description' => 'Optional phone.'],
+                'notes'     => ['type' => 'string', 'description' => 'Optional short notes.'],
+            ], ['location']),
         ];
     }
 
@@ -795,6 +805,47 @@ SYS;
                 case 'show_status':
                     $this->sendStatusReport($chatId);
                     return 'Showed the currently running jobs.';
+
+                case 'log_enquiry':
+                    if (! $this->businessId) {
+                        return 'No business is linked to this chat, so the enquiry cannot be logged.';
+                    }
+                    $location = trim((string) ($args['location'] ?? ''));
+                    if ($location === '') {
+                        return 'A location (neighbourhood / area) is required to log the enquiry.';
+                    }
+                    try {
+                        $enquiry = new \App\Models\PatientEnquiry();
+                        $enquiry->business_id  = $this->businessId;
+                        $enquiry->source       = 'telegram';
+                        $enquiry->source_ref   = (string) $chatId;
+                        $enquiry->raw_location = $location;
+                        $enquiry->name         = $args['name']     ?? null;
+                        $enquiry->phone        = $args['phone']    ?? null;
+                        $enquiry->interest     = $args['interest'] ?? null;
+                        $enquiry->notes        = $args['notes']    ?? null;
+                        $enquiry->status       = 'new';
+                        $enquiry->save();
+                        // Best-effort sync geocode — never block if it fails.
+                        try {
+                            $geo = app(\App\Services\Geo\GeocodingService::class);
+                            $hit = $geo->geocode($location, $enquiry->city, $enquiry->country);
+                            if ($hit) {
+                                $enquiry->lat                 = $hit['lat'];
+                                $enquiry->lng                 = $hit['lng'];
+                                $enquiry->normalized_location = $hit['display_name'];
+                                $enquiry->neighborhood        = $hit['neighborhood'] ?? null;
+                                $enquiry->city                = $hit['city'] ?? $enquiry->city;
+                                $enquiry->geocode_provider    = $hit['provider'];
+                                $enquiry->geocode_precision   = $hit['precision'];
+                                $enquiry->geocoded_at         = now();
+                                $enquiry->save();
+                            }
+                        } catch (\Throwable) {}
+                        return 'Logged enquiry (id: ' . substr((string) $enquiry->id, 0, 8) . ') from ' . $location . '.';
+                    } catch (\Throwable $e) {
+                        return 'Could not log enquiry: ' . Str::limit($e->getMessage(), 120);
+                    }
 
                 default:
                     return "Unknown tool: {$name}.";

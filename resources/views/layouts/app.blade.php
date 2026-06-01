@@ -220,6 +220,9 @@
         /* ── Animated page entrance ──────────────────────────────── */
         .page-enter { animation: slide-up 0.35s ease forwards; }
     </style>
+
+    {{-- Per-page <head> extras (Leaflet CSS, etc.) --}}
+    @stack('head')
 </head>
 
 <body class="h-full bg-slate-950 text-slate-100 flex" x-data="{ mobileOpen: false }" @keydown.escape.window="mobileOpen = false">
@@ -292,6 +295,10 @@
 
         <p class="px-3 pt-3 pb-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">Business</p>
 
+        <a href="/dashboard/catchment" class="sidebar-link {{ request()->is('dashboard/catchment') ? 'active' : '' }}">
+            <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0zM15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            Catchment Map
+        </a>
         <a href="/dashboard/campaigns" class="sidebar-link {{ request()->is('dashboard/campaigns') ? 'active' : '' }}">
             <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
             Campaigns

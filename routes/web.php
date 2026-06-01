@@ -147,6 +147,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
     Route::get('/social',         [DashboardController::class, 'social']);
     Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
     Route::view('/agent-os',      'agent-os')->name('dashboard.agent-os');
+    Route::view('/catchment',     'catchment')->name('dashboard.catchment');
 
     // Social OAuth flows — all platforms (no throttle — user-initiated)
     Route::get('/social/auth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
@@ -209,6 +210,11 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
             Route::get('/agent-os/kernel/policy',     [\App\Http\Controllers\AgentOsController::class, 'kernelPolicy']);
             Route::get('/agent-os/capabilities',      [\App\Http\Controllers\AgentOsController::class, 'capabilities']);
             Route::get('/agent-os/onboarding',        [\App\Http\Controllers\AgentOsController::class, 'onboarding']);
+
+            // Patient catchment — reads
+            Route::get('/catchment',                  [\App\Http\Controllers\PatientCatchmentController::class, 'index']);
+            Route::get('/catchment/markers',          [\App\Http\Controllers\PatientCatchmentController::class, 'markers']);
+            Route::get('/catchment/stats',            [\App\Http\Controllers\PatientCatchmentController::class, 'stats']);
         });
 
         // ── Write / action endpoints ──────────────────────────────────────────────
@@ -235,6 +241,12 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboa
             // Agent OS — semantic terminal (rate-limited separately below — this is for owner-typed commands).
             Route::post('/agent-os/terminal',                   [\App\Http\Controllers\AgentOsController::class, 'terminal'])
                 ->middleware('throttle:30,1');
+
+            // Patient catchment — writes
+            Route::post  ('/catchment',                         [\App\Http\Controllers\PatientCatchmentController::class, 'store']);
+            Route::patch ('/catchment/{id}',                    [\App\Http\Controllers\PatientCatchmentController::class, 'update']);
+            Route::post  ('/catchment/{id}/geocode',            [\App\Http\Controllers\PatientCatchmentController::class, 'geocode']);
+            Route::delete('/catchment/{id}',                    [\App\Http\Controllers\PatientCatchmentController::class, 'destroy']);
             Route::delete('/knowledge/{id}',                    [DashboardController::class,      'apiKnowledgeDelete']);
             Route::post('/custom-platforms',                    [DashboardController::class,      'apiCustomPlatformCreate']);
             Route::delete('/custom-platforms/{id}',             [DashboardController::class,      'apiCustomPlatformDelete']);
