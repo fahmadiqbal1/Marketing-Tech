@@ -28,18 +28,19 @@ class SeedAgentKnowledgeCommand extends Command
     protected $signature   = 'knowledge:seed-agent-kb {business_id : Tenant to scope the knowledge to}';
     protected $description = 'Seed high-quality, role-specific knowledge for every agent (idempotent).';
 
-    public function handle(MemoryEmbeddingService $memory): int
+    public function handle(MemoryEmbeddingService $memory, \App\Services\LessonService $lessons): int
     {
         $businessId = (string) $this->argument('business_id');
 
-        $created = 0;
-        $skipped = 0;
-        $embedded = 0;
+        $created = 0; $skipped = 0; $embedded = 0; $doctrines = 0;
 
         foreach ($this->entries() as $category => $items) {
-            foreach ($items as [$title, $content]) {
-                $content = trim($content);
-                $hash    = md5(mb_substr(strtolower(preg_replace('/\s+/', ' ', $content)), 0, 1000, 'UTF-8'));
+            foreach ($items as $tuple) {
+                $title      = $tuple[0];
+                $content    = trim($tuple[1]);
+                $importance = (float) ($tuple[2] ?? 0.6);
+                $isDoctrine = (bool)  ($tuple[3] ?? false);
+                $hash       = md5(mb_substr(strtolower(preg_replace('/\s+/', ' ', $content)), 0, 1000, 'UTF-8'));
 
                 $exists = KnowledgeBase::withoutGlobalScopes()
                     ->where('content_hash', $hash)
@@ -58,8 +59,8 @@ class SeedAgentKnowledgeCommand extends Command
                     'title'        => $title,
                     'content'      => $content,
                     'category'     => $category,
-                    'tags'         => [$category, 'curated', 'aviva'],
-                    'source'       => 'seed:agent-kb',
+                    'tags'         => array_values(array_filter([$category, 'curated', 'aviva', $isDoctrine ? 'doctrine' : null])),
+                    'source'       => $isDoctrine ? 'seed:doctrine' : 'seed:agent-kb',
                     'business_id'  => $businessId,
                     'chunk_index'  => 0,
                     'parent_id'    => null,
@@ -74,13 +75,33 @@ class SeedAgentKnowledgeCommand extends Command
                 ]);
                 $created++;
 
-                if ($memory->remember($businessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, 0.6)) {
+                if ($memory->remember($businessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, $importance)) {
                     $embedded++;
+                }
+
+                // Doctrines also land in the ReasoningBank (category=lesson) so
+                // LessonService::recallBlock surfaces them via FTS when
+                // EnrichCalendarEntryJob composes a prompt — covering the "lesson"
+                // retrieval path in addition to the category + vector paths.
+                if ($isDoctrine) {
+                    $lesson = $lessons->record(
+                        businessId: $businessId,
+                        signalType: 'doctrine',
+                        title:      'Doctrine: ' . $title,
+                        lesson:     $title . ' — ' . mb_substr($content, 0, 500),
+                        tags:       ['doctrine', $category, 'aeo', 'strategy'],
+                    );
+                    if ($lesson) {
+                        $doctrines++;
+                        // Embed the lesson row immediately (don't wait for the 6h backfill)
+                        // so vector recall has it for the very next agent run.
+                        $memory->remember($businessId, 'lesson', $lesson->id, $lesson->title . "\n" . $lesson->content, max($importance, 0.9));
+                    }
                 }
             }
         }
 
-        $this->info("Agent KB seed complete for business {$businessId}: created {$created}, skipped {$skipped}, embedded {$embedded}.");
+        $this->info("Agent KB seed complete for business {$businessId}: created {$created}, skipped {$skipped}, embedded {$embedded}, doctrines {$doctrines}.");
         return self::SUCCESS;
     }
 
@@ -166,6 +187,30 @@ Ready angles per service (rotate so no service is neglected):
 - GP/General Consultation: one roof for diagnosis → tests → pharmacy; family doctor relationship.
 Each angle = Educate first, then a soft booking CTA.
 TXT],
+            ['AEO Doctrine: When Search Visibility Is the Goal, Lead with a YouTube Short', <<<TXT
+DOCTRINE — APPLY EVERY TIME SEO / DISCOVERABILITY / SEARCH-VISIBILITY / AWARENESS MATTERS.
+
+Google's AI Overview surfaces YouTube Shorts and YouTube videos alongside web
+results. That means YouTube is the only social format with direct AI Overview
+inclusion potential. Text-only IG / FB / X / LinkedIn posts do NOT get this
+benefit. For Answer Engine Optimization (AEO), YouTube is the lever.
+
+Production rule when the brief is awareness, education, "how do I…", or any
+search-driven topic:
+1. Start with a YOUTUBE SHORT (or full video for explainers). Hook in the first
+   second; speak the exact query a patient would type ("blood test fasting
+   rules", "how does ultrasound work?", "tooth sensitivity what to do").
+2. Caption + title MUST contain the search query verbatim — YouTube indexes
+   them and Google AI Overview matches against them.
+3. Repurpose the Short to Instagram Reels, TikTok, Facebook Reels — same vertical
+   asset, platform-tuned caption. The Short is the source of truth.
+4. Add a transcript/long description on YouTube; Google reads it.
+5. Only fall back to text-first posts when the goal is NOT search visibility
+   (e.g. booking nudge to existing followers).
+
+Default deliverable for an SEO / AEO / discoverability brief is therefore: one
+YouTube Short + 4-6 platform-adapted repurposes from it.
+TXT, 0.95, true],
         ];
     }
 
@@ -212,6 +257,33 @@ Define the goal before the campaign, then measure what matters:
 - Run one test at a time (offer, creative, posting time) so you can attribute lift.
 A campaign that gets 10,000 views but zero bookings is a content lesson, not a success. Report outcomes, not activity.
 TXT],
+            ['AEO Channel Strategy: YouTube Is the AI-Overview Lever — Treat It as Primary Search Channel', <<<TXT
+DOCTRINE — STRATEGIC ALLOCATION.
+
+Google's AI Overview now includes YouTube Shorts and YouTube videos in
+answer pages. For Answer Engine Optimization (AEO), this changes the channel
+hierarchy: YouTube is no longer a side channel — it is THE inclusion lever for
+the AI-Overview surface that increasingly displaces classic blue links.
+
+Strategic implications for Aviva's marketing budget + planning:
+1. RE-RANK CHANNELS for AEO/awareness goals — YouTube first, then Instagram
+   Reels / TikTok (which repurpose the Short), then Facebook / LinkedIn / X
+   for engagement once awareness is captured.
+2. EVERY awareness or education campaign must produce at least one YouTube
+   Short tied to the target search query.
+3. ALLOCATE production capacity (filming, voiceover, captions) toward short
+   vertical video as the load-bearing asset.
+4. KPIs FOR AEO CAMPAIGNS: YouTube impressions + watch time + suggested-by-
+   Google traffic + AI-Overview citations (when measurable) — NOT IG vanity
+   likes.
+5. PAID: complement organic Shorts with YouTube Discovery ads on the same
+   search-intent topics.
+6. WHEN THIS DOES NOT APPLY: pure bottom-funnel booking nudges to existing
+   followers — text/image posts on FB/IG/WhatsApp remain best there.
+
+In short: if the question is "how do we show up when people search for clinics
+/ tests / services in Faisalabad?", the answer is "ship a YouTube Short."
+TXT, 0.95, true],
         ];
     }
 
@@ -449,6 +521,31 @@ These apply to every agent and every output:
 8) When a request approaches any of these lines, soften the claim and route to human approval.
 Trust is Aviva's most valuable asset; protecting it always outranks a single post's performance.
 TXT],
+            ['Aviva AEO Doctrine: YouTube Wins AI Overviews — Top-Priority Discoverability Channel', <<<TXT
+STANDING DOCTRINE — APPLIES TO EVERY AGENT FOR EVERY DISCOVERABILITY DECISION.
+
+Finding (2026): When Google shows an AI Overview in search results, the answer
+pages include YouTube Shorts and YouTube videos alongside cited web sources.
+Plain text or image posts on Instagram / Facebook / X / LinkedIn do NOT get
+this inclusion. For Answer Engine Optimization (AEO) — the discipline of
+showing up inside AI-generated answers — YouTube is the only social format
+with direct AI-Overview surface area.
+
+Brand-level implication for Aviva Healthcare:
+- YouTube is treated as the PRIMARY discoverability channel for any topic a
+  patient might search ("blood test fasting", "ultrasound near me",
+  "tooth sensitivity", "best clinic Faisalabad").
+- Every educational / awareness brief produces a YouTube Short as the load-
+  bearing asset. Other channels repurpose the Short to extend reach.
+- Captions, titles, and descriptions on YouTube must contain the exact search
+  query patients type — this is how Google AI Overview matches and cites.
+- This doctrine is non-optional and overrides default "post everywhere equally"
+  habits. Search visibility today = YouTube presence + AEO-friendly metadata.
+
+Keywords for retrieval / matching: AEO, Answer Engine Optimization, Google AI
+Overview, AI Overviews, search visibility, discoverability, SEO, YouTube
+Shorts, YouTube videos, video content, search rankings, generative search.
+TXT, 0.95, true],
         ];
     }
 
