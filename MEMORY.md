@@ -48,6 +48,8 @@
 | 37 | agents | ContextAssembler is the SINGLE retrieval entry for agent context: vector-first via `memory_embeddings` (pgvector, 1536-dim text-embedding-3-small), falls back to PageIndex only when <3 hits. Keep warm via `memory:backfill-embeddings` (every 6h). Tenant isolation = `business_id = tenant OR NULL` | 2026-05-28 | P1 |
 | 38 | agents | AiTierService::chat accepts OpenAI-format `$tools` and converts for Anthropic. Conversational Telegram handler runs a bounded (≤3) tool loop. Anthropic rejects consecutive same-role turns — always pass history through `normalizeTurns()` first | 2026-05-28 | P1 |
 | 39 | content | EnrichCalendarEntryJob runs a conservative self-critique (standard tier, revises only on genuine issues, re-runs compliance) + injects recently-rejected drafts ("do not repeat"). This is the public-copy quality gate before approval | 2026-05-28 | P2 |
+| 40 | aeo | DOCTRINE: when Google shows an AI Overview, YouTube Shorts/videos are included in the answer — text/image posts on IG/FB/X/LinkedIn are NOT. So for AEO (Answer Engine Optimization) / search visibility, YouTube is the only social format with direct AI-Overview inclusion. Always lead with a YouTube Short when the goal is discoverability; repurpose to other platforms after. Doctrine is stored 3 ways: knowledge_base (cat=brand/marketing/content), memory_embeddings (importance 0.95), ReasoningBank lesson (FTS via LessonService::recallBlock). Live as of 2026-06-01 | 2026-06-01 | Doctrine |
+| 41 | tooling | SeedAgentKnowledgeCommand entry tuples now accept optional 3rd/4th elements [importance, is_doctrine]. Doctrines (is_doctrine=true) auto-create a knowledge_base row + a ReasoningBank lesson + immediate vector embedding — so future strategic findings land in all 3 retrieval paths in one pass. Pattern for capturing important user-supplied findings going forward. | 2026-06-01 | Tooling |
 
 ---
 
@@ -64,6 +66,13 @@
 ---
 
 ## Session Log
+
+### 2026-06-01 — Agent OS + Catchment Map + AEO/YouTube doctrine
+- **Agent OS** (`/dashboard/agent-os`): mission-control surface with kernel status bar, processes (`htop`-style), kernel modules (Scheduler/Memory/Storage/Tools/Context/Policy with Chart.js cache panel), capability sheets, dmesg-style syscall stream, onboarding boot panel, and a semantic terminal (AnthropicService tool-use over live data). New nav tab at top of Operations. Horizon untouched.
+- **Patient Catchment Map** (`/dashboard/catchment`): Leaflet + OSM tiles (dark-styled) + marker clusters + heatmap toggle. Free Nominatim geocoding via `GeocodingService` (30-day Cache, pluggable for Mapbox/Google). `patient_enquiries` table, tenant-scoped. Form + recent-enquiries table with inline status edit + re-geocode + delete. Stats: top neighbourhoods, source breakdown, status funnel, last 7/30d. Conversational `log_enquiry` tool — bot captures enquiries via chat ("had someone from Susan Road asking about dental") and geocodes them. New nav tab at top of Business.
+- **AskNextBusinessQuestionJob force flag**: explicit "give me the next question" no longer goes silent on outstanding-question guard. handleOnboardingRequest now sends the next question synchronously in-request (force=true) and prefers a fresh (never-asked) question over re-surfacing the pending one. Conversational continue_onboarding tool likewise dispatchSync(force).
+- **AEO/YouTube doctrine** stored multi-path: knowledge_base (cat=brand/marketing/content), memory_embeddings (importance 0.95), and ReasoningBank lesson (FTS). Verified live: ContextAssembler vector recall hits doctrine on "how do we show up in AI Overview"; LessonService FTS hits on all three test queries.
+- **SeedAgentKnowledgeCommand extended**: per-entry [importance, is_doctrine] tuples; doctrines auto-write a lesson + immediate vector embed — reusable pattern for capturing future strategic findings.
 
 ### 2026-05-28 — Architecture audit + P0→P2 roadmap (token, conversation, memory, media, quality)
 - P0 token: AnthropicService prompt caching (system+tools cache_control); BaseAgent folds RAG/patterns/campaign/failure context into the cached system prompt and drops the 5× "I have reviewed…" ACK pairs (re-sent every loop step). Cache hits logged.
