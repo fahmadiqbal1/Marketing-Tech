@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Models\Scopes\BusinessScope;
+use App\Models\Scopes\TenantOrSharedScope;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -13,12 +13,22 @@ class KnowledgeBase extends Model
 {
     use HasUuids, SoftDeletes;
 
+    /**
+     * Universal doctrines/frameworks/playbooks live as shared rows
+     * (business_id = NULL) so every tenant inherits the platform's brain.
+     * Tenant-specific knowledge (brand profile, voice, own services, own
+     * lessons) stays scoped via business_id. TenantOrSharedScope exposes both
+     * to the owner; queue workers (no auth) see all.
+     */
     protected static function booted(): void
     {
-        static::addGlobalScope(new BusinessScope());
+        static::addGlobalScope(new TenantOrSharedScope());
         static::creating(function (self $model) {
-            if (auth()->check() && auth()->user()->business_id) {
-                $model->business_id ??= auth()->user()->business_id;
+            // Only auto-tenant the row if the caller didn't pass anything. Passing
+            // null explicitly (shared) is honoured.
+            if (! array_key_exists('business_id', $model->getAttributes())
+                && auth()->check() && auth()->user()->business_id) {
+                $model->business_id = auth()->user()->business_id;
             }
         });
     }

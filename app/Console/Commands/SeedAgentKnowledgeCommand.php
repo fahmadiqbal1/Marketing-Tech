@@ -28,11 +28,22 @@ class SeedAgentKnowledgeCommand extends Command
     protected $signature   = 'knowledge:seed-agent-kb {business_id : Tenant to scope the knowledge to}';
     protected $description = 'Seed high-quality, role-specific knowledge for every agent (idempotent).';
 
+    /** Titles that stay tenant-scoped — everything else seeds as SHARED so future
+     *  tenants automatically inherit the platform's brain. Must stay in sync with
+     *  ReclassifySharedKnowledgeCommand::TENANT_TITLES. */
+    private const TENANT_TITLES = [
+        'Aviva Healthcare — Brand Profile & Facts',
+        'Aviva Brand Voice & Tone',
+        'Aviva Visual Identity & Brand System',
+        'Service-Specific Content Angles for Aviva',
+        'Aviva AEO Doctrine: YouTube Wins AI Overviews — Top-Priority Discoverability Channel',
+    ];
+
     public function handle(MemoryEmbeddingService $memory, \App\Services\LessonService $lessons): int
     {
         $businessId = (string) $this->argument('business_id');
 
-        $created = 0; $skipped = 0; $embedded = 0; $doctrines = 0;
+        $createdTenant = 0; $createdShared = 0; $skipped = 0; $embedded = 0; $doctrines = 0;
 
         foreach ($this->entries() as $category => $items) {
             foreach ($items as $tuple) {
@@ -40,13 +51,18 @@ class SeedAgentKnowledgeCommand extends Command
                 $content    = trim($tuple[1]);
                 $importance = (float) ($tuple[2] ?? 0.6);
                 $isDoctrine = (bool)  ($tuple[3] ?? false);
-                $hash       = md5(mb_substr(strtolower(preg_replace('/\s+/', ' ', $content)), 0, 1000, 'UTF-8'));
 
-                $exists = KnowledgeBase::withoutGlobalScopes()
-                    ->where('content_hash', $hash)
-                    ->where('business_id', $businessId)
-                    ->exists();
-                if ($exists) {
+                // Decide scope: tenant-titled entries stay scoped, everything else
+                // is universal → business_id = NULL so every tenant inherits it.
+                $isTenant      = in_array($title, self::TENANT_TITLES, true);
+                $rowBusinessId = $isTenant ? $businessId : null;
+                $hash          = md5(mb_substr(strtolower(preg_replace('/\s+/', ' ', $content)), 0, 1000, 'UTF-8'));
+
+                $existsQ = KnowledgeBase::withoutGlobalScopes()->where('content_hash', $hash);
+                $rowBusinessId === null
+                    ? $existsQ->whereNull('business_id')
+                    : $existsQ->where('business_id', $rowBusinessId);
+                if ($existsQ->exists()) {
                     $skipped++;
                     continue;
                 }
@@ -59,9 +75,13 @@ class SeedAgentKnowledgeCommand extends Command
                     'title'        => $title,
                     'content'      => $content,
                     'category'     => $category,
-                    'tags'         => array_values(array_filter([$category, 'curated', 'aviva', $isDoctrine ? 'doctrine' : null])),
+                    'tags'         => array_values(array_filter([
+                        $category, 'curated',
+                        $isTenant ? 'aviva' : 'platform',
+                        $isDoctrine ? 'doctrine' : null,
+                    ])),
                     'source'       => $isDoctrine ? 'seed:doctrine' : 'seed:agent-kb',
-                    'business_id'  => $businessId,
+                    'business_id'  => $rowBusinessId,    // explicit (null = shared)
                     'chunk_index'  => 0,
                     'parent_id'    => null,
                     'content_hash' => $hash,
@@ -73,19 +93,19 @@ class SeedAgentKnowledgeCommand extends Command
                     ],
                     'access_count' => 0,
                 ]);
-                $created++;
+                $isTenant ? $createdTenant++ : $createdShared++;
 
-                if ($memory->remember($businessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, $importance)) {
+                if ($memory->remember($rowBusinessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, $importance)) {
                     $embedded++;
                 }
 
                 // Doctrines also land in the ReasoningBank (category=lesson) so
                 // LessonService::recallBlock surfaces them via FTS when
-                // EnrichCalendarEntryJob composes a prompt — covering the "lesson"
+                // EnrichCalendarEntryJob composes a prompt — covering the lesson
                 // retrieval path in addition to the category + vector paths.
                 if ($isDoctrine) {
                     $lesson = $lessons->record(
-                        businessId: $businessId,
+                        businessId: $rowBusinessId,
                         signalType: 'doctrine',
                         title:      'Doctrine: ' . $title,
                         lesson:     $title . ' — ' . mb_substr($content, 0, 500),
@@ -93,15 +113,14 @@ class SeedAgentKnowledgeCommand extends Command
                     );
                     if ($lesson) {
                         $doctrines++;
-                        // Embed the lesson row immediately (don't wait for the 6h backfill)
-                        // so vector recall has it for the very next agent run.
-                        $memory->remember($businessId, 'lesson', $lesson->id, $lesson->title . "\n" . $lesson->content, max($importance, 0.9));
+                        // Embed the lesson row immediately (don't wait for the 6h backfill).
+                        $memory->remember($rowBusinessId, 'lesson', $lesson->id, $lesson->title . "\n" . $lesson->content, max($importance, 0.9));
                     }
                 }
             }
         }
 
-        $this->info("Agent KB seed complete for business {$businessId}: created {$created}, skipped {$skipped}, embedded {$embedded}, doctrines {$doctrines}.");
+        $this->info("Agent KB seed: created {$createdShared} shared + {$createdTenant} tenant ({$businessId}), skipped {$skipped}, embedded {$embedded}, doctrines {$doctrines}.");
         return self::SUCCESS;
     }
 
