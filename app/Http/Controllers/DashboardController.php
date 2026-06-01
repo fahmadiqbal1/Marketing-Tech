@@ -671,12 +671,15 @@ class DashboardController extends Controller
                     break;
 
                 default:
-                    // Custom platform
+                    // Custom platform (Grok, Ollama, any OpenAI-compatible).
                     $platform = CustomAiPlatform::where('name', $provider)->where('is_active', true)->first();
                     if (! $platform) {
-                        throw new \RuntimeException("Unknown provider: {$provider}");
+                        throw new \RuntimeException("Unknown provider: {$provider}. Register it under Custom Platforms first.");
                     }
-                    $apiKey = $this->credentials->retrieve($platform->api_key_env) ?? '';
+                    // Same fallback chain as AIRouter — auth-scoped → platform-wide.
+                    $apiKey = $this->credentials->retrieve($platform->api_key_env)
+                        ?? $this->credentials->retrieveAnyStored($platform->api_key_env)
+                        ?? '';
                     if (empty($apiKey)) {
                         throw new \RuntimeException("API key for {$platform->name} is not configured.");
                     }
@@ -756,8 +759,16 @@ class DashboardController extends Controller
             'openai'     => 'OPENAI_API_KEY',
             'elevenlabs' => 'ELEVENLABS_API_KEY',
             'replicate'  => 'REPLICATE_API_TOKEN',
-            default      => CustomAiPlatform::where('name', $provider)->value('api_key_env') ?? 'OPENAI_API_KEY',
+            default      => CustomAiPlatform::where('name', $provider)->value('api_key_env'),
         };
+
+        // Safety: never silently fall back to OPENAI_API_KEY for an unknown
+        // provider — that previously caused Grok keys to overwrite OpenAI ones.
+        if (empty($envKey)) {
+            return response()->json([
+                'error' => "Unknown provider \"{$provider}\". Register it under Custom Platforms first (or pick one of the built-in providers).",
+            ], 422);
+        }
 
         $this->credentials->store($provider, $envKey, $validated['api_key']);
 

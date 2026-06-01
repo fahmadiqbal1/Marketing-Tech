@@ -293,7 +293,19 @@ class AIRouter
             throw new \RuntimeException("Provider {$platform->name} temporarily disabled (circuit breaker open after {$failures} failures)");
         }
 
-        $apiKey = config($platform->api_key_env) ?? env($platform->api_key_env, '');
+        // Resolve key: per-business (auth-scoped) → any-stored (any tenant's
+        // saved key) → config/env. The dashboard saves credentials via
+        // ApiCredentialService, so that must be the primary source of truth —
+        // not env. Env stays as a legacy fallback for CI / dev.
+        $creds  = app(\App\Services\ApiCredentialService::class);
+        $apiKey = $creds->retrieve($platform->api_key_env)
+            ?? $creds->retrieveAnyStored($platform->api_key_env)
+            ?? config($platform->api_key_env)
+            ?? env($platform->api_key_env, '');
+
+        if (empty($apiKey)) {
+            throw new \RuntimeException("Custom platform {$platform->name}: no API key configured ({$platform->api_key_env}). Add it via the dashboard or env.");
+        }
 
         $headers = ['Content-Type' => 'application/json', 'Accept' => 'application/json'];
         if ($platform->auth_type === 'x-api-key') {
