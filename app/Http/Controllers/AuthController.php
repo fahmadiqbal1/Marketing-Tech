@@ -6,10 +6,17 @@ use App\Models\Business;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    /** Max failed login attempts per email+IP before lockout. */
+    private const MAX_LOGIN_ATTEMPTS = 5;
+    private const LOGIN_DECAY_SECONDS = 60;
+
     public function showLogin()
     {
         if (Auth::check()) {
@@ -25,10 +32,23 @@ class AuthController extends Controller
             'password' => 'required',
         ]);
 
+        $throttleKey = Str::lower($credentials['email']) . '|' . $request->ip();
+
+        // Brute-force protection: lock out after repeated failures per email+IP.
+        if (RateLimiter::tooManyAttempts($throttleKey, self::MAX_LOGIN_ATTEMPTS)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            throw ValidationException::withMessages([
+                'email' => "Too many login attempts. Please try again in {$seconds} seconds.",
+            ]);
+        }
+
         if (Auth::attempt($credentials, $request->boolean('remember'))) {
+            RateLimiter::clear($throttleKey);
             $request->session()->regenerate();
             return redirect()->intended('/dashboard');
         }
+
+        RateLimiter::hit($throttleKey, self::LOGIN_DECAY_SECONDS);
 
         return back()->withErrors([
             'email' => 'These credentials do not match our records.',
@@ -73,6 +93,16 @@ class AuthController extends Controller
             'business_id' => $business->id,
             'role'        => 'admin',
         ]);
+
+        // Fire the verification email. Guarded so a misconfigured mailer never
+        // blocks signup — verification enforcement is a separate, opt-in gate.
+        if (config('auth.require_email_verification', false)) {
+            try {
+                $user->sendEmailVerificationNotification();
+            } catch (\Throwable $e) {
+                Log::warning('Verification email failed to send on register', ['error' => $e->getMessage()]);
+            }
+        }
 
         Auth::login($user);
         $request->session()->regenerate();

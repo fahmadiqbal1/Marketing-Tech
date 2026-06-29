@@ -163,7 +163,7 @@ Docker/IaC (#44), static analysis gate (#27).
 - [x] **U1** Dead-code purge (AgentSystem subtree, RunAgentTask, MemoryService, provider) — routes relocated to bootstrap/app.php; config:cache/route:cache verified; kept CostCalculatorService/Artifact/AgentRun/AgentTask/config(agent_system) which are still live
 - [x] **U2** Config-cache safety — AppServiceProvider boot-check + SettingsController display now use config(); custom-platform key lookup centralized in CustomAiPlatform::resolveApiKey() (DB-first, env last); Ingest + Swarm callers fixed; config:cache/route:cache verified
 - [x] **U3** Security-headers middleware — config/security.php + SecurityHeaders middleware appended globally (CSP, HSTS-on-HTTPS, X-Frame, X-Content-Type, Referrer, Permissions, COOP). Verified live on /up + /login. CSP tuned for Alpine/Tailwind/Chart.js/GSAP CDNs.
-- [ ] **U4** Auth hardening (throttle, verify email, password reset, verified gate) + commit
+- [x] **U4** Auth hardening — login brute-force throttle (RateLimiter, email+IP), route throttles on login/register/password; password-reset flow (controller+2 views+routes); email verification (column migration, MustVerifyEmail, controller, view, send-on-register guarded); config-gated EnsureEmailVerified middleware on dashboard (default OFF, never locks out live tenant); MAIL_* + AUTH_REQUIRE_EMAIL_VERIFICATION documented. Pages render 200.
 - [ ] **U5** Billing core (schema, Stripe service, checkout, webhook, trial) + commit
 - [ ] **U6** Plan gating + usage quotas + commit
 - [ ] **U7** Checkout + billing portal UI + commit

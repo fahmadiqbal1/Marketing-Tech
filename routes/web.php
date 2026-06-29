@@ -20,10 +20,27 @@ Route::view('/terms',   'legal.terms')->name('legal.terms');
 
 // ── Authentication routes ─────────────────────────────────────────────────────
 Route::get('/login',    [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login',   [AuthController::class, 'login']);
+Route::post('/login',   [AuthController::class, 'login'])->middleware('throttle:20,1');
 Route::post('/logout',  [AuthController::class, 'logout'])->name('logout');
 Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-Route::post('/register',[AuthController::class, 'register']);
+Route::post('/register',[AuthController::class, 'register'])->middleware('throttle:10,1');
+
+// ── Password reset (guest) ────────────────────────────────────────────────────
+Route::middleware('throttle:10,1')->group(function () {
+    Route::get ('/forgot-password',  [\App\Http\Controllers\Auth\PasswordResetController::class, 'showForgot'])->name('password.request');
+    Route::post('/forgot-password',  [\App\Http\Controllers\Auth\PasswordResetController::class, 'sendLink'])->name('password.email');
+    Route::get ('/reset-password/{token}', [\App\Http\Controllers\Auth\PasswordResetController::class, 'showReset'])->name('password.reset');
+    Route::post('/reset-password',   [\App\Http\Controllers\Auth\PasswordResetController::class, 'reset'])->name('password.update');
+});
+
+// ── Email verification (authenticated) ────────────────────────────────────────
+Route::middleware('auth')->group(function () {
+    Route::get ('/email/verify', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'notice'])->name('verification.notice');
+    Route::get ('/email/verify/{id}/{hash}', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'verify'])
+        ->middleware('signed')->name('verification.verify');
+    Route::post('/email/verification-notification', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'resend'])
+        ->middleware('throttle:6,1')->name('verification.send');
+});
 
 // ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
 Route::middleware('auth')->group(function () {
@@ -132,7 +149,7 @@ Route::get('/health', function () {
     ], $healthy ? 200 : 503);
 });
 
-Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
+Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureEmailVerified::class, \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
     Route::get('/',           [DashboardController::class, 'overview']);
     Route::get('/workflows',  [DashboardController::class, 'workflows']);
     Route::get('/jobs',       [DashboardController::class, 'jobs']);

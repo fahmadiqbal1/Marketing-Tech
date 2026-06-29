@@ -60,6 +60,7 @@
                         <input type="checkbox" name="remember" class="w-4 h-4 rounded border-slate-600 bg-slate-800 text-violet-600 focus:ring-violet-500">
                         <span class="text-sm text-slate-400">Remember me</span>
                     </label>
+                    <a href="/forgot-password" class="text-sm text-violet-400 hover:text-violet-300 transition">Forgot password?</a>
                 </div>
                 <button type="submit"
                         class="w-full bg-violet-600 hover:bg-violet-500 text-white font-medium py-3 rounded-xl transition text-sm mt-2">
