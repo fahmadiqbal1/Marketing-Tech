@@ -11,7 +11,6 @@ class AppServiceProvider extends ServiceProvider
     {
         // Shared infrastructure services
         $this->app->singleton(\App\Services\ApiCredentialService::class);
-        $this->app->singleton(\App\Services\MemoryService::class);
 
         // AI Services
         $this->app->singleton(\App\Services\AI\CostCalculatorService::class);

@@ -39,17 +39,17 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
     );
 
     public static $prefixLengthsPsr4 = array (
-        'v' =>
+        'v' => 
         array (
             'voku\\' => 5,
         ),
-        'T' =>
+        'T' => 
         array (
             'TijsVerkoyen\\CssToInlineStyles\\' => 31,
             'Tests\\' => 6,
             'Termwind\\' => 9,
         ),
-        'S' =>
+        'S' => 
         array (
             'Symfony\\Polyfill\\Uuid\\' => 22,
             'Symfony\\Polyfill\\Php85\\' => 23,
@@ -80,12 +80,12 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
             'Symfony\\Component\\Console\\' => 26,
             'Symfony\\Component\\Clock\\' => 24,
         ),
-        'R' =>
+        'R' => 
         array (
             'Ramsey\\Uuid\\' => 12,
             'Ramsey\\Collection\\' => 18,
         ),
-        'P' =>
+        'P' => 
         array (
             'Psr\\SimpleCache\\' => 16,
             'Psr\\Log\\' => 8,
@@ -98,15 +98,15 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
             'PhpParser\\' => 10,
             'PhpOption\\' => 10,
         ),
-        'N' =>
+        'N' => 
         array (
             'Nette\\' => 6,
         ),
-        'M' =>
+        'M' => 
         array (
             'Monolog\\' => 8,
         ),
-        'L' =>
+        'L' => 
         array (
             'League\\Uri\\' => 11,
             'League\\MimeTypeDetection\\' => 25,
@@ -119,12 +119,12 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
             'Laravel\\Prompts\\' => 16,
             'Laravel\\Horizon\\' => 16,
         ),
-        'I' =>
+        'I' => 
         array (
             'Illuminate\\Support\\' => 19,
             'Illuminate\\' => 11,
         ),
-        'G' =>
+        'G' => 
         array (
             'GuzzleHttp\\UriTemplate\\' => 23,
             'GuzzleHttp\\Psr7\\' => 16,
@@ -132,15 +132,15 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
             'GuzzleHttp\\' => 11,
             'GrahamCampbell\\ResultType\\' => 26,
         ),
-        'F' =>
+        'F' => 
         array (
             'Fruitcake\\Cors\\' => 15,
         ),
-        'E' =>
+        'E' => 
         array (
             'Egulias\\EmailValidator\\' => 23,
         ),
-        'D' =>
+        'D' => 
         array (
             'Dotenv\\' => 7,
             'Doctrine\\Inflector\\' => 19,
@@ -150,335 +150,335 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
             'Database\\Seeders\\' => 17,
             'Database\\Factories\\' => 19,
         ),
-        'C' =>
+        'C' => 
         array (
             'Cron\\' => 5,
             'Carbon\\Doctrine\\' => 16,
             'Carbon\\' => 7,
         ),
-        'B' =>
+        'B' => 
         array (
             'Brick\\Math\\' => 11,
         ),
-        'A' =>
+        'A' => 
         array (
             'App\\' => 4,
         ),
     );
 
     public static $prefixDirsPsr4 = array (
-        'voku\\' =>
+        'voku\\' => 
         array (
             0 => __DIR__ . '/..' . '/voku/portable-ascii/src/voku',
         ),
-        'TijsVerkoyen\\CssToInlineStyles\\' =>
+        'TijsVerkoyen\\CssToInlineStyles\\' => 
         array (
             0 => __DIR__ . '/..' . '/tijsverkoyen/css-to-inline-styles/src',
         ),
-        'Tests\\' =>
+        'Tests\\' => 
         array (
             0 => __DIR__ . '/../..' . '/tests',
         ),
-        'Termwind\\' =>
+        'Termwind\\' => 
         array (
             0 => __DIR__ . '/..' . '/nunomaduro/termwind/src',
         ),
-        'Symfony\\Polyfill\\Uuid\\' =>
+        'Symfony\\Polyfill\\Uuid\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-uuid',
         ),
-        'Symfony\\Polyfill\\Php85\\' =>
+        'Symfony\\Polyfill\\Php85\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-php85',
         ),
-        'Symfony\\Polyfill\\Php83\\' =>
+        'Symfony\\Polyfill\\Php83\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-php83',
         ),
-        'Symfony\\Polyfill\\Php80\\' =>
+        'Symfony\\Polyfill\\Php80\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-php80',
         ),
-        'Symfony\\Polyfill\\Mbstring\\' =>
+        'Symfony\\Polyfill\\Mbstring\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-mbstring',
         ),
-        'Symfony\\Polyfill\\Intl\\Normalizer\\' =>
+        'Symfony\\Polyfill\\Intl\\Normalizer\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-intl-normalizer',
         ),
-        'Symfony\\Polyfill\\Intl\\Idn\\' =>
+        'Symfony\\Polyfill\\Intl\\Idn\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-intl-idn',
         ),
-        'Symfony\\Polyfill\\Intl\\Grapheme\\' =>
+        'Symfony\\Polyfill\\Intl\\Grapheme\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-intl-grapheme',
         ),
-        'Symfony\\Polyfill\\Ctype\\' =>
+        'Symfony\\Polyfill\\Ctype\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/polyfill-ctype',
         ),
-        'Symfony\\Contracts\\Translation\\' =>
+        'Symfony\\Contracts\\Translation\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/translation-contracts',
         ),
-        'Symfony\\Contracts\\Service\\' =>
+        'Symfony\\Contracts\\Service\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/service-contracts',
         ),
-        'Symfony\\Contracts\\EventDispatcher\\' =>
+        'Symfony\\Contracts\\EventDispatcher\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/event-dispatcher-contracts',
         ),
-        'Symfony\\Component\\VarDumper\\' =>
+        'Symfony\\Component\\VarDumper\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/var-dumper',
         ),
-        'Symfony\\Component\\Uid\\' =>
+        'Symfony\\Component\\Uid\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/uid',
         ),
-        'Symfony\\Component\\Translation\\' =>
+        'Symfony\\Component\\Translation\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/translation',
         ),
-        'Symfony\\Component\\String\\' =>
+        'Symfony\\Component\\String\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/string',
         ),
-        'Symfony\\Component\\Routing\\' =>
+        'Symfony\\Component\\Routing\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/routing',
         ),
-        'Symfony\\Component\\Process\\' =>
+        'Symfony\\Component\\Process\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/process',
         ),
-        'Symfony\\Component\\Mime\\' =>
+        'Symfony\\Component\\Mime\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/mime',
         ),
-        'Symfony\\Component\\Mailer\\' =>
+        'Symfony\\Component\\Mailer\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/mailer',
         ),
-        'Symfony\\Component\\HttpKernel\\' =>
+        'Symfony\\Component\\HttpKernel\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/http-kernel',
         ),
-        'Symfony\\Component\\HttpFoundation\\' =>
+        'Symfony\\Component\\HttpFoundation\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/http-foundation',
         ),
-        'Symfony\\Component\\Finder\\' =>
+        'Symfony\\Component\\Finder\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/finder',
         ),
-        'Symfony\\Component\\EventDispatcher\\' =>
+        'Symfony\\Component\\EventDispatcher\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/event-dispatcher',
         ),
-        'Symfony\\Component\\ErrorHandler\\' =>
+        'Symfony\\Component\\ErrorHandler\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/error-handler',
         ),
-        'Symfony\\Component\\CssSelector\\' =>
+        'Symfony\\Component\\CssSelector\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/css-selector',
         ),
-        'Symfony\\Component\\Console\\' =>
+        'Symfony\\Component\\Console\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/console',
         ),
-        'Symfony\\Component\\Clock\\' =>
+        'Symfony\\Component\\Clock\\' => 
         array (
             0 => __DIR__ . '/..' . '/symfony/clock',
         ),
-        'Ramsey\\Uuid\\' =>
+        'Ramsey\\Uuid\\' => 
         array (
             0 => __DIR__ . '/..' . '/ramsey/uuid/src',
         ),
-        'Ramsey\\Collection\\' =>
+        'Ramsey\\Collection\\' => 
         array (
             0 => __DIR__ . '/..' . '/ramsey/collection/src',
         ),
-        'Psr\\SimpleCache\\' =>
+        'Psr\\SimpleCache\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/simple-cache/src',
         ),
-        'Psr\\Log\\' =>
+        'Psr\\Log\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/log/src',
         ),
-        'Psr\\Http\\Message\\' =>
+        'Psr\\Http\\Message\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/http-factory/src',
             1 => __DIR__ . '/..' . '/psr/http-message/src',
         ),
-        'Psr\\Http\\Client\\' =>
+        'Psr\\Http\\Client\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/http-client/src',
         ),
-        'Psr\\EventDispatcher\\' =>
+        'Psr\\EventDispatcher\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/event-dispatcher/src',
         ),
-        'Psr\\Container\\' =>
+        'Psr\\Container\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/container/src',
         ),
-        'Psr\\Clock\\' =>
+        'Psr\\Clock\\' => 
         array (
             0 => __DIR__ . '/..' . '/psr/clock/src',
         ),
-        'Predis\\' =>
+        'Predis\\' => 
         array (
             0 => __DIR__ . '/..' . '/predis/predis/src',
         ),
-        'PhpParser\\' =>
+        'PhpParser\\' => 
         array (
             0 => __DIR__ . '/..' . '/nikic/php-parser/lib/PhpParser',
         ),
-        'PhpOption\\' =>
+        'PhpOption\\' => 
         array (
             0 => __DIR__ . '/..' . '/phpoption/phpoption/src/PhpOption',
         ),
-        'Nette\\' =>
+        'Nette\\' => 
         array (
             0 => __DIR__ . '/..' . '/nette/schema/src',
             1 => __DIR__ . '/..' . '/nette/utils/src',
         ),
-        'Monolog\\' =>
+        'Monolog\\' => 
         array (
             0 => __DIR__ . '/..' . '/monolog/monolog/src/Monolog',
         ),
-        'League\\Uri\\' =>
+        'League\\Uri\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/uri',
             1 => __DIR__ . '/..' . '/league/uri-interfaces',
         ),
-        'League\\MimeTypeDetection\\' =>
+        'League\\MimeTypeDetection\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/mime-type-detection/src',
         ),
-        'League\\Flysystem\\Local\\' =>
+        'League\\Flysystem\\Local\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/flysystem-local',
         ),
-        'League\\Flysystem\\' =>
+        'League\\Flysystem\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/flysystem/src',
         ),
-        'League\\Config\\' =>
+        'League\\Config\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/config/src',
         ),
-        'League\\CommonMark\\' =>
+        'League\\CommonMark\\' => 
         array (
             0 => __DIR__ . '/..' . '/league/commonmark/src',
         ),
-        'Laravel\\SerializableClosure\\' =>
+        'Laravel\\SerializableClosure\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/serializable-closure/src',
         ),
-        'Laravel\\Sentinel\\' =>
+        'Laravel\\Sentinel\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/sentinel/src',
         ),
-        'Laravel\\Prompts\\' =>
+        'Laravel\\Prompts\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/prompts/src',
         ),
-        'Laravel\\Horizon\\' =>
+        'Laravel\\Horizon\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/horizon/src',
         ),
-        'Illuminate\\Support\\' =>
+        'Illuminate\\Support\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/framework/src/Illuminate/Macroable',
             1 => __DIR__ . '/..' . '/laravel/framework/src/Illuminate/Collections',
             2 => __DIR__ . '/..' . '/laravel/framework/src/Illuminate/Conditionable',
         ),
-        'Illuminate\\' =>
+        'Illuminate\\' => 
         array (
             0 => __DIR__ . '/..' . '/laravel/framework/src/Illuminate',
         ),
-        'GuzzleHttp\\UriTemplate\\' =>
+        'GuzzleHttp\\UriTemplate\\' => 
         array (
             0 => __DIR__ . '/..' . '/guzzlehttp/uri-template/src',
         ),
-        'GuzzleHttp\\Psr7\\' =>
+        'GuzzleHttp\\Psr7\\' => 
         array (
             0 => __DIR__ . '/..' . '/guzzlehttp/psr7/src',
         ),
-        'GuzzleHttp\\Promise\\' =>
+        'GuzzleHttp\\Promise\\' => 
         array (
             0 => __DIR__ . '/..' . '/guzzlehttp/promises/src',
         ),
-        'GuzzleHttp\\' =>
+        'GuzzleHttp\\' => 
         array (
             0 => __DIR__ . '/..' . '/guzzlehttp/guzzle/src',
         ),
-        'GrahamCampbell\\ResultType\\' =>
+        'GrahamCampbell\\ResultType\\' => 
         array (
             0 => __DIR__ . '/..' . '/graham-campbell/result-type/src',
         ),
-        'Fruitcake\\Cors\\' =>
+        'Fruitcake\\Cors\\' => 
         array (
             0 => __DIR__ . '/..' . '/fruitcake/php-cors/src',
         ),
-        'Egulias\\EmailValidator\\' =>
+        'Egulias\\EmailValidator\\' => 
         array (
             0 => __DIR__ . '/..' . '/egulias/email-validator/src',
         ),
-        'Dotenv\\' =>
+        'Dotenv\\' => 
         array (
             0 => __DIR__ . '/..' . '/vlucas/phpdotenv/src',
         ),
-        'Doctrine\\Inflector\\' =>
+        'Doctrine\\Inflector\\' => 
         array (
             0 => __DIR__ . '/..' . '/doctrine/inflector/src',
         ),
-        'Doctrine\\Common\\Lexer\\' =>
+        'Doctrine\\Common\\Lexer\\' => 
         array (
             0 => __DIR__ . '/..' . '/doctrine/lexer/src',
         ),
-        'Dflydev\\DotAccessData\\' =>
+        'Dflydev\\DotAccessData\\' => 
         array (
             0 => __DIR__ . '/..' . '/dflydev/dot-access-data/src',
         ),
-        'DeepCopy\\' =>
+        'DeepCopy\\' => 
         array (
             0 => __DIR__ . '/..' . '/myclabs/deep-copy/src/DeepCopy',
         ),
-        'Database\\Seeders\\' =>
+        'Database\\Seeders\\' => 
         array (
             0 => __DIR__ . '/../..' . '/database/seeders',
             1 => __DIR__ . '/..' . '/laravel/pint/database/seeders',
         ),
-        'Database\\Factories\\' =>
+        'Database\\Factories\\' => 
         array (
             0 => __DIR__ . '/../..' . '/database/factories',
             1 => __DIR__ . '/..' . '/laravel/pint/database/factories',
         ),
-        'Cron\\' =>
+        'Cron\\' => 
         array (
             0 => __DIR__ . '/..' . '/dragonmantank/cron-expression/src/Cron',
         ),
-        'Carbon\\Doctrine\\' =>
+        'Carbon\\Doctrine\\' => 
         array (
             0 => __DIR__ . '/..' . '/carbonphp/carbon-doctrine-types/src/Carbon/Doctrine',
         ),
-        'Carbon\\' =>
+        'Carbon\\' => 
         array (
             0 => __DIR__ . '/..' . '/nesbot/carbon/src/Carbon',
         ),
-        'Brick\\Math\\' =>
+        'Brick\\Math\\' => 
         array (
             0 => __DIR__ . '/..' . '/brick/math/src',
         ),
-        'App\\' =>
+        'App\\' => 
         array (
             0 => __DIR__ . '/../..' . '/app',
             1 => __DIR__ . '/..' . '/laravel/pint/app',
@@ -488,63 +488,189 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
     public static $classMap = array (
         'App\\Agents\\AgentOrchestrator' => __DIR__ . '/../..' . '/app/Agents/AgentOrchestrator.php',
         'App\\Agents\\BaseAgent' => __DIR__ . '/../..' . '/app/Agents/BaseAgent.php',
+        'App\\Agents\\Concerns\\HookableTrait' => __DIR__ . '/../..' . '/app/Agents/Concerns/HookableTrait.php',
+        'App\\Agents\\Concerns\\ValidatesOutput' => __DIR__ . '/../..' . '/app/Agents/Concerns/ValidatesOutput.php',
         'App\\Agents\\ContentAgent' => __DIR__ . '/../..' . '/app/Agents/ContentAgent.php',
+        'App\\Agents\\Contracts\\AgentOutputContract' => __DIR__ . '/../..' . '/app/Agents/Contracts/AgentOutputContract.php',
         'App\\Agents\\GrowthAgent' => __DIR__ . '/../..' . '/app/Agents/GrowthAgent.php',
         'App\\Agents\\HiringAgent' => __DIR__ . '/../..' . '/app/Agents/HiringAgent.php',
         'App\\Agents\\KnowledgeAgent' => __DIR__ . '/../..' . '/app/Agents/KnowledgeAgent.php',
         'App\\Agents\\MarketingAgent' => __DIR__ . '/../..' . '/app/Agents/MarketingAgent.php',
         'App\\Agents\\MediaAgent' => __DIR__ . '/../..' . '/app/Agents/MediaAgent.php',
-        'App\\Console\\Commands\\RegisterTelegramWebhookCommand' => __DIR__ . '/../..' . '/app/Console/Commands/RegisterTelegramWebhookCommand.php',
+        'App\\Agents\\StrategicAgent' => __DIR__ . '/../..' . '/app/Agents/StrategicAgent.php',
+        'App\\Console\\Commands\\BackfillMemoryEmbeddingsCommand' => __DIR__ . '/../..' . '/app/Console/Commands/BackfillMemoryEmbeddingsCommand.php',
+        'App\\Console\\Commands\\CleanupOrphanEmbeddingsCommand' => __DIR__ . '/../..' . '/app/Console/Commands/CleanupOrphanEmbeddingsCommand.php',
+        'App\\Console\\Commands\\DedupeKnowledgeCommand' => __DIR__ . '/../..' . '/app/Console/Commands/DedupeKnowledgeCommand.php',
+        'App\\Console\\Commands\\GrokSetupCommand' => __DIR__ . '/../..' . '/app/Console/Commands/GrokSetupCommand.php',
+        'App\\Console\\Commands\\MigrateKnowledgeToRagflow' => __DIR__ . '/../..' . '/app/Console/Commands/MigrateKnowledgeToRagflow.php',
+        'App\\Console\\Commands\\MineFailuresIntoLessonsCommand' => __DIR__ . '/../..' . '/app/Console/Commands/MineFailuresIntoLessonsCommand.php',
+        'App\\Console\\Commands\\PlanWeeklyCalendarCommand' => __DIR__ . '/../..' . '/app/Console/Commands/PlanWeeklyCalendarCommand.php',
+        'App\\Console\\Commands\\PruneAgentMemoriesCommand' => __DIR__ . '/../..' . '/app/Console/Commands/PruneAgentMemoriesCommand.php',
+        'App\\Console\\Commands\\ReclassifySharedKnowledgeCommand' => __DIR__ . '/../..' . '/app/Console/Commands/ReclassifySharedKnowledgeCommand.php',
+        'App\\Console\\Commands\\RenderBrandedVideoCommand' => __DIR__ . '/../..' . '/app/Console/Commands/RenderBrandedVideoCommand.php',
+        'App\\Console\\Commands\\SeedAgentKnowledgeCommand' => __DIR__ . '/../..' . '/app/Console/Commands/SeedAgentKnowledgeCommand.php',
         'App\\Console\\Commands\\SupervisorTickCommand' => __DIR__ . '/../..' . '/app/Console/Commands/SupervisorTickCommand.php',
         'App\\Console\\Commands\\SyncSkillsRegistryCommand' => __DIR__ . '/../..' . '/app/Console/Commands/SyncSkillsRegistryCommand.php',
         'App\\Console\\Kernel' => __DIR__ . '/../..' . '/app/Console/Kernel.php',
+        'App\\Exceptions\\RateLimitException' => __DIR__ . '/../..' . '/app/Exceptions/RateLimitException.php',
+        'App\\Http\\Controllers\\AgentController' => __DIR__ . '/../..' . '/app/Http/Controllers/AgentController.php',
+        'App\\Http\\Controllers\\AgentOsController' => __DIR__ . '/../..' . '/app/Http/Controllers/AgentOsController.php',
+        'App\\Http\\Controllers\\AuthController' => __DIR__ . '/../..' . '/app/Http/Controllers/AuthController.php',
+        'App\\Http\\Controllers\\Controller' => __DIR__ . '/../..' . '/app/Http/Controllers/Controller.php',
+        'App\\Http\\Controllers\\DashboardController' => __DIR__ . '/../..' . '/app/Http/Controllers/DashboardController.php',
+        'App\\Http\\Controllers\\OnboardingController' => __DIR__ . '/../..' . '/app/Http/Controllers/OnboardingController.php',
+        'App\\Http\\Controllers\\PatientCatchmentController' => __DIR__ . '/../..' . '/app/Http/Controllers/PatientCatchmentController.php',
+        'App\\Http\\Controllers\\PipelineActionController' => __DIR__ . '/../..' . '/app/Http/Controllers/PipelineActionController.php',
+        'App\\Http\\Controllers\\SettingsController' => __DIR__ . '/../..' . '/app/Http/Controllers/SettingsController.php',
         'App\\Http\\Controllers\\TelegramController' => __DIR__ . '/../..' . '/app/Http/Controllers/TelegramController.php',
+        'App\\Http\\Middleware\\CheckAgentToken' => __DIR__ . '/../..' . '/app/Http/Middleware/CheckAgentToken.php',
+        'App\\Http\\Middleware\\EnsureOnboarded' => __DIR__ . '/../..' . '/app/Http/Middleware/EnsureOnboarded.php',
+        'App\\Jobs\\AskNextBusinessQuestionJob' => __DIR__ . '/../..' . '/app/Jobs/AskNextBusinessQuestionJob.php',
+        'App\\Jobs\\AssessBusinessProfileJob' => __DIR__ . '/../..' . '/app/Jobs/AssessBusinessProfileJob.php',
+        'App\\Jobs\\AutoReplenishContent' => __DIR__ . '/../..' . '/app/Jobs/AutoReplenishContent.php',
+        'App\\Jobs\\CheckAllSocialAccountHealth' => __DIR__ . '/../..' . '/app/Jobs/CheckAllSocialAccountHealth.php',
+        'App\\Jobs\\DispatchScheduledPosts' => __DIR__ . '/../..' . '/app/Jobs/DispatchScheduledPosts.php',
+        'App\\Jobs\\DistillLessonJob' => __DIR__ . '/../..' . '/app/Jobs/DistillLessonJob.php',
+        'App\\Jobs\\EnrichCalendarEntryJob' => __DIR__ . '/../..' . '/app/Jobs/EnrichCalendarEntryJob.php',
+        'App\\Jobs\\EvaluateSocialAccount' => __DIR__ . '/../..' . '/app/Jobs/EvaluateSocialAccount.php',
+        'App\\Jobs\\ExtractStrategicInsights' => __DIR__ . '/../..' . '/app/Jobs/ExtractStrategicInsights.php',
+        'App\\Jobs\\FetchSocialMetrics' => __DIR__ . '/../..' . '/app/Jobs/FetchSocialMetrics.php',
+        'App\\Jobs\\IngestAiPlatformCapabilities' => __DIR__ . '/../..' . '/app/Jobs/IngestAiPlatformCapabilities.php',
+        'App\\Jobs\\IngestBusinessMediaJob' => __DIR__ . '/../..' . '/app/Jobs/IngestBusinessMediaJob.php',
+        'App\\Jobs\\IngestGitHubRepo' => __DIR__ . '/../..' . '/app/Jobs/IngestGitHubRepo.php',
+        'App\\Jobs\\IngestMcpServerCapabilities' => __DIR__ . '/../..' . '/app/Jobs/IngestMcpServerCapabilities.php',
+        'App\\Jobs\\IngestUrlJob' => __DIR__ . '/../..' . '/app/Jobs/IngestUrlJob.php',
+        'App\\Jobs\\PlanWeeklyCalendarJob' => __DIR__ . '/../..' . '/app/Jobs/PlanWeeklyCalendarJob.php',
+        'App\\Jobs\\PollTikTokPublishStatus' => __DIR__ . '/../..' . '/app/Jobs/PollTikTokPublishStatus.php',
+        'App\\Jobs\\ProcessCampaignRequest' => __DIR__ . '/../..' . '/app/Jobs/ProcessCampaignRequest.php',
+        'App\\Jobs\\ProcessHiringRequest' => __DIR__ . '/../..' . '/app/Jobs/ProcessHiringRequest.php',
         'App\\Jobs\\ProcessMediaAssetJob' => __DIR__ . '/../..' . '/app/Jobs/ProcessMediaAssetJob.php',
+        'App\\Jobs\\ProcessTrends' => __DIR__ . '/../..' . '/app/Jobs/ProcessTrends.php',
         'App\\Jobs\\ProcessWorkflowJob' => __DIR__ . '/../..' . '/app/Jobs/ProcessWorkflowJob.php',
+        'App\\Jobs\\PruneRejectedCandidates' => __DIR__ . '/../..' . '/app/Jobs/PruneRejectedCandidates.php',
+        'App\\Jobs\\RecalculateModelScores' => __DIR__ . '/../..' . '/app/Jobs/RecalculateModelScores.php',
+        'App\\Jobs\\RefreshSocialTokens' => __DIR__ . '/../..' . '/app/Jobs/RefreshSocialTokens.php',
+        'App\\Jobs\\RepurposeContent' => __DIR__ . '/../..' . '/app/Jobs/RepurposeContent.php',
         'App\\Jobs\\RunAgentJob' => __DIR__ . '/../..' . '/app/Jobs/RunAgentJob.php',
+        'App\\Jobs\\ScoreStrategicDecisions' => __DIR__ . '/../..' . '/app/Jobs/ScoreStrategicDecisions.php',
+        'App\\Jobs\\SendCalendarApprovalCardJob' => __DIR__ . '/../..' . '/app/Jobs/SendCalendarApprovalCardJob.php',
+        'App\\Jobs\\TestSocialConnectionJob' => __DIR__ . '/../..' . '/app/Jobs/TestSocialConnectionJob.php',
         'App\\Models\\AgentJob' => __DIR__ . '/../..' . '/app/Models/AgentJob.php',
         'App\\Models\\AgentRun' => __DIR__ . '/../..' . '/app/Models/AgentRun.php',
+        'App\\Models\\AgentStep' => __DIR__ . '/../..' . '/app/Models/AgentStep.php',
+        'App\\Models\\AgentTask' => __DIR__ . '/../..' . '/app/Models/AgentTask.php',
         'App\\Models\\AiRequest' => __DIR__ . '/../..' . '/app/Models/AiRequest.php',
+        'App\\Models\\ApiCredential' => __DIR__ . '/../..' . '/app/Models/ApiCredential.php',
         'App\\Models\\Artifact' => __DIR__ . '/../..' . '/app/Models/Artifact.php',
+        'App\\Models\\Business' => __DIR__ . '/../..' . '/app/Models/Business.php',
+        'App\\Models\\BusinessMediaAsset' => __DIR__ . '/../..' . '/app/Models/BusinessMediaAsset.php',
+        'App\\Models\\BusinessProfile' => __DIR__ . '/../..' . '/app/Models/BusinessProfile.php',
+        'App\\Models\\BusinessQuestion' => __DIR__ . '/../..' . '/app/Models/BusinessQuestion.php',
         'App\\Models\\Campaign' => __DIR__ . '/../..' . '/app/Models/Campaign.php',
         'App\\Models\\Candidate' => __DIR__ . '/../..' . '/app/Models/Candidate.php',
+        'App\\Models\\ContentCalendar' => __DIR__ . '/../..' . '/app/Models/ContentCalendar.php',
         'App\\Models\\ContentItem' => __DIR__ . '/../..' . '/app/Models/ContentItem.php',
+        'App\\Models\\ContentPerformance' => __DIR__ . '/../..' . '/app/Models/ContentPerformance.php',
+        'App\\Models\\ContentVariation' => __DIR__ . '/../..' . '/app/Models/ContentVariation.php',
         'App\\Models\\ContextGraphEdge' => __DIR__ . '/../..' . '/app/Models/ContextGraphEdge.php',
         'App\\Models\\ContextGraphNode' => __DIR__ . '/../..' . '/app/Models/ContextGraphNode.php',
+        'App\\Models\\CustomAiPlatform' => __DIR__ . '/../..' . '/app/Models/CustomAiPlatform.php',
         'App\\Models\\Experiment' => __DIR__ . '/../..' . '/app/Models/Experiment.php',
         'App\\Models\\ExperimentEvent' => __DIR__ . '/../..' . '/app/Models/ExperimentEvent.php',
+        'App\\Models\\GeneratedOutput' => __DIR__ . '/../..' . '/app/Models/GeneratedOutput.php',
+        'App\\Models\\HashtagSet' => __DIR__ . '/../..' . '/app/Models/HashtagSet.php',
         'App\\Models\\JobPosting' => __DIR__ . '/../..' . '/app/Models/JobPosting.php',
         'App\\Models\\KnowledgeBase' => __DIR__ . '/../..' . '/app/Models/KnowledgeBase.php',
+        'App\\Models\\McpServer' => __DIR__ . '/../..' . '/app/Models/McpServer.php',
         'App\\Models\\MediaAsset' => __DIR__ . '/../..' . '/app/Models/MediaAsset.php',
+        'App\\Models\\PatientEnquiry' => __DIR__ . '/../..' . '/app/Models/PatientEnquiry.php',
+        'App\\Models\\Scopes\\BusinessScope' => __DIR__ . '/../..' . '/app/Models/Scopes/BusinessScope.php',
+        'App\\Models\\Scopes\\TenantOrSharedScope' => __DIR__ . '/../..' . '/app/Models/Scopes/TenantOrSharedScope.php',
         'App\\Models\\SkillRegistry' => __DIR__ . '/../..' . '/app/Models/SkillRegistry.php',
+        'App\\Models\\SocialAccount' => __DIR__ . '/../..' . '/app/Models/SocialAccount.php',
         'App\\Models\\SystemEvent' => __DIR__ . '/../..' . '/app/Models/SystemEvent.php',
+        'App\\Models\\User' => __DIR__ . '/../..' . '/app/Models/User.php',
         'App\\Models\\Workflow' => __DIR__ . '/../..' . '/app/Models/Workflow.php',
         'App\\Models\\WorkflowLog' => __DIR__ . '/../..' . '/app/Models/WorkflowLog.php',
         'App\\Models\\WorkflowTask' => __DIR__ . '/../..' . '/app/Models/WorkflowTask.php',
         'App\\Providers\\AppServiceProvider' => __DIR__ . '/../..' . '/app/Providers/AppServiceProvider.php',
+        'App\\Providers\\HorizonServiceProvider' => __DIR__ . '/../..' . '/app/Providers/HorizonServiceProvider.php',
+        'App\\Providers\\SocialCredentialServiceProvider' => __DIR__ . '/../..' . '/app/Providers/SocialCredentialServiceProvider.php',
         'App\\Services\\AI\\AIRouter' => __DIR__ . '/../..' . '/app/Services/AI/AIRouter.php',
+        'App\\Services\\AI\\AiTierService' => __DIR__ . '/../..' . '/app/Services/AI/AiTierService.php',
         'App\\Services\\AI\\AnthropicService' => __DIR__ . '/../..' . '/app/Services/AI/AnthropicService.php',
+        'App\\Services\\AI\\BanditModelSelector' => __DIR__ . '/../..' . '/app/Services/AI/BanditModelSelector.php',
+        'App\\Services\\AI\\CostCalculatorService' => __DIR__ . '/../..' . '/app/Services/AI/CostCalculatorService.php',
+        'App\\Services\\AI\\GeminiService' => __DIR__ . '/../..' . '/app/Services/AI/GeminiService.php',
         'App\\Services\\AI\\OpenAIService' => __DIR__ . '/../..' . '/app/Services/AI/OpenAIService.php',
+        'App\\Services\\AI\\SwarmOrchestratorService' => __DIR__ . '/../..' . '/app/Services/AI/SwarmOrchestratorService.php',
+        'App\\Services\\AiCostTrackerService' => __DIR__ . '/../..' . '/app/Services/AiCostTrackerService.php',
+        'App\\Services\\ApiCredentialService' => __DIR__ . '/../..' . '/app/Services/ApiCredentialService.php',
+        'App\\Services\\BrandBrainService' => __DIR__ . '/../..' . '/app/Services/BrandBrainService.php',
+        'App\\Services\\BudgetAllocator' => __DIR__ . '/../..' . '/app/Services/BudgetAllocator.php',
+        'App\\Services\\BusinessProfileService' => __DIR__ . '/../..' . '/app/Services/BusinessProfileService.php',
+        'App\\Services\\CampaignContextService' => __DIR__ . '/../..' . '/app/Services/CampaignContextService.php',
+        'App\\Services\\Campaign\\CampaignApprovalService' => __DIR__ . '/../..' . '/app/Services/Campaign/CampaignApprovalService.php',
+        'App\\Services\\Campaign\\CampaignPreviewBuilder' => __DIR__ . '/../..' . '/app/Services/Campaign/CampaignPreviewBuilder.php',
+        'App\\Services\\ComplianceFilterService' => __DIR__ . '/../..' . '/app/Services/ComplianceFilterService.php',
+        'App\\Services\\ConversationMemory' => __DIR__ . '/../..' . '/app/Services/ConversationMemory.php',
+        'App\\Services\\Dashboard\\DashboardStatsService' => __DIR__ . '/../..' . '/app/Services/Dashboard/DashboardStatsService.php',
+        'App\\Services\\Geo\\GeocodingService' => __DIR__ . '/../..' . '/app/Services/Geo/GeocodingService.php',
         'App\\Services\\Growth\\ExperimentationEngine' => __DIR__ . '/../..' . '/app/Services/Growth/ExperimentationEngine.php',
+        'App\\Services\\Hiring\\HiringApprovalService' => __DIR__ . '/../..' . '/app/Services/Hiring/HiringApprovalService.php',
+        'App\\Services\\InsightExtractionService' => __DIR__ . '/../..' . '/app/Services/InsightExtractionService.php',
+        'App\\Services\\IterationEngineService' => __DIR__ . '/../..' . '/app/Services/IterationEngineService.php',
         'App\\Services\\Knowledge\\ContextGraphService' => __DIR__ . '/../..' . '/app/Services/Knowledge/ContextGraphService.php',
+        'App\\Services\\Knowledge\\RAGFlowService' => __DIR__ . '/../..' . '/app/Services/Knowledge/RAGFlowService.php',
         'App\\Services\\Knowledge\\VectorStoreService' => __DIR__ . '/../..' . '/app/Services/Knowledge/VectorStoreService.php',
+        'App\\Services\\LessonService' => __DIR__ . '/../..' . '/app/Services/LessonService.php',
+        'App\\Services\\LocalizationService' => __DIR__ . '/../..' . '/app/Services/LocalizationService.php',
         'App\\Services\\Marketing\\CampaignService' => __DIR__ . '/../..' . '/app/Services/Marketing/CampaignService.php',
+        'App\\Services\\Marketing\\DistributionService' => __DIR__ . '/../..' . '/app/Services/Marketing/DistributionService.php',
+        'App\\Services\\Marketing\\PaidAdsDecisionService' => __DIR__ . '/../..' . '/app/Services/Marketing/PaidAdsDecisionService.php',
+        'App\\Services\\Marketing\\PerformanceService' => __DIR__ . '/../..' . '/app/Services/Marketing/PerformanceService.php',
+        'App\\Services\\Marketing\\ProductMarketingContextService' => __DIR__ . '/../..' . '/app/Services/Marketing/ProductMarketingContextService.php',
+        'App\\Services\\McpToolService' => __DIR__ . '/../..' . '/app/Services/McpToolService.php',
         'App\\Services\\Media\\FFmpegService' => __DIR__ . '/../..' . '/app/Services/Media/FFmpegService.php',
         'App\\Services\\Media\\ImageService' => __DIR__ . '/../..' . '/app/Services/Media/ImageService.php',
+        'App\\Services\\Media\\MediaGenerationService' => __DIR__ . '/../..' . '/app/Services/Media/MediaGenerationService.php',
         'App\\Services\\Media\\MediaPipelineService' => __DIR__ . '/../..' . '/app/Services/Media/MediaPipelineService.php',
         'App\\Services\\Media\\OCRService' => __DIR__ . '/../..' . '/app/Services/Media/OCRService.php',
+        'App\\Services\\Memory\\ContextAssembler' => __DIR__ . '/../..' . '/app/Services/Memory/ContextAssembler.php',
+        'App\\Services\\Memory\\MemoryEmbeddingService' => __DIR__ . '/../..' . '/app/Services/Memory/MemoryEmbeddingService.php',
+        'App\\Services\\PromptTemplateService' => __DIR__ . '/../..' . '/app/Services/PromptTemplateService.php',
         'App\\Services\\Security\\ClamAVService' => __DIR__ . '/../..' . '/app/Services/Security/ClamAVService.php',
         'App\\Services\\Security\\PermissionService' => __DIR__ . '/../..' . '/app/Services/Security/PermissionService.php',
         'App\\Services\\Security\\WebhookAuthService' => __DIR__ . '/../..' . '/app/Services/Security/WebhookAuthService.php',
         'App\\Services\\Skills\\SkillExecutorService' => __DIR__ . '/../..' . '/app/Services/Skills/SkillExecutorService.php',
+        'App\\Services\\Social\\Contracts\\SocialPlatformInterface' => __DIR__ . '/../..' . '/app/Services/Social/Contracts/SocialPlatformInterface.php',
+        'App\\Services\\Social\\Platforms\\BlueskyService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/BlueskyService.php',
+        'App\\Services\\Social\\Platforms\\FacebookService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/FacebookService.php',
+        'App\\Services\\Social\\Platforms\\InstagramService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/InstagramService.php',
+        'App\\Services\\Social\\Platforms\\LinkedInService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/LinkedInService.php',
+        'App\\Services\\Social\\Platforms\\MastodonService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/MastodonService.php',
+        'App\\Services\\Social\\Platforms\\ThreadsService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/ThreadsService.php',
+        'App\\Services\\Social\\Platforms\\TikTokService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/TikTokService.php',
+        'App\\Services\\Social\\Platforms\\TwitterService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/TwitterService.php',
+        'App\\Services\\Social\\Platforms\\YouTubeService' => __DIR__ . '/../..' . '/app/Services/Social/Platforms/YouTubeService.php',
+        'App\\Services\\Social\\SocialPlatformService' => __DIR__ . '/../..' . '/app/Services/Social/SocialPlatformService.php',
+        'App\\Services\\StrategicLearningService' => __DIR__ . '/../..' . '/app/Services/StrategicLearningService.php',
         'App\\Services\\Supervisor\\SupervisorService' => __DIR__ . '/../..' . '/app/Services/Supervisor/SupervisorService.php',
         'App\\Services\\Telegram\\CommandHandler' => __DIR__ . '/../..' . '/app/Services/Telegram/CommandHandler.php',
+        'App\\Services\\Telegram\\ConversationalRouter' => __DIR__ . '/../..' . '/app/Services/Telegram/ConversationalRouter.php',
         'App\\Services\\Telegram\\TelegramBotService' => __DIR__ . '/../..' . '/app/Services/Telegram/TelegramBotService.php',
         'App\\Skills\\BackgroundRemoveSkill' => __DIR__ . '/../..' . '/app/Skills/BackgroundRemoveSkill.php',
         'App\\Skills\\CandidateScoreSkill' => __DIR__ . '/../..' . '/app/Skills/CandidateScoreSkill.php',
         'App\\Skills\\ImageEnhanceSkill' => __DIR__ . '/../..' . '/app/Skills/ImageEnhanceSkill.php',
         'App\\Skills\\JobPostPublishSkill' => __DIR__ . '/../..' . '/app/Skills/JobPostPublishSkill.php',
         'App\\Skills\\LlmGenerateTextSkill' => __DIR__ . '/../..' . '/app/Skills/LlmGenerateTextSkill.php',
+        'App\\Skills\\Marketing\\AnalyticsTrackingSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/AnalyticsTrackingSkill.php',
+        'App\\Skills\\Marketing\\ContentStrategySkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/ContentStrategySkill.php',
+        'App\\Skills\\Marketing\\CopywritingSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/CopywritingSkill.php',
+        'App\\Skills\\Marketing\\CreativeContentSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/CreativeContentSkill.php',
+        'App\\Skills\\Marketing\\PageCroSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/PageCroSkill.php',
+        'App\\Skills\\Marketing\\PaidAdsSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/PaidAdsSkill.php',
+        'App\\Skills\\Marketing\\SeoAuditSkill' => __DIR__ . '/../..' . '/app/Skills/Marketing/SeoAuditSkill.php',
         'App\\Skills\\OcrExtractSkill' => __DIR__ . '/../..' . '/app/Skills/OcrExtractSkill.php',
         'App\\Skills\\ResumeParseSkill' => __DIR__ . '/../..' . '/app/Skills/ResumeParseSkill.php',
         'App\\Skills\\SkillInterface' => __DIR__ . '/../..' . '/app/Skills/SkillInterface.php',
@@ -674,7 +800,11 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
         'Cron\\HoursField' => __DIR__ . '/..' . '/dragonmantank/cron-expression/src/Cron/HoursField.php',
         'Cron\\MinutesField' => __DIR__ . '/..' . '/dragonmantank/cron-expression/src/Cron/MinutesField.php',
         'Cron\\MonthField' => __DIR__ . '/..' . '/dragonmantank/cron-expression/src/Cron/MonthField.php',
+        'Database\\Factories\\BusinessFactory' => __DIR__ . '/../..' . '/database/factories/BusinessFactory.php',
+        'Database\\Factories\\UserFactory' => __DIR__ . '/../..' . '/database/factories/UserFactory.php',
+        'Database\\Seeders\\AgentSkillsSeeder' => __DIR__ . '/../..' . '/database/seeders/AgentSkillsSeeder.php',
         'Database\\Seeders\\DatabaseSeeder' => __DIR__ . '/../..' . '/database/seeders/DatabaseSeeder.php',
+        'Database\\Seeders\\DefaultBusinessSeeder' => __DIR__ . '/../..' . '/database/seeders/DefaultBusinessSeeder.php',
         'Database\\Seeders\\SkillsRegistrySeeder' => __DIR__ . '/../..' . '/database/seeders/SkillsRegistrySeeder.php',
         'DateError' => __DIR__ . '/..' . '/symfony/polyfill-php83/Resources/stubs/DateError.php',
         'DateException' => __DIR__ . '/..' . '/symfony/polyfill-php83/Resources/stubs/DateException.php',
@@ -6428,6 +6558,12 @@ class ComposerStaticInitfeaad2dc9e96dad924f9e7a279847da2
         'Termwind\\ValueObjects\\Node' => __DIR__ . '/..' . '/nunomaduro/termwind/src/ValueObjects/Node.php',
         'Termwind\\ValueObjects\\Style' => __DIR__ . '/..' . '/nunomaduro/termwind/src/ValueObjects/Style.php',
         'Termwind\\ValueObjects\\Styles' => __DIR__ . '/..' . '/nunomaduro/termwind/src/ValueObjects/Styles.php',
+        'Tests\\Feature\\DashboardApiTest' => __DIR__ . '/../..' . '/tests/Feature/DashboardApiTest.php',
+        'Tests\\Feature\\SocialCalendarTest' => __DIR__ . '/../..' . '/tests/Feature/SocialCalendarTest.php',
+        'Tests\\Feature\\TelegramWebhookTest' => __DIR__ . '/../..' . '/tests/Feature/TelegramWebhookTest.php',
+        'Tests\\TestCase' => __DIR__ . '/../..' . '/tests/TestCase.php',
+        'Tests\\Unit\\AgentOrchestratorTest' => __DIR__ . '/../..' . '/tests/Unit/AgentOrchestratorTest.php',
+        'Tests\\Unit\\IterationEngineTest' => __DIR__ . '/../..' . '/tests/Unit/IterationEngineTest.php',
         'TheSeer\\Tokenizer\\Exception' => __DIR__ . '/..' . '/theseer/tokenizer/src/Exception.php',
         'TheSeer\\Tokenizer\\NamespaceUri' => __DIR__ . '/..' . '/theseer/tokenizer/src/NamespaceUri.php',
         'TheSeer\\Tokenizer\\NamespaceUriException' => __DIR__ . '/..' . '/theseer/tokenizer/src/NamespaceUriException.php',

@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 /*
 |--------------------------------------------------------------------------
 | Agent System Routes
-| Registered by App\Providers\AgentSystemServiceProvider
+| Loaded by bootstrap/app.php withRouting(then:) under the 'web' middleware group.
 |--------------------------------------------------------------------------
 */
 

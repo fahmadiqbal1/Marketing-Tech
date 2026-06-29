@@ -6,7 +6,6 @@
  * The framework's default providers (AppServiceProvider, etc.) are still loaded.
  */
 return [
-    App\Providers\AgentSystemServiceProvider::class,
     App\Providers\HorizonServiceProvider::class,
     App\Providers\SocialCredentialServiceProvider::class,
 ];

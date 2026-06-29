@@ -112,7 +112,7 @@ return [
                 'minProcesses' => 2,
                 'maxProcesses' => 10,
                 'tries'        => 3,
-                'timeout'      => 660,   // must exceed RunAgentTask::$timeout (600s)
+                'timeout'      => 660,   // must exceed RunAgentJob max step budget (600s)
                 'memory'       => 256,
             ],
             // General work (webhooks, notifications, misc)
