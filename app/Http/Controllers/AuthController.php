@@ -80,10 +80,13 @@ class AuthController extends Controller
             'password'      => 'required|min:8|confirmed',
         ]);
 
+        $trialDays = (int) config('billing.trial_days', 0);
+
         $business = Business::create([
-            'name'      => $validated['business_name'],
-            'slug'      => Str::slug($validated['business_name']) . '-' . Str::random(6),
-            'is_active' => true,
+            'name'          => $validated['business_name'],
+            'slug'          => Str::slug($validated['business_name']) . '-' . Str::random(6),
+            'is_active'     => true,
+            'trial_ends_at' => $trialDays > 0 ? now()->addDays($trialDays) : null,
         ]);
 
         $user = User::create([

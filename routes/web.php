@@ -42,6 +42,15 @@ Route::middleware('auth')->group(function () {
         ->middleware('throttle:6,1')->name('verification.send');
 });
 
+// ── Billing / subscriptions (authenticated; reachable even when trial expired) ─
+Route::middleware('auth')->group(function () {
+    Route::get('/billing',                  [\App\Http\Controllers\BillingController::class, 'pricing'])->name('billing.pricing');
+    Route::get('/billing/checkout/{plan:slug}', [\App\Http\Controllers\BillingController::class, 'checkout'])->name('billing.checkout');
+    Route::get('/billing/success',          [\App\Http\Controllers\BillingController::class, 'success'])->name('billing.success');
+    Route::get('/billing/cancel',           [\App\Http\Controllers\BillingController::class, 'cancel'])->name('billing.cancel');
+    Route::get('/billing/portal',           [\App\Http\Controllers\BillingController::class, 'portal'])->name('billing.portal');
+});
+
 // ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
 Route::middleware('auth')->group(function () {
     Route::get ('/onboarding',          [\App\Http\Controllers\OnboardingController::class, 'show'])->name('onboarding');

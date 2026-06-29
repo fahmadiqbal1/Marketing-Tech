@@ -24,6 +24,11 @@ Route::post('/webhook/telegram/{businessSlug}', [TelegramController::class, 'web
     ->where('businessSlug', '[A-Za-z0-9-]+')
     ->middleware('throttle:200,1');
 
+// Stripe webhook — stateless, signature-verified inside the controller.
+Route::post('/webhook/stripe', [\App\Http\Controllers\BillingController::class, 'webhook'])
+    ->name('stripe.webhook')
+    ->middleware('throttle:200,1');
+
 /*
 |--------------------------------------------------------------------------
 | Protected API — requires Sanctum token

@@ -4,6 +4,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Stripe (native HTTP integration — see App\Services\Billing\StripeService)
+    |--------------------------------------------------------------------------
+    */
+
+    'stripe' => [
+        'key'            => env('STRIPE_KEY'),            // publishable key (pk_…)
+        'secret'         => env('STRIPE_SECRET'),         // secret key (sk_…)
+        'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'), // whsec_…
+        'api_base'       => env('STRIPE_API_BASE', 'https://api.stripe.com/v1'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Social Media Platform Configuration
     |--------------------------------------------------------------------------
     */
