@@ -45,22 +45,27 @@ class SettingsController extends Controller
 
     public function show(): JsonResponse
     {
+        // Read the active runtime configuration via config() rather than env() so the
+        // values shown are accurate even after `php artisan config:cache` (when the
+        // .env file is no longer loaded). This reflects what the app is actually using.
+        $conn = (string) config('database.default');
+
         return response()->json([
-            'APP_URL' => env('APP_URL', ''),
-            'APP_DEBUG' => env('APP_DEBUG', false),
-            'APP_ENV' => env('APP_ENV', 'local'),
+            'APP_URL' => (string) config('app.url', ''),
+            'APP_DEBUG' => (bool) config('app.debug', false),
+            'APP_ENV' => (string) config('app.env', 'local'),
             'OPENAI_API_KEY'      => $this->maskOrEmpty('OPENAI_API_KEY'),
             'ANTHROPIC_API_KEY'   => $this->maskOrEmpty('ANTHROPIC_API_KEY'),
             'GEMINI_API_KEY'      => $this->maskOrEmpty('GEMINI_API_KEY'),
             'ELEVENLABS_API_KEY'  => $this->maskOrEmpty('ELEVENLABS_API_KEY'),
             'REPLICATE_API_TOKEN' => $this->maskOrEmpty('REPLICATE_API_TOKEN'),
-            'DB_CONNECTION'     => env('DB_CONNECTION', 'mysql'),
-            'DB_HOST' => env('DB_HOST', ''),
-            'DB_PORT' => env('DB_PORT', '3306'),
-            'DB_DATABASE' => env('DB_DATABASE', ''),
-            'DB_USERNAME' => env('DB_USERNAME', ''),
-            'QUEUE_CONNECTION' => env('QUEUE_CONNECTION', 'database'),
-            'CACHE_STORE' => env('CACHE_STORE', env('CACHE_DRIVER', 'file')),
+            'DB_CONNECTION'     => $conn,
+            'DB_HOST' => (string) config("database.connections.{$conn}.host", ''),
+            'DB_PORT' => (string) config("database.connections.{$conn}.port", ''),
+            'DB_DATABASE' => (string) config("database.connections.{$conn}.database", ''),
+            'DB_USERNAME' => (string) config("database.connections.{$conn}.username", ''),
+            'QUEUE_CONNECTION' => (string) config('queue.default', 'sync'),
+            'CACHE_STORE' => (string) config('cache.default', 'file'),
         ]);
     }
 

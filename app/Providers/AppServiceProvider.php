@@ -73,15 +73,19 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        // Warn on missing/placeholder required environment variables
+        // Warn on missing/placeholder required configuration.
+        // Read via config() (not env()) so this stays correct after config:cache,
+        // when the .env file is no longer loaded into the request environment.
         if (app()->environment('production', 'staging')) {
+            $defaultDb = config('database.default');
             $required = [
-                'APP_KEY', 'DB_PASSWORD',
+                'APP_KEY'     => config('app.key'),
+                'DB_PASSWORD' => config("database.connections.{$defaultDb}.password"),
             ];
-            foreach ($required as $key) {
-                $val = env($key, '');
+            foreach ($required as $key => $val) {
+                $val = (string) $val;
                 if (empty($val) || str_contains($val, 'CHANGE_ME')) {
-                    Log::critical("Required env var {$key} is missing or placeholder. Platform will not function correctly.");
+                    Log::critical("Required config {$key} is missing or placeholder. Platform will not function correctly.");
                 }
             }
         }

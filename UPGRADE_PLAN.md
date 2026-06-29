@@ -161,7 +161,7 @@ Docker/IaC (#44), static analysis gate (#27).
 ## Execution Tracker  *(update checkboxes as work lands; this is the resume pointer)*
 
 - [x] **U1** Dead-code purge (AgentSystem subtree, RunAgentTask, MemoryService, provider) — routes relocated to bootstrap/app.php; config:cache/route:cache verified; kept CostCalculatorService/Artifact/AgentRun/AgentTask/config(agent_system) which are still live
-- [ ] **U2** Config-cache safety + `config:cache` verify + commit
+- [x] **U2** Config-cache safety — AppServiceProvider boot-check + SettingsController display now use config(); custom-platform key lookup centralized in CustomAiPlatform::resolveApiKey() (DB-first, env last); Ingest + Swarm callers fixed; config:cache/route:cache verified
 - [ ] **U3** Security-headers middleware + commit
 - [ ] **U4** Auth hardening (throttle, verify email, password reset, verified gate) + commit
 - [ ] **U5** Billing core (schema, Stripe service, checkout, webhook, trial) + commit

@@ -31,7 +31,7 @@ class IngestAiPlatformCapabilities implements ShouldQueue
             return;
         }
 
-        $apiKey = env($platform->api_key_env, '');
+        $apiKey = $platform->resolveApiKey();
         if (empty($apiKey)) {
             Log::info('IngestAiPlatformCapabilities: no API key set, skipping', ['platform' => $platform->name]);
             return;

@@ -180,7 +180,7 @@ class SwarmOrchestratorService
             if (! $platform) {
                 return '';
             }
-            $apiKey = env($platform->api_key_env, '');
+            $apiKey = $platform->resolveApiKey();
             $http   = \Illuminate\Support\Facades\Http::timeout(60);
             if ($platform->auth_type === 'bearer') {
                 $http = $http->withToken($apiKey);
@@ -290,7 +290,7 @@ PROMPT;
         // Active custom platforms
         $customs = CustomAiPlatform::where('is_active', true)->get();
         foreach ($customs as $platform) {
-            $apiKey = env($platform->api_key_env, '');
+            $apiKey = $platform->resolveApiKey();
             if (! empty($apiKey)) {
                 $providers['custom:' . $platform->name] = [
                     'type'     => 'custom',
