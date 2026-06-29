@@ -15,6 +15,11 @@ return [
     // Master switch — when false, gating/quotas are not enforced (e.g. self-hosted).
     'enabled' => (bool) env('BILLING_ENABLED', true),
 
+    // Hard-enforce plan limits & feature gates. Default false so enabling billing
+    // on an existing instance never disrupts current tenants until plans are set up.
+    // Set true for a fresh multi-tenant SaaS deployment.
+    'enforce_limits' => (bool) env('BILLING_ENFORCE_LIMITS', false),
+
     // Slug of the always-available fallback plan.
     'free_plan' => 'free',
 

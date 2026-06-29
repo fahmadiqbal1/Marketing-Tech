@@ -27,6 +27,11 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Baseline security headers (CSP, HSTS, X-Frame-Options, …) on every response.
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+
+        // Route middleware aliases.
+        $middleware->alias([
+            'feature' => \App\Http\Middleware\RequiresFeature::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(function (\Illuminate\Validation\ValidationException $e, Request $request) {

@@ -123,6 +123,18 @@ class AiCostTrackerService
             $bid = $this->currentBusinessId();
             $business = $bid ? Business::find($bid) : null;
         }
+
+        // When plan enforcement is active, the subscription plan's AI budget is the
+        // authority — this is how a paid tier translates into a higher spend ceiling.
+        if ($business
+            && config('billing.enabled', true)
+            && config('billing.enforce_limits', false)) {
+            $planCap = $business->planLimit('max_ai_usd_per_month', null);
+            if ($planCap !== null) {
+                return (float) $planCap;
+            }
+        }
+
         return (float) ($business?->settings['ai_monthly_cap_usd'] ?? self::DEFAULT_MONTHLY_CAP_USD);
     }
 
