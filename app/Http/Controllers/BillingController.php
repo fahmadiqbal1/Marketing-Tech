@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Plan;
+use App\Services\Billing\PlanGate;
 use App\Services\Billing\StripeService;
 use App\Services\Billing\SubscriptionService;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,25 @@ class BillingController extends Controller
     public function __construct(
         private readonly StripeService $stripe,
         private readonly SubscriptionService $subscriptions,
+        private readonly PlanGate $gate,
     ) {}
+
+    /** In-dashboard billing page: current plan, usage, manage subscription. */
+    public function settings(Request $request)
+    {
+        $business = $request->user()->business;
+
+        return view('billing.settings', [
+            'business'    => $business,
+            'plan'        => $business?->currentPlan(),
+            'subscription'=> $business?->subscription,
+            'snapshot'    => $business ? $this->gate->snapshot($business) : null,
+            'onTrial'     => (bool) $business?->onTrial(),
+            'trialEndsAt' => $business?->trial_ends_at,
+            'stripeReady' => $this->stripe->isConfigured(),
+            'hasCustomer' => ! empty($business?->stripe_customer_id),
+        ]);
+    }
 
     /** Public-facing pricing / plan-selection page. */
     public function pricing(Request $request)

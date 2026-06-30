@@ -168,6 +168,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureEmail
     Route::get('/content',    [DashboardController::class, 'content']);
     Route::get('/system',     [DashboardController::class, 'system']);
     Route::get('/settings',   [SettingsController::class,  'index']);
+    Route::get('/billing',    [\App\Http\Controllers\BillingController::class, 'settings'])->name('dashboard.billing');
     Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
     Route::get('/knowledge',      [DashboardController::class, 'knowledge']);
     Route::get('/social',         [DashboardController::class, 'social']);
