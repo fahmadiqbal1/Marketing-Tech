@@ -283,7 +283,7 @@ PROMPT;
         if (! empty(config('agents.anthropic.api_key'))) {
             $providers['anthropic'] = [
                 'type'  => 'anthropic',
-                'model' => config('agents.anthropic.default_model', 'claude-opus-4-5'),
+                'model' => config('agents.anthropic.default_model', 'claude-opus-4-8'),
             ];
         }
 

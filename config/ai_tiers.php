@@ -32,11 +32,11 @@ return [
     ],
     'creative' => [
         'provider' => env('AI_TIER_CREATIVE_PROVIDER', 'anthropic'),
-        'model'    => env('AI_TIER_CREATIVE_MODEL', 'claude-opus-4-7'),
+        'model'    => env('AI_TIER_CREATIVE_MODEL', 'claude-opus-4-8'),
     ],
     'vision' => [
         'provider' => env('AI_TIER_VISION_PROVIDER', 'anthropic'),
-        'model'    => env('AI_TIER_VISION_MODEL', 'claude-opus-4-7'),
+        'model'    => env('AI_TIER_VISION_MODEL', 'claude-opus-4-8'),
     ],
 
     // Example: to move everything to Grok, set in .env —

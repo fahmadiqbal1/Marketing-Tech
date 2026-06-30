@@ -21,10 +21,13 @@ class CostCalculatorService
         'text-embedding-3-large'     => [0.13,    0.00],
         'text-embedding-3-small'     => [0.02,    0.00],
         // Anthropic
+        'claude-opus-4-8'            => [5.00,   25.00],
+        'claude-opus-4-7'            => [5.00,   25.00],
+        'claude-opus-4-6'            => [5.00,   25.00],
         'claude-opus-4-5'            => [15.00,  75.00],
-        'claude-opus-4-6'            => [15.00,  75.00],
         'claude-sonnet-4-6'          => [3.00,   15.00],
         'claude-haiku-4-5-20251001'  => [0.25,    1.25],
+        'claude-haiku-4-5'           => [0.25,    1.25],
         // Google Gemini
         'gemini-1.5-flash'           => [0.075,   0.30],
         'gemini-1.5-pro'             => [3.50,   10.50],

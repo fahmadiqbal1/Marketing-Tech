@@ -83,9 +83,10 @@ class AnthropicService
             'messages'    => $messages,
         ];
 
-        // Opus 4.7 (and any future extended-thinking model) rejects `temperature`
-        // with "temperature is deprecated for this model". Auto-omit for those.
-        $modelDisallowsTemperature = str_contains($model, 'opus-4-7');
+        // Opus 4.7+ and Fable-class models reject `temperature`/`top_p`/`top_k`
+        // ("temperature is deprecated for this model" → 400). Auto-omit for those.
+        // (Opus 4.6 / Sonnet 4.6 and earlier still accept temperature.)
+        $modelDisallowsTemperature = (bool) preg_match('/opus-4-[789]|fable|mythos/', $model);
         if ($temperature !== null && ! $modelDisallowsTemperature) {
             $payload['temperature'] = $temperature;
         }
@@ -278,9 +279,9 @@ SYS;
         // Model comes from the 'vision' tier so cost is config-controlled.
         // Must be a Claude model (this method uses Anthropic's vision message
         // format); if the vision tier points elsewhere, fall back to a Claude default.
-        $visionModel = (string) config('ai_tiers.vision.model', 'claude-opus-4-7');
+        $visionModel = (string) config('ai_tiers.vision.model', 'claude-opus-4-8');
         if (! str_starts_with($visionModel, 'claude')) {
-            $visionModel = 'claude-opus-4-7';
+            $visionModel = 'claude-opus-4-8';
         }
 
         return $this->chat(

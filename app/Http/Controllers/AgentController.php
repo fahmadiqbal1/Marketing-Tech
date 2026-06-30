@@ -342,7 +342,7 @@ class AgentController extends Controller
             'default_provider'     => config('agent_system.default_provider', 'openai'),
             'openai_model'         => $this->credentials->retrieve('OPENAI_DEFAULT_MODEL') ?? config('agents.openai.default_model', 'gpt-4o'),
             'gemini_model'         => $this->credentials->retrieve('GEMINI_DEFAULT_MODEL') ?? config('agents.gemini.default_model', 'gemini-2.0-flash'),
-            'anthropic_model'      => $this->credentials->retrieve('ANTHROPIC_DEFAULT_MODEL') ?? config('agents.anthropic.default_model', 'claude-opus-4-5'),
+            'anthropic_model'      => $this->credentials->retrieve('ANTHROPIC_DEFAULT_MODEL') ?? config('agents.anthropic.default_model', 'claude-opus-4-8'),
         ]);
     }
 

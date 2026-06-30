@@ -1200,7 +1200,18 @@ SYS;
             $payload['reply_markup'] = json_encode($replyMarkup);
         }
 
-        return $this->apiCall('sendMessage', $payload);
+        $response = $this->apiCall('sendMessage', $payload);
+
+        // Telegram's legacy Markdown parser rejects the unbalanced */_/[ tokens
+        // that LLMs routinely emit (e.g. **bold**) with a 400 "can't parse
+        // entities" — which silently drops the reply and makes the bot look
+        // broken. Retry once as plain text so the owner ALWAYS gets the message.
+        if ($parseMode !== '' && $this->isParseEntitiesError($response)) {
+            unset($payload['parse_mode']);
+            $response = $this->apiCall('sendMessage', $payload);
+        }
+
+        return $response;
     }
 
     public function editMessage(int $chatId, int $messageId, string $text, array $replyMarkup = []): array
@@ -1216,7 +1227,28 @@ SYS;
             $payload['reply_markup'] = json_encode($replyMarkup);
         }
 
-        return $this->apiCall('editMessageText', $payload);
+        $response = $this->apiCall('editMessageText', $payload);
+
+        if ($this->isParseEntitiesError($response)) {
+            unset($payload['parse_mode']);
+            $response = $this->apiCall('editMessageText', $payload);
+        }
+
+        return $response;
+    }
+
+    /** True when Telegram rejected the message because of a Markdown/HTML parse error. */
+    private function isParseEntitiesError(array $response): bool
+    {
+        if (($response['ok'] ?? false) === true) {
+            return false;
+        }
+        $desc = strtolower((string) ($response['description'] ?? $response['error'] ?? ''));
+
+        return str_contains($desc, "can't parse entities")
+            || str_contains($desc, 'can\'t find end')
+            || str_contains($desc, 'entities')
+            || str_contains($desc, 'parse');
     }
 
     public function sendDocument(int $chatId, string $filePath, string $caption = ''): array
