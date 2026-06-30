@@ -54,6 +54,8 @@
 | 43 | billing | Plan gating is OFF by default: `BILLING_ENFORCE_LIMITS=false` grandfathers existing tenants. Everyone always gets ≥ free plan via `Business::currentPlan()` fallback. Flip enforce_limits true only on a fresh SaaS after Stripe + plans are configured | 2026-06-30 | SaaS U6 |
 | 44 | git | `vendor/` IS committed (deployed artifact, 7785 files) — regenerated composer autoload MUST be committed after deleting classes. `bootstrap/cache/*.php` are now UNTRACKED (regenerated on deploy) — they no longer trip the stop hook | 2026-06-30 | SaaS U1 |
 | 45 | ci | Tests run via `vendor/bin/phpunit` (no collision installed → no `artisan test`). CI test.yml needs `pgvector/pgvector:pg16` + `CREATE EXTENSION vector` before migrate. deploy.yml `needs: test` gates production. Local run blocked: `marketing_user` lacks createdb | 2026-06-30 | SaaS U10 |
+| 46 | telegram | LLM replies contain `**bold**`/unbalanced `* _ [` → Telegram legacy Markdown returns 400 "can't parse entities" and `apiCall`'s retry(3) can't recover a deterministic 400 → reply silently dropped ("abrupt bot"). `sendMessage`/`editMessage` now retry ONCE as plain text on parse error. NEVER remove. | 2026-06-30 | Phase2 |
+| 47 | ai | Opus 4.7+/Fable/Mythos reject `temperature`/`top_p`/`top_k` (400). `AnthropicService` auto-omits via `preg_match('/opus-4-[789]|fable|mythos/')`. Tier defaults: creative/vision=opus-4-8 ($5/$25, cheaper than old $15/$75 opus). Update this regex when newer Opus ships. | 2026-06-30 | Phase2 |
 
 ---
 
@@ -70,6 +72,14 @@
 ---
 
 ## Session Log
+
+### 2026-06-30 — Phase 2: agency platform + smarter AI + Telegram fix (branch claude/saas-launch-readiness)
+Goal: operator runs MANY client businesses from one console + bills monthly; smarter AI; fix abrupt bot. Ran a 3-cycle feature convergence (PHASE2_PLAN.md → top 3 per function) then implemented the cross-area shortlist:
+- **Telegram abrupt-bot FIXED**: `sendMessage`/`editMessage` retry as plain text on a Markdown parse-400 (LLM `**bold**` was silently dropping replies). [Lesson 46]
+- **AI → Claude Opus 4.8**: creative/vision tiers, temp-guard for opus-4-[789]/fable, correct $5/$25 pricing, stale opus-4-5 defaults fixed. [Lesson 47]
+- **Agency**: `AdminController::createTenant` (operator onboards client businesses — business + owner login + plan/trial); agency overview (MTD AI-spend rollup + stat cards); `setBrandVoice` (operator sets per-client brand voice → injected into every content prompt via `BusinessProfileService::contextFor`).
+- B2 (in-chat business switch) deferred — bots are per-tenant; operator manages clients via /admin impersonation.
+Verified: `php artisan optimize` clean, 231 routes, ALL app PHP lints clean, 0 pending migrations, all views compile. Still on branch (not pushed to main → no prod auto-deploy).
 
 ### 2026-06-30 — SaaS launch-readiness: final-10 upgrades (branch claude/saas-launch-readiness)
 Converged a 50-candidate pool (UPGRADE_PLAN.md) → final 10, then implemented all. Took the app from "single-tenant marketing engine" to "launchable multi-tenant SaaS":

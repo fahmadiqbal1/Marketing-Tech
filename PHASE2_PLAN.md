@@ -55,3 +55,18 @@ content recycling, approval SLAs (deferred).
    dashboard path).
 
 Each: implement → lint/boot verify → commit.
+
+---
+
+## Status — ✅ shortlist delivered
+- ✅ **B1** Telegram plain-text fallback (abrupt-bot fix).
+- ✅ **C1** Claude Opus 4.8 across creative/vision tiers + correct pricing + temp-guard.
+- ✅ **A1** Operator creates client businesses from /admin (business + owner + plan/trial).
+- ✅ **A2/D1** Agency overview: month-to-date AI spend rollup + client stat cards.
+- ✅ **C2** Operator-set per-client brand voice → injected into every content prompt.
+- ⏭️ **B2** Telegram in-chat business-switch — DEFERRED: bots are per-tenant (own token);
+  the operator manages any client via /admin impersonation, so an in-chat switch doesn't fit
+  the architecture. Revisit only if a single shared operator bot is introduced.
+
+Verification: `php artisan optimize` builds clean; 231 routes; ALL app PHP lints clean;
+0 pending migrations; all Blade views compile. Tree clean, committed on branch.
