@@ -334,6 +334,12 @@
             <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
             Billing &amp; Plan
         </a>
+        @if (auth()->user()?->isSuperAdmin())
+        <a href="/admin" class="sidebar-link {{ request()->is('admin*') ? 'active' : '' }}">
+            <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            Operator
+        </a>
+        @endif
         <a href="/horizon" target="_blank" class="sidebar-link">
             <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
             Horizon Queue
@@ -401,6 +407,14 @@
 
     {{-- Page content --}}
     <main class="flex-1 px-4 md:px-6 py-6">
+        @if (session()->has('impersonator_id'))
+            <div class="mb-4 bg-amber-500/15 border border-amber-500/40 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                <span class="text-amber-300 text-sm">
+                    You are impersonating <strong>{{ auth()->user()->email }}</strong> as an operator.
+                </span>
+                <a href="{{ route('admin.stop-impersonate') }}" class="text-xs font-medium bg-amber-500 text-slate-900 px-3 py-1.5 rounded-lg hover:bg-amber-400 transition">Stop impersonating</a>
+            </div>
+        @endif
         <div class="page-enter">
             @yield('content')
         </div>

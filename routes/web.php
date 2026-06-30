@@ -49,7 +49,23 @@ Route::middleware('auth')->group(function () {
     Route::get('/billing/success',          [\App\Http\Controllers\BillingController::class, 'success'])->name('billing.success');
     Route::get('/billing/cancel',           [\App\Http\Controllers\BillingController::class, 'cancel'])->name('billing.cancel');
     Route::get('/billing/portal',           [\App\Http\Controllers\BillingController::class, 'portal'])->name('billing.portal');
+
+    // Reachable by an impersonated (non-admin) user to return to the operator.
+    Route::get('/admin/stop-impersonating', [\App\Http\Controllers\AdminController::class, 'stopImpersonate'])->name('admin.stop-impersonate');
 });
+
+// ── Operator admin console (superadmin only) ──────────────────────────────────
+Route::prefix('admin')->name('admin.')
+    ->middleware(['auth', \App\Http\Middleware\IsSuperAdmin::class])
+    ->group(function () {
+        Route::get('/',                              [\App\Http\Controllers\AdminController::class, 'index'])->name('tenants');
+        Route::get('/tenants/{business}',            [\App\Http\Controllers\AdminController::class, 'show'])->name('tenant');
+        Route::post('/tenants/{business}/suspend',   [\App\Http\Controllers\AdminController::class, 'suspend'])->name('suspend');
+        Route::post('/tenants/{business}/restore',   [\App\Http\Controllers\AdminController::class, 'restore'])->name('restore');
+        Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
+        Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
+        Route::post('/tenants/{business}/impersonate', [\App\Http\Controllers\AdminController::class, 'impersonate'])->name('impersonate');
+    });
 
 // ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
 Route::middleware('auth')->group(function () {
@@ -158,7 +174,7 @@ Route::get('/health', function () {
     ], $healthy ? 200 : 503);
 });
 
-Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureEmailVerified::class, \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
+Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiveBusiness::class, \App\Http\Middleware\EnsureEmailVerified::class, \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
     Route::get('/',           [DashboardController::class, 'overview']);
     Route::get('/workflows',  [DashboardController::class, 'workflows']);
     Route::get('/jobs',       [DashboardController::class, 'jobs']);
