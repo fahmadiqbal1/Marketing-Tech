@@ -40,7 +40,9 @@ class Business extends Model
     /** The current (most recent) subscription, if any. */
     public function subscription(): HasOne
     {
-        return $this->hasOne(Subscription::class)->latestOfMany();
+        // Aggregate by created_at — the default latestOfMany() does MAX(id), and
+        // Postgres has no max() for the UUID primary key.
+        return $this->hasOne(Subscription::class)->latestOfMany('created_at');
     }
 
     /** Tenant is in the app-level signup trial (no paid subscription yet). */
