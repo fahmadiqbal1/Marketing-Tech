@@ -235,6 +235,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
             Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
             Route::get('/settings',                    [SettingsController::class,  'show']);
+            Route::get('/integrations',                [SettingsController::class,  'integrations']);
             Route::get('/pipeline',                    [DashboardController::class, 'apiPipeline']);
             Route::get('/knowledge',                   [DashboardController::class, 'apiKnowledge']);
             Route::get('/knowledge/import-status',     [DashboardController::class, 'apiKnowledgeImportStatus']);
@@ -278,6 +279,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
             Route::post('/settings',                            [SettingsController::class,       'update']);
+            Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
 
             // Per-business Telegram bot lifecycle (see TelegramController for tenant scoping).
             Route::get   ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardStatus']);

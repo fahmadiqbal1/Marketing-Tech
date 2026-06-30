@@ -8,4 +8,5 @@
 return [
     App\Providers\HorizonServiceProvider::class,
     App\Providers\SocialCredentialServiceProvider::class,
+    App\Providers\IntegrationCredentialServiceProvider::class,
 ];

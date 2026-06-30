@@ -15,6 +15,16 @@ return [
         'api_base'       => env('STRIPE_API_BASE', 'https://api.stripe.com/v1'),
     ],
 
+    // PingPong (Pakistan-friendly gateway). Credentials are normally set via the
+    // dashboard (DB) and bridged into this config by IntegrationCredentialServiceProvider.
+    'pingpong' => [
+        'merchant_id'    => env('PINGPONG_MERCHANT_ID'),
+        'api_key'        => env('PINGPONG_API_KEY'),
+        'api_secret'     => env('PINGPONG_API_SECRET'),
+        'webhook_secret' => env('PINGPONG_WEBHOOK_SECRET'),
+        'api_base'       => env('PINGPONG_API_BASE', 'https://api.pingpongx.com'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Social Media Platform Configuration

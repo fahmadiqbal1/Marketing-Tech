@@ -31,6 +31,25 @@ class SettingsController extends Controller
         'REPLICATE_API_TOKEN'=> 'replicate',
     ];
 
+    /** Mail (SMTP) settings — managed from the dashboard, stored platform-wide in DB. */
+    private const MAIL_FIELDS = [
+        'MAIL_MAILER', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD',
+        'MAIL_ENCRYPTION', 'MAIL_FROM_ADDRESS', 'MAIL_FROM_NAME',
+    ];
+
+    /** Payment-gateway settings (Stripe / PingPong / manual). */
+    private const PAYMENT_FIELDS = [
+        'BILLING_GATEWAY',
+        'STRIPE_KEY', 'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET',
+        'PINGPONG_MERCHANT_ID', 'PINGPONG_API_KEY', 'PINGPONG_API_SECRET', 'PINGPONG_WEBHOOK_SECRET',
+    ];
+
+    /** Fields masked on read and skipped on save when the value is still a mask. */
+    private const INTEGRATION_SECRETS = [
+        'MAIL_PASSWORD', 'STRIPE_SECRET', 'STRIPE_WEBHOOK_SECRET',
+        'PINGPONG_API_KEY', 'PINGPONG_API_SECRET', 'PINGPONG_WEBHOOK_SECRET',
+    ];
+
     private string $envPath;
 
     public function __construct(private readonly ApiCredentialService $credentials)
@@ -134,6 +153,55 @@ class SettingsController extends Controller
             'saved' => true,
             'warnings' => $warnings,
         ]);
+    }
+
+    /** Current Mail + Payment integration config (secrets masked). */
+    public function integrations(): JsonResponse
+    {
+        $out = [];
+        foreach (array_merge(self::MAIL_FIELDS, self::PAYMENT_FIELDS) as $key) {
+            $val = (string) ($this->credentials->retrieve($key, null) ?? '');
+            $out[$key] = in_array($key, self::INTEGRATION_SECRETS, true) ? $this->mask($val) : $val;
+        }
+        // Sensible defaults for selectors when nothing saved yet.
+        $out['BILLING_GATEWAY'] = $out['BILLING_GATEWAY'] ?: (string) config('billing.gateway', 'manual');
+        $out['MAIL_MAILER']     = $out['MAIL_MAILER'] ?: (string) config('mail.default', 'smtp');
+
+        return response()->json($out);
+    }
+
+    /** Save Mail + Payment integration config (platform-wide, DB-backed). */
+    public function saveIntegrations(Request $request): JsonResponse
+    {
+        $allowed = array_merge(self::MAIL_FIELDS, self::PAYMENT_FIELDS);
+        $data = $request->only($allowed);
+        $warnings = [];
+
+        foreach ($data as $key => $value) {
+            if ($value === null) {
+                continue;
+            }
+            // Don't overwrite a stored secret with its masked placeholder.
+            if (in_array($key, self::INTEGRATION_SECRETS, true) && str_contains((string) $value, '****')) {
+                continue;
+            }
+            try {
+                // businessId = null → platform-wide; IntegrationCredentialServiceProvider
+                // bridges these onto config(mail.*)/config(services.*) at boot.
+                $this->credentials->store('integration', $key, (string) $value, null);
+            } catch (\Throwable $e) {
+                $warnings[] = "Could not save {$key}: {$e->getMessage()}";
+                Log::warning('Integration setting save failed', ['field' => $key, 'error' => $e->getMessage()]);
+            }
+        }
+
+        try {
+            Artisan::call('config:clear');
+        } catch (\Throwable $e) {
+            $warnings[] = 'Saved, but the config cache could not be cleared automatically.';
+        }
+
+        return response()->json(['saved' => true, 'warnings' => $warnings]);
     }
 
     private function maskOrEmpty(string $envKey): string

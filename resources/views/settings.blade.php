@@ -627,6 +627,68 @@
         </div>
     </div>
 
+    {{-- ── Email (SMTP) + Payments ──────────────────────────────────── --}}
+    <div x-data="integrationsPanel()" x-init="load()">
+        <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Email (SMTP)</h2>
+        <div class="stat-card mb-8">
+            <div x-show="msg" :class="ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-orange-500/30 bg-orange-500/10 text-orange-200'" class="mb-3 rounded-lg border px-3 py-2 text-sm" x-text="msg" x-cloak></div>
+            <p class="text-xs text-slate-500 mb-4">Used for password reset and email verification. Stored securely; no .env editing needed.</p>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div>
+                    <label class="text-xs text-slate-400 mb-1 block">Mailer</label>
+                    <select x-model="f.MAIL_MAILER" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                        <option value="smtp">SMTP</option><option value="log">Log (dev)</option>
+                    </select>
+                </div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Host</label><input x-model="f.MAIL_HOST" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="smtp.mailgun.org"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Port</label><input x-model="f.MAIL_PORT" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="587"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Username</label><input x-model="f.MAIL_USERNAME" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Password</label><input type="password" x-model="f.MAIL_PASSWORD" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="••••••••"></div>
+                <div>
+                    <label class="text-xs text-slate-400 mb-1 block">Encryption</label>
+                    <select x-model="f.MAIL_ENCRYPTION" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                        <option value="tls">TLS</option><option value="ssl">SSL</option><option value="">None</option>
+                    </select>
+                </div>
+                <div><label class="text-xs text-slate-400 mb-1 block">From address</label><input x-model="f.MAIL_FROM_ADDRESS" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="no-reply@yourdomain.com"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">From name</label><input x-model="f.MAIL_FROM_NAME" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></div>
+            </div>
+        </div>
+
+        <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Payments</h2>
+        <div class="stat-card mb-8">
+            <div class="mb-4">
+                <label class="text-xs text-slate-400 mb-1 block">Payment gateway</label>
+                <select x-model="f.BILLING_GATEWAY" class="w-full lg:w-1/3 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                    <option value="manual">Manual (collect via PingPong link / bank, then assign plan in Operator)</option>
+                    <option value="pingpong">PingPong</option>
+                    <option value="stripe">Stripe</option>
+                </select>
+            </div>
+
+            <div x-show="f.BILLING_GATEWAY === 'pingpong'" x-cloak class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div><label class="text-xs text-slate-400 mb-1 block">Merchant ID</label><input x-model="f.PINGPONG_MERCHANT_ID" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">API Key</label><input type="password" x-model="f.PINGPONG_API_KEY" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="••••••••"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">API Secret</label><input type="password" x-model="f.PINGPONG_API_SECRET" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="••••••••"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Webhook Secret</label><input type="password" x-model="f.PINGPONG_WEBHOOK_SECRET" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="••••••••"></div>
+            </div>
+
+            <div x-show="f.BILLING_GATEWAY === 'stripe'" x-cloak class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div><label class="text-xs text-slate-400 mb-1 block">Publishable Key</label><input x-model="f.STRIPE_KEY" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="pk_live_…"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Secret Key</label><input type="password" x-model="f.STRIPE_SECRET" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="sk_live_…"></div>
+                <div><label class="text-xs text-slate-400 mb-1 block">Webhook Secret</label><input type="password" x-model="f.STRIPE_WEBHOOK_SECRET" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" placeholder="whsec_…"></div>
+            </div>
+
+            <p x-show="f.BILLING_GATEWAY === 'manual'" x-cloak class="text-xs text-slate-500">Manual mode: collect payment via your PingPong link or bank transfer, then assign the client's plan from <span class="text-violet-400">Operator → client → Grant plan</span>. No API keys needed.</p>
+
+            <div class="mt-5">
+                <button @click="save()" :disabled="saving" class="bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-sm font-medium px-5 py-2 rounded-lg">
+                    <span x-show="!saving">Save email &amp; payment settings</span><span x-show="saving" x-cloak>Saving…</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     {{-- ── System / Application Settings ──────────────────────────── --}}
     <h2 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-4">Application Settings</h2>
     <div class="stat-card mb-8">
@@ -669,6 +731,28 @@
 
 @section('scripts')
 <script>
+function integrationsPanel() {
+    return {
+        f: { MAIL_MAILER: 'smtp', MAIL_ENCRYPTION: 'tls', BILLING_GATEWAY: 'manual' },
+        saving: false, msg: '', ok: false,
+        async load() {
+            try { this.f = Object.assign(this.f, await apiGet('/dashboard/api/integrations')); }
+            catch (e) { /* leave defaults */ }
+        },
+        async save() {
+            this.saving = true; this.msg = '';
+            try {
+                const r = await apiPost('/dashboard/api/integrations', this.f);
+                this.ok = !!(r && r.saved);
+                this.msg = this.ok ? 'Saved. Email & payment settings are live.' : 'Could not save.';
+                if (r && r.warnings && r.warnings.length) { this.ok = false; this.msg = r.warnings.join(' '); }
+                await this.load(); // refresh masks
+            } catch (e) { this.ok = false; this.msg = 'Save failed: ' + (e?.message || e); }
+            finally { this.saving = false; }
+        },
+    };
+}
+
 function settingsApp() {
     return {
         config: { openai_configured: false, anthropic_configured: false, gemini_configured: false, elevenlabs_configured: false, replicate_configured: false },

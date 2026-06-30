@@ -15,6 +15,11 @@ return [
     // Master switch — when false, gating/quotas are not enforced (e.g. self-hosted).
     'enabled' => (bool) env('BILLING_ENABLED', true),
 
+    // Active payment gateway: 'stripe' | 'pingpong' | 'manual'.
+    // 'manual' = operator collects payment out-of-band (e.g. PingPong link/bank)
+    // then assigns the plan from /admin. Settable from the dashboard.
+    'gateway' => env('BILLING_GATEWAY', 'manual'),
+
     // Hard-enforce plan limits & feature gates. Default false so enabling billing
     // on an existing instance never disrupts current tenants until plans are set up.
     // Set true for a fresh multi-tenant SaaS deployment.
