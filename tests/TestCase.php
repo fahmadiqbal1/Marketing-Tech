@@ -36,47 +36,45 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * Convenience wrapper: GET a dashboard route with Basic Auth pre-applied.
+     * Lazily create one Business + admin User per test and authenticate as them
+     * (session auth). The dashboard moved from Basic Auth to session `auth`
+     * middleware, so dashboard requests must be authenticated this way. Reusing
+     * a single user per test keeps tenant-scoped data consistent across calls.
      */
+    protected ?User $dashboardUser = null;
+
+    protected function dashboardUser(): User
+    {
+        if ($this->dashboardUser === null) {
+            $business = Business::factory()->create();
+            $this->dashboardUser = User::factory()->create(['business_id' => $business->id]);
+        }
+
+        return $this->dashboardUser;
+    }
+
+    /** Convenience wrapper: GET a dashboard route as an authenticated business user. */
     protected function dashboardGet(string $uri, array $headers = [])
     {
-        return $this->withHeaders(array_merge(
-            ['Authorization' => $this->dashboardAuthHeader()],
-            $headers,
-        ))->getJson($uri);
+        return $this->actingAs($this->dashboardUser())->withHeaders($headers)->getJson($uri);
     }
 
-    /**
-     * Convenience wrapper: POST a dashboard route with Basic Auth pre-applied.
-     */
+    /** Convenience wrapper: POST a dashboard route as an authenticated business user. */
     protected function dashboardPost(string $uri, array $data = [], array $headers = [])
     {
-        return $this->withHeaders(array_merge(
-            ['Authorization' => $this->dashboardAuthHeader()],
-            $headers,
-        ))->postJson($uri, $data);
+        return $this->actingAs($this->dashboardUser())->withHeaders($headers)->postJson($uri, $data);
     }
 
-    /**
-     * Convenience wrapper: PUT a dashboard route with Basic Auth pre-applied.
-     */
+    /** Convenience wrapper: PUT a dashboard route as an authenticated business user. */
     protected function dashboardPut(string $uri, array $data = [], array $headers = [])
     {
-        return $this->withHeaders(array_merge(
-            ['Authorization' => $this->dashboardAuthHeader()],
-            $headers,
-        ))->putJson($uri, $data);
+        return $this->actingAs($this->dashboardUser())->withHeaders($headers)->putJson($uri, $data);
     }
 
-    /**
-     * Convenience wrapper: DELETE a dashboard route with Basic Auth pre-applied.
-     */
+    /** Convenience wrapper: DELETE a dashboard route as an authenticated business user. */
     protected function dashboardDelete(string $uri, array $headers = [])
     {
-        return $this->withHeaders(array_merge(
-            ['Authorization' => $this->dashboardAuthHeader()],
-            $headers,
-        ))->deleteJson($uri);
+        return $this->actingAs($this->dashboardUser())->withHeaders($headers)->deleteJson($uri);
     }
 
     /**
