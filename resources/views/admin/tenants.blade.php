@@ -12,14 +12,58 @@
         <div class="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-red-400 text-sm">{{ session('error') }}</div>
     @endif
 
-    {{-- Stat cards --}}
-    <div class="grid gap-4 sm:grid-cols-4">
-        @foreach ([['Total tenants', $stats['total']], ['Active', $stats['active']], ['Suspended', $stats['suspended']], ['Subscribed', $stats['subscribed']]] as [$label, $value])
+    {{-- Stat cards (agency overview) --}}
+    <div class="grid gap-4 sm:grid-cols-5">
+        @foreach ([['Total clients', $stats['total']], ['Active', $stats['active']], ['Suspended', $stats['suspended']], ['Subscribed', $stats['subscribed']], ['AI spend (MTD)', '$' . number_format($stats['ai_spend_mtd'], 2)]] as [$label, $value])
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
                 <p class="text-xs text-slate-500 uppercase tracking-wider">{{ $label }}</p>
                 <p class="text-2xl font-bold text-white mt-1">{{ $value }}</p>
             </div>
         @endforeach
+    </div>
+
+    {{-- Add client business (agency onboarding) --}}
+    <div x-data="{ open: false }" class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <div class="flex items-center justify-between">
+            <div>
+                <h2 class="text-sm font-semibold text-white">Add a client business</h2>
+                <p class="text-xs text-slate-500">Onboard a new client and start managing their marketing.</p>
+            </div>
+            <button @click="open = !open" class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">
+                <span x-show="!open">+ New client</span><span x-show="open" x-cloak>Close</span>
+            </button>
+        </div>
+        <form x-show="open" x-cloak method="POST" action="{{ route('admin.tenant.create') }}" class="mt-4 grid gap-3 sm:grid-cols-2">
+            @csrf
+            <div class="sm:col-span-2">
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Business name *</label>
+                <input type="text" name="business_name" required class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Owner email (optional login)</label>
+                <input type="email" name="owner_email" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Owner name</label>
+                <input type="text" name="owner_name" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Owner password (optional)</label>
+                <input type="text" name="owner_password" placeholder="auto-generated if blank" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Starting plan</label>
+                <select name="plan" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                    <option value="">Trial only</option>
+                    @foreach ($plans as $p)
+                        <option value="{{ $p->slug }}">{{ $p->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="sm:col-span-2">
+                <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2.5 rounded-xl">Create client</button>
+            </div>
+        </form>
     </div>
 
     {{-- Search --}}

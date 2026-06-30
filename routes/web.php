@@ -66,6 +66,7 @@ Route::prefix('admin')->name('admin.')
     ->middleware(['auth', \App\Http\Middleware\IsSuperAdmin::class])
     ->group(function () {
         Route::get('/',                              [\App\Http\Controllers\AdminController::class, 'index'])->name('tenants');
+        Route::post('/tenants',                      [\App\Http\Controllers\AdminController::class, 'createTenant'])->name('tenant.create');
         Route::get('/tenants/{business}',            [\App\Http\Controllers\AdminController::class, 'show'])->name('tenant');
         Route::post('/tenants/{business}/suspend',   [\App\Http\Controllers\AdminController::class, 'suspend'])->name('suspend');
         Route::post('/tenants/{business}/restore',   [\App\Http\Controllers\AdminController::class, 'restore'])->name('restore');

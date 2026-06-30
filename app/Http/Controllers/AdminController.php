@@ -6,13 +6,68 @@ use App\Models\Business;
 use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\SystemEvent;
+use App\Models\User;
 use App\Services\Billing\PlanGate;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class AdminController extends Controller
 {
     public function __construct(private readonly PlanGate $gate) {}
+
+    /**
+     * Operator onboards a new client business (the agency flow — no self-serve
+     * signup required). Optionally creates an owner login and assigns a plan.
+     */
+    public function createTenant(Request $request)
+    {
+        $validated = $request->validate([
+            'business_name' => 'required|string|max:255',
+            'owner_email'   => 'nullable|email|unique:users,email',
+            'owner_name'    => 'nullable|string|max:255',
+            'owner_password'=> 'nullable|string|min:8',
+            'plan'          => 'nullable|string|exists:plans,slug',
+            'trial_days'    => 'nullable|integer|min:0|max:365',
+        ]);
+
+        $trialDays = $validated['trial_days'] ?? (int) config('billing.trial_days', 14);
+
+        $business = Business::create([
+            'name'          => $validated['business_name'],
+            'slug'          => Str::slug($validated['business_name']) . '-' . Str::upper(Str::random(6)),
+            'is_active'     => true,
+            'trial_ends_at' => $trialDays > 0 ? now()->addDays($trialDays) : null,
+        ]);
+
+        // Optional owner login so the client can access their own dashboard.
+        if (! empty($validated['owner_email'])) {
+            User::create([
+                'name'        => $validated['owner_name'] ?: $validated['business_name'] . ' Owner',
+                'email'       => $validated['owner_email'],
+                'password'    => $validated['owner_password'] ?: Str::random(16),
+                'business_id' => $business->id,
+                'role'        => 'admin',
+            ]);
+        }
+
+        // Optional starting plan (complimentary, non-Stripe).
+        if (! empty($validated['plan'])) {
+            $plan = Plan::where('slug', $validated['plan'])->first();
+            if ($plan && ! $plan->isFree()) {
+                Subscription::updateOrCreate(
+                    ['business_id' => $business->id, 'stripe_subscription_id' => null],
+                    ['plan_id' => $plan->id, 'status' => 'active', 'current_period_end' => now()->addYear()],
+                );
+            }
+        }
+
+        $this->audit('admin.tenant.created', "Created client {$business->name}", $business);
+
+        return redirect()->route('admin.tenant', $business->id)
+            ->with('status', "Client \"{$business->name}\" created. Manage their marketing below.");
+    }
 
     /** Tenant directory with subscription + status at a glance. */
     public function index(Request $request)
@@ -30,11 +85,14 @@ class AdminController extends Controller
         return view('admin.tenants', [
             'businesses' => $businesses,
             'search'     => $search,
+            'plans'      => Plan::active()->get(),
             'stats'      => [
-                'total'      => Business::count(),
-                'active'     => Business::where('is_active', true)->count(),
-                'suspended'  => Business::where('is_active', false)->count(),
-                'subscribed' => Subscription::whereIn('status', ['active', 'trialing'])->distinct('business_id')->count('business_id'),
+                'total'        => Business::count(),
+                'active'       => Business::where('is_active', true)->count(),
+                'suspended'    => Business::where('is_active', false)->count(),
+                'subscribed'   => Subscription::whereIn('status', ['active', 'trialing'])->distinct('business_id')->count('business_id'),
+                'ai_spend_mtd' => round((float) \Illuminate\Support\Facades\DB::table('ai_usage')
+                    ->where('created_at', '>=', now()->startOfMonth())->sum('cost_usd'), 2),
             ],
         ]);
     }
