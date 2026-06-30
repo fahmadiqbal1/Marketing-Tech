@@ -12,11 +12,13 @@ class BusinessFactory extends Factory
 
     public function definition(): array
     {
-        $name = $this->faker->company();
+        // Faker is intentionally not a dependency of this project — keep factories
+        // dependency-free with native helpers.
+        $name = 'Test Business ' . Str::upper(Str::random(5));
 
         return [
             'name'      => $name,
-            'slug'      => Str::slug($name) . '-' . Str::random(4),
+            'slug'      => Str::slug($name) . '-' . Str::upper(Str::random(4)),
             'settings'  => [],
             'is_active' => true,
         ];
