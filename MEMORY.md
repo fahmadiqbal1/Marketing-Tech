@@ -50,6 +50,10 @@
 | 39 | content | EnrichCalendarEntryJob runs a conservative self-critique (standard tier, revises only on genuine issues, re-runs compliance) + injects recently-rejected drafts ("do not repeat"). This is the public-copy quality gate before approval | 2026-05-28 | P2 |
 | 40 | aeo | DOCTRINE: when Google shows an AI Overview, YouTube Shorts/videos are included in the answer — text/image posts on IG/FB/X/LinkedIn are NOT. So for AEO (Answer Engine Optimization) / search visibility, YouTube is the only social format with direct AI-Overview inclusion. Always lead with a YouTube Short when the goal is discoverability; repurpose to other platforms after. Doctrine is stored 3 ways: knowledge_base (cat=brand/marketing/content), memory_embeddings (importance 0.95), ReasoningBank lesson (FTS via LessonService::recallBlock). Live as of 2026-06-01 | 2026-06-01 | Doctrine |
 | 41 | tooling | SeedAgentKnowledgeCommand entry tuples now accept optional 3rd/4th elements [importance, is_doctrine]. Doctrines (is_doctrine=true) auto-create a knowledge_base row + a ReasoningBank lesson + immediate vector embedding — so future strategic findings land in all 3 retrieval paths in one pass. Pattern for capturing important user-supplied findings going forward. | 2026-06-01 | Tooling |
+| 42 | config | NEVER read app config via `env()` outside `config/` — returns null after `php artisan config:cache`. Custom-AI-platform keys go through `CustomAiPlatform::resolveApiKey()` (DB-first). SettingsController display + AppServiceProvider boot-check use `config()` | 2026-06-30 | SaaS U2 |
+| 43 | billing | Plan gating is OFF by default: `BILLING_ENFORCE_LIMITS=false` grandfathers existing tenants. Everyone always gets ≥ free plan via `Business::currentPlan()` fallback. Flip enforce_limits true only on a fresh SaaS after Stripe + plans are configured | 2026-06-30 | SaaS U6 |
+| 44 | git | `vendor/` IS committed (deployed artifact, 7785 files) — regenerated composer autoload MUST be committed after deleting classes. `bootstrap/cache/*.php` are now UNTRACKED (regenerated on deploy) — they no longer trip the stop hook | 2026-06-30 | SaaS U1 |
+| 45 | ci | Tests run via `vendor/bin/phpunit` (no collision installed → no `artisan test`). CI test.yml needs `pgvector/pgvector:pg16` + `CREATE EXTENSION vector` before migrate. deploy.yml `needs: test` gates production. Local run blocked: `marketing_user` lacks createdb | 2026-06-30 | SaaS U10 |
 
 ---
 
@@ -66,6 +70,20 @@
 ---
 
 ## Session Log
+
+### 2026-06-30 — SaaS launch-readiness: final-10 upgrades (branch claude/saas-launch-readiness)
+Converged a 50-candidate pool (UPGRADE_PLAN.md) → final 10, then implemented all. Took the app from "single-tenant marketing engine" to "launchable multi-tenant SaaS":
+- **U1** purged dead `app/AgentSystem/` subtree + relocated live `/agent` routes to `bootstrap/app.php`.
+- **U2** config:cache safety — removed fragile dynamic `env()`; `CustomAiPlatform::resolveApiKey()`.
+- **U3** global `SecurityHeaders` middleware (CSP/HSTS/X-Frame/etc., `config/security.php`).
+- **U4** auth hardening — login lockout, password reset, email verification (gated), throttles.
+- **U5** native Stripe billing — `plans`/`subscriptions`, StripeService, SubscriptionService, BillingController, webhook, PlanSeeder, signup trial.
+- **U6** PlanGate (limits/feature flags/usage), AI cap tied to plan, `feature:` middleware.
+- **U7** in-dashboard `/dashboard/billing` page + pricing page + sidebar link.
+- **U8** operator console `/admin` (suspend/impersonate/comp-plan, audited), `user:make-admin`.
+- **U9** GDPR export + password-confirmed account deletion; legal pages existed.
+- **U10** reusable CI test.yml (pgvector + redis), deploy `needs: test`, 14 critical-path tests, `Queue::failing` → SystemEvent.
+Routes 200→229. All migrations applied, `php artisan optimize` builds clean. NOT pushed to main (auto-deploys prod) — left on branch for review/merge.
 
 ### 2026-06-01 — Agent OS + Catchment Map + AEO/YouTube doctrine
 - **Agent OS** (`/dashboard/agent-os`): mission-control surface with kernel status bar, processes (`htop`-style), kernel modules (Scheduler/Memory/Storage/Tools/Context/Policy with Chart.js cache panel), capability sheets, dmesg-style syscall stream, onboarding boot panel, and a semantic terminal (AnthropicService tool-use over live data). New nav tab at top of Operations. Horizon untouched.

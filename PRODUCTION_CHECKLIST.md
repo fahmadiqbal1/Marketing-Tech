@@ -26,6 +26,32 @@
 - [ ] `TELEGRAM_ADMIN_CHAT_ID`
 - [ ] `DASHBOARD_PASSWORD` — Basic Auth password (not default)
 
+## Billing & SaaS (Stripe)
+
+- [ ] `STRIPE_KEY`, `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET` set (live keys)
+- [ ] Stripe products/prices created; `STRIPE_PRICE_STARTER/PRO/AGENCY` set
+- [ ] `php artisan db:seed --class=PlanSeeder --force` (idempotent plan catalogue)
+- [ ] Stripe webhook endpoint registered → `APP_URL/api/webhook/stripe`
+      (events: checkout.session.completed, customer.subscription.*, invoice.payment_failed)
+- [ ] `BILLING_ENABLED=true`; `BILLING_ENFORCE_LIMITS` — true for a fresh SaaS,
+      false to grandfather existing tenants until plans are assigned
+- [ ] `BILLING_TRIAL_DAYS` set (signup trial length)
+- [ ] First operator promoted: `php artisan user:make-admin you@domain.com` → `/admin`
+
+## Auth & Email
+
+- [ ] `MAIL_*` configured (SMTP) — required for password reset + email verification
+- [ ] `AUTH_REQUIRE_EMAIL_VERIFICATION` deliberately set (true only with a working mailer)
+- [ ] Login throttle verified (lockout after repeated failures)
+
+## Security Headers (app-level, config/security.php)
+
+- [ ] `GET /login` response carries `Content-Security-Policy`, `X-Frame-Options`,
+      `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`
+- [ ] `Strict-Transport-Security` present over HTTPS
+- [ ] CSP renders the dashboard correctly (Alpine/Chart.js work) — flip
+      `SECURITY_CSP_REPORT_ONLY=true` first if tightening the policy
+
 ## Database
 
 - [ ] `php artisan migrate --force` (run against production DB)
