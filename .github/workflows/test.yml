@@ -1,0 +1,73 @@
+name: Tests
+
+on:
+  push:
+    branches-ignore:
+      - main          # main is covered by the gated test job in deploy.yml
+  pull_request:
+  workflow_call:       # invoked by deploy.yml to gate production deploys
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHPUnit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: admin
+          POSTGRES_DB: marketing_tech_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Override phpunit.xml's docker hostnames with the mapped service ports.
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: marketing_tech_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: admin
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_pgsql, pgsql, bcmath, intl
+          coverage: none
+
+      - name: Enable Postgres extensions
+        run: |
+          PGPASSWORD=admin psql -h 127.0.0.1 -U postgres -d marketing_tech_test \
+            -c "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run test suite
+        run: vendor/bin/phpunit --colors=never

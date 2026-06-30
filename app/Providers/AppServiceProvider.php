@@ -102,5 +102,22 @@ class AppServiceProvider extends ServiceProvider
                 @mkdir($directory, 0755, true);
             }
         }
+
+        // Observability: surface every failed queue job as a critical SystemEvent
+        // so operators see it on the dashboard's System Events page (and it can be
+        // alerted on), instead of it dying silently in failed_jobs.
+        \Illuminate\Support\Facades\Queue::failing(function (\Illuminate\Queue\Events\JobFailed $event) {
+            \App\Models\SystemEvent::emit(
+                type: 'queue.job_failed',
+                message: $event->job->resolveName() . ' failed: ' . \Illuminate\Support\Str::limit($event->exception->getMessage(), 240),
+                severity: 'critical',
+                source: 'queue',
+                payload: [
+                    'connection' => $event->connectionName,
+                    'queue'      => $event->job->getQueue(),
+                    'exception'  => get_class($event->exception),
+                ],
+            );
+        });
     }
 }
