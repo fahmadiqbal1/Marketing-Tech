@@ -77,6 +77,12 @@
 
 ## Session Log
 
+### 2026-06-30 — Hiring made real + dashboard declutter (branch claude/hiring-and-declutter → main, deployed)
+- **Hiring was cosmetic/broken**: `HiringAgent::toolCreateJobPost` logged "published to LinkedIn/Rozee/Indeed" but made NO API call (just stored a row) — removed the false claim. `DashboardController::apiCandidateApply` called PRIVATE agent methods (`$agent->toolParseCV`) → fatal; it never worked. Superseded.
+- **Real intake shipped**: public per-tenant careers site `/careers/{slug}` + `/careers/{slug}/{job}` (apply: paste text OR .txt/.docx upload — native extract, PDF→paste); `CareersController`; applicants scoped to the business; `ScreenCandidateJob` (best-effort AI fit-score → "screening"); inbound-email webhook `/api/webhook/inbound-email/{slug}` (Mailgun/Postmark/SendGrid). Unified `/dashboard/hiring` (post jobs + pipeline + shareable careers link).
+- **Declutter**: sidebar regrouped → Overview · Marketing · Hiring · Operations · Advanced · Account; Candidates folded into Hiring; Intelligence + Agent OS under Advanced; Intelligence shows a "dormant — enable via STRATEGIC_LAYER_ENABLED/BANDIT_MODEL_SELECTION" banner.
+- Verified live: careers page 200 on prod. **LinkedIn job DISTRIBUTION still not built** (needs real LinkedIn Jobs API) — "share your careers link" is the honest path.
+
 ### 2026-06-30 — Phase 2: agency platform + smarter AI + Telegram fix (branch claude/saas-launch-readiness)
 Goal: operator runs MANY client businesses from one console + bills monthly; smarter AI; fix abrupt bot. Ran a 3-cycle feature convergence (PHASE2_PLAN.md → top 3 per function) then implemented the cross-area shortlist:
 - **Telegram abrupt-bot FIXED**: `sendMessage`/`editMessage` retry as plain text on a Markdown parse-400 (LLM `**bold**` was silently dropping replies). [Lesson 46]
