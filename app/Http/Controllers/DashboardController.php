@@ -2226,7 +2226,11 @@ class DashboardController extends Controller
 
     public function intelligence(): \Illuminate\View\View
     {
-        return view('intelligence');
+        return view('intelligence', [
+            'layerEnabled'  => (bool) config('agents.strategic_layer_enabled', false),
+            'banditEnabled' => (bool) config('agents.bandit_model_selection', false),
+            'strategicMode' => (string) config('agents.strategic_mode', 'shadow'),
+        ]);
     }
 
     public function apiIntelligenceStats(): JsonResponse

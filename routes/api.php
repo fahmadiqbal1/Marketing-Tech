@@ -29,6 +29,13 @@ Route::post('/webhook/stripe', [\App\Http\Controllers\BillingController::class, 
     ->name('stripe.webhook')
     ->middleware('throttle:200,1');
 
+// Inbound-email → candidate. Point your mail provider's inbound route (Mailgun
+// Routes, Postmark inbound, SendGrid Inbound Parse) at this per-tenant URL.
+Route::post('/webhook/inbound-email/{businessSlug}', [\App\Http\Controllers\CareersController::class, 'inboundEmail'])
+    ->where('businessSlug', '[A-Za-z0-9-]+')
+    ->middleware('throttle:120,1')
+    ->name('careers.inbound-email');
+
 /*
 |--------------------------------------------------------------------------
 | Protected API — requires Sanctum token

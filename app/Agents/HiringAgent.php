@@ -418,19 +418,21 @@ PROMPT;
                 'status'          => 'active',
                 'agent_run_id'    => $job->id,
                 'metadata'        => [
-                    'platforms' => ['rozee.pk', 'indeed.pk', 'linkedin'],
-                    'auto_published' => true,
+                    // Not auto-distributed to external boards — that requires real
+                    // platform API integrations. The posting is created and made
+                    // available on the public careers page for sharing.
+                    'distribution' => 'careers_page',
                 ],
             ]);
 
             \App\Models\SystemEvent::emit(
                 'job_posting_created',
-                "Job posting '{$posting->title}' created and published to platforms",
+                "Job posting '{$posting->title}' created and published to the careers page",
                 'info',
                 'hiring_agent',
                 $posting->id,
                 'JobPosting',
-                ['platforms' => ['rozee.pk', 'indeed.pk', 'linkedin']]
+                ['distribution' => 'careers_page']
             );
 
             return $this->toolResult(true, [

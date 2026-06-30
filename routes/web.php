@@ -18,6 +18,12 @@ Route::get('/', fn() => redirect('/dashboard'));
 Route::view('/privacy', 'legal.privacy')->name('legal.privacy');
 Route::view('/terms',   'legal.terms')->name('legal.terms');
 
+// ── Public careers pages (per-tenant; no auth) ─────────────────────────────
+Route::get ('/careers/{businessSlug}',               [\App\Http\Controllers\CareersController::class, 'index'])->name('careers.index');
+Route::get ('/careers/{businessSlug}/{job}',         [\App\Http\Controllers\CareersController::class, 'show'])->name('careers.show');
+Route::post('/careers/{businessSlug}/{job}/apply',   [\App\Http\Controllers\CareersController::class, 'apply'])
+    ->middleware('throttle:10,1')->name('careers.apply');
+
 // ── Authentication routes ─────────────────────────────────────────────────────
 Route::get('/login',    [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login',   [AuthController::class, 'login'])->middleware('throttle:20,1');
@@ -190,6 +196,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/campaigns',          [DashboardController::class, 'campaigns']);
     Route::get('/campaigns/{id}',     [DashboardController::class, 'campaignDetail']);
     Route::get('/candidates', [DashboardController::class, 'candidates']);
+    Route::get('/hiring',     [\App\Http\Controllers\HiringController::class, 'index'])->name('dashboard.hiring');
     Route::get('/content',    [DashboardController::class, 'content']);
     Route::get('/system',     [DashboardController::class, 'system']);
     Route::get('/settings',   [SettingsController::class,  'index']);
@@ -327,6 +334,10 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             // Hiring: candidate resume intake + stage updates
             Route::post('/candidates/apply', [DashboardController::class, 'apiCandidateApply']);
             Route::patch('/candidates/{id}', [DashboardController::class, 'apiPatchCandidate']);
+            // Hiring: job-posting management
+            Route::get  ('/job-postings',        [\App\Http\Controllers\HiringController::class, 'apiJobPostings']);
+            Route::post ('/job-postings',        [\App\Http\Controllers\HiringController::class, 'apiCreateJob']);
+            Route::patch('/job-postings/{id}',   [\App\Http\Controllers\HiringController::class, 'apiSetJobStatus']);
 
             // Social platform OAuth app credentials
             Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);

@@ -10,6 +10,17 @@
 @section('content')
 <div x-data="intelligenceApp()" x-init="init()" class="space-y-6">
 
+    @unless ($layerEnabled && $banditEnabled)
+    <div class="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-5 py-4">
+        <p class="text-amber-300 text-sm font-semibold">This layer is currently dormant — panels below stay empty until it's enabled.</p>
+        <ul class="text-amber-200/80 text-xs mt-2 space-y-1 list-disc list-inside">
+            <li>Strategic layer: <strong>{{ $layerEnabled ? 'on ('.$strategicMode.')' : 'OFF' }}</strong> — set <code>STRATEGIC_LAYER_ENABLED=true</code> (start with <code>STRATEGIC_MODE=shadow</code> to observe before it acts).</li>
+            <li>Bandit model routing: <strong>{{ $banditEnabled ? 'on' : 'OFF' }}</strong> — set <code>BANDIT_MODEL_SELECTION=true</code> to auto-pick the best-performing model per task.</li>
+        </ul>
+        <p class="text-amber-200/60 text-xs mt-2">Advanced/experimental — off by default for cost &amp; safety. Once enabled, decisions and model stats populate here automatically.</p>
+    </div>
+    @endunless
+
     {{-- Status bar --}}
     <div class="flex flex-wrap items-center gap-3">
         <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium"
