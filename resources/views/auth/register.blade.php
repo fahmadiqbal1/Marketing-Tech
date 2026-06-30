@@ -68,6 +68,11 @@
                         class="w-full bg-violet-600 hover:bg-violet-500 text-white font-medium py-3 rounded-xl transition text-sm mt-2">
                     Create account
                 </button>
+                <p class="text-center text-xs text-slate-500 mt-3">
+                    By creating an account you agree to our
+                    <a href="/terms" target="_blank" class="text-violet-400 hover:text-violet-300">Terms</a> and
+                    <a href="/privacy" target="_blank" class="text-violet-400 hover:text-violet-300">Privacy Policy</a>.
+                </p>
             </form>
 
             <p class="text-center text-sm text-slate-500 mt-6">

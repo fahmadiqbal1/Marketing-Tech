@@ -52,6 +52,13 @@ Route::middleware('auth')->group(function () {
 
     // Reachable by an impersonated (non-admin) user to return to the operator.
     Route::get('/admin/stop-impersonating', [\App\Http\Controllers\AdminController::class, 'stopImpersonate'])->name('admin.stop-impersonate');
+
+    // Account & data (GDPR: export + self-service deletion). Available even
+    // before onboarding completes so users always retain control of their data.
+    Route::get ('/account',         [\App\Http\Controllers\AccountController::class, 'show'])->name('account');
+    Route::get ('/account/export',  [\App\Http\Controllers\AccountController::class, 'export'])->name('account.export')->middleware('throttle:6,1');
+    Route::get ('/account/delete',  [\App\Http\Controllers\AccountController::class, 'confirmDelete'])->name('account.delete');
+    Route::post('/account/delete',  [\App\Http\Controllers\AccountController::class, 'destroy'])->name('account.destroy');
 });
 
 // ── Operator admin console (superadmin only) ──────────────────────────────────

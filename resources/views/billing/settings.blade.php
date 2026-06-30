@@ -94,5 +94,9 @@
     </div>
     @endif
 
+    <div class="text-sm text-slate-500">
+        <a href="{{ route('account') }}" class="text-violet-400 hover:text-violet-300">Account &amp; data (export / delete) →</a>
+    </div>
+
 </div>
 @endsection
