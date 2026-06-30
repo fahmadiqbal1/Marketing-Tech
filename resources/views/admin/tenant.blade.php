@@ -85,6 +85,17 @@
         </div>
     </div>
 
+    {{-- Brand voice (shapes all AI content for this client) --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-white mb-1">Brand voice</p>
+        <p class="text-xs text-slate-500 mb-3">Tone, audience, do/don'ts, banned words. Injected into every AI content prompt for this client.</p>
+        <form method="POST" action="{{ route('admin.brand-voice', $business->id) }}">@csrf
+            <textarea name="brand_voice" rows="4" placeholder="e.g. Warm, reassuring, professional. Speak to busy parents in Faisalabad. Never make medical guarantees. Avoid jargon."
+                      class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">{{ $brandVoice }}</textarea>
+            <button class="mt-2 bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Save brand voice</button>
+        </form>
+    </div>
+
     {{-- Users --}}
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <p class="text-sm font-semibold text-white mb-3">Users ({{ $business->users->count() }})</p>

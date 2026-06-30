@@ -102,10 +102,14 @@ class AdminController extends Controller
     {
         $business->load(['subscription.plan', 'users']);
 
+        $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
+        $brandVoice = is_array($profile->brand_voice) ? ($profile->brand_voice['operator_guidance'] ?? '') : '';
+
         return view('admin.tenant', [
-            'business' => $business,
-            'snapshot' => $this->gate->snapshot($business),
-            'plans'    => Plan::active()->get(),
+            'business'   => $business,
+            'snapshot'   => $this->gate->snapshot($business),
+            'plans'      => Plan::active()->get(),
+            'brandVoice' => $brandVoice,
         ]);
     }
 
@@ -146,6 +150,26 @@ class AdminController extends Controller
         $this->audit('admin.tenant.plan_granted', "Granted {$plan->name} to {$business->name}", $business, ['plan' => $plan->slug]);
 
         return back()->with('status', "Granted the {$plan->name} plan to {$business->name}.");
+    }
+
+    /**
+     * Operator sets a client's brand voice. It's a first-class profile dimension
+     * that BusinessProfileService::contextFor() injects into every content-
+     * generation prompt — so this immediately shapes the client's AI output,
+     * without waiting for AI onboarding to infer it.
+     */
+    public function setBrandVoice(Request $request, Business $business)
+    {
+        $validated = $request->validate(['brand_voice' => 'nullable|string|max:4000']);
+
+        $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
+        $existing = is_array($profile->brand_voice) ? $profile->brand_voice : [];
+        $existing['operator_guidance'] = trim((string) $validated['brand_voice']);
+        $profile->forceFill(['brand_voice' => array_filter($existing)])->save();
+
+        $this->audit('admin.tenant.brand_voice', "Updated brand voice for {$business->name}", $business);
+
+        return back()->with('status', "Brand voice updated for {$business->name}.");
     }
 
     public function extendTrial(Request $request, Business $business)
