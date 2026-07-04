@@ -76,6 +76,7 @@ Route::prefix('admin')->name('admin.')
         Route::get('/tenants/{business}',            [\App\Http\Controllers\AdminController::class, 'show'])->name('tenant');
         Route::post('/tenants/{business}/suspend',   [\App\Http\Controllers\AdminController::class, 'suspend'])->name('suspend');
         Route::post('/tenants/{business}/restore',   [\App\Http\Controllers\AdminController::class, 'restore'])->name('restore');
+        Route::post('/tenants/{business}/users',     [\App\Http\Controllers\AdminController::class, 'addUser'])->name('user.create');
         Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
         Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
         Route::post('/tenants/{business}/brand-voice', [\App\Http\Controllers\AdminController::class, 'setBrandVoice'])->name('brand-voice');
@@ -207,22 +208,6 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
     Route::view('/agent-os',      'agent-os')->name('dashboard.agent-os');
     Route::view('/catchment',     'catchment')->name('dashboard.catchment');
-
-    // Social OAuth flows — all platforms (no throttle — user-initiated)
-    Route::get('/social/auth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
-    Route::get('/social/auth/instagram/callback',  [DashboardController::class, 'socialInstagramCallback']);
-    Route::get('/social/auth/twitter/redirect',    [DashboardController::class, 'socialTwitterRedirect']);
-    Route::get('/social/auth/twitter/callback',    [DashboardController::class, 'socialTwitterCallback']);
-    Route::get('/social/auth/linkedin/redirect',   [DashboardController::class, 'socialLinkedInRedirect']);
-    Route::get('/social/auth/linkedin/callback',   [DashboardController::class, 'socialLinkedInCallback']);
-    Route::get('/social/auth/facebook/redirect',   [DashboardController::class, 'socialFacebookRedirect']);
-    Route::get('/social/auth/facebook/callback',   [DashboardController::class, 'socialFacebookCallback']);
-    Route::get('/social/auth/tiktok/redirect',     [DashboardController::class, 'socialTikTokRedirect']);
-    Route::get('/social/auth/tiktok/callback',     [DashboardController::class, 'socialTikTokCallback']);
-    Route::get('/social/auth/youtube/redirect',    [DashboardController::class, 'socialYouTubeRedirect']);
-    Route::get('/social/auth/youtube/callback',    [DashboardController::class, 'socialYouTubeCallback']);
-    Route::get('/social/auth/threads/redirect',    [DashboardController::class, 'socialThreadsRedirect']);
-    Route::get('/social/auth/threads/callback',    [DashboardController::class, 'socialThreadsCallback']);
 
     Route::prefix('api')->group(function () {
 

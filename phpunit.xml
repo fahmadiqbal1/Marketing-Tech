@@ -54,5 +54,7 @@
         <!-- Disable social auto-post during tests -->
         <env name="SOCIAL_AUTO_POST_ENABLED" value="false"/>
         <env name="SOCIAL_DRY_RUN"       value="true"/>
+        <!-- Keep self-serve signup on for the auth-flow tests (production default is off) -->
+        <env name="SELF_SERVE_SIGNUP"    value="true"/>
     </php>
 </phpunit>

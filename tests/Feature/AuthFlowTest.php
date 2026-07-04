@@ -52,4 +52,20 @@ class AuthFlowTest extends TestCase
     {
         $this->get('/forgot-password')->assertOk();
     }
+
+    public function test_register_is_disabled_when_self_serve_signup_off(): void
+    {
+        // Operator-run agency model: public signup 404s unless explicitly enabled.
+        config(['platform.self_serve_signup' => false]);
+
+        $this->get('/register')->assertNotFound();
+
+        $this->post('/register', [
+            'business_name'         => 'Acme Clinic',
+            'name'                  => 'Owner',
+            'email'                 => 'owner@acme.test',
+            'password'              => 'password123',
+            'password_confirmation' => 'password123',
+        ])->assertNotFound();
+    }
 }

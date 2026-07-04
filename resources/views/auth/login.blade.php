@@ -68,10 +68,12 @@
                 </button>
             </form>
 
-            <p class="text-center text-sm text-slate-500 mt-6">
-                New business?
-                <a href="/register" class="text-violet-400 hover:text-violet-300 transition">Create an account</a>
-            </p>
+            @if (config('platform.self_serve_signup'))
+                <p class="text-center text-sm text-slate-500 mt-6">
+                    New business?
+                    <a href="/register" class="text-violet-400 hover:text-violet-300 transition">Create an account</a>
+                </p>
+            @endif
         </div>
     </div>
 

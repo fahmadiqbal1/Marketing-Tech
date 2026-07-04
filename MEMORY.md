@@ -77,6 +77,14 @@
 
 ## Session Log
 
+### 2026-07-04 — Agency mode: de-SaaS + dedup + operator onboarding (main)
+- **MASTER_PLAN.md** added: operating model (operator via Telegram, staff via web, clients onboarded from /admin), daily task sequence, duplication audit, deferred roadmap.
+- **Dedup**: deleted the 14 legacy `/dashboard/social/auth/*` OAuth routes (canonical set is `/oauth/*` — callback base built in `DashboardController` ~L1898); Social page button now points at `/oauth/{platform}/redirect`.
+- **Nav declutter**: sidebar grouped Marketing / Hiring / Advanced (collapsible, auto-opens when a child page is active); Catchment link only if the business has `PatientEnquiry` rows (cached 300s); Billing link only if `config('billing.enabled')`.
+- **Agency mode**: `BILLING_ENABLED` default → false; new `config/platform.php` → `platform.self_serve_signup` (default false) 404-gates GET+POST `/register` (+ login-page link hidden; regression test added; `SELF_SERVE_SIGNUP=true` in phpunit.xml keeps signup tests running).
+- **Operator console**: `POST /admin/tenants/{business}/users` (`AdminController::addUser`, role `member`, pre-verified email — the "hire staff on a computer" path) + live onboarding checklist on tenant detail (brand voice / social / Telegram token via `ApiCredentialService::source === 'business'` / login exists / first campaign).
+- Verified: full suite green locally (51 tests / 113 assertions) on native pg — `DB_HOST=127.0.0.1 DB_USERNAME=$USER REDIS_HOST=127.0.0.1 vendor/bin/phpunit` overrides phpunit.xml docker hostnames (PHPUnit `<env>` doesn't override real env vars).
+
 ### 2026-06-30 — Hiring made real + dashboard declutter (branch claude/hiring-and-declutter → main, deployed)
 - **Hiring was cosmetic/broken**: `HiringAgent::toolCreateJobPost` logged "published to LinkedIn/Rozee/Indeed" but made NO API call (just stored a row) — removed the false claim. `DashboardController::apiCandidateApply` called PRIVATE agent methods (`$agent->toolParseCV`) → fatal; it never worked. Superseded.
 - **Real intake shipped**: public per-tenant careers site `/careers/{slug}` + `/careers/{slug}/{job}` (apply: paste text OR .txt/.docx upload — native extract, PDF→paste); `CareersController`; applicants scoped to the business; `ScreenCandidateJob` (best-effort AI fit-score → "screening"); inbound-email webhook `/api/webhook/inbound-email/{slug}` (Mailgun/Postmark/SendGrid). Unified `/dashboard/hiring` (post jobs + pipeline + shareable careers link).

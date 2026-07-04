@@ -31,6 +31,7 @@ Laravel 11 AI marketing platform:
 - **Media resilience**: `MediaGenerationService` caches generated images by `md5(model|size|prompt)` (7d, verifies the file still exists); Replicate poll loops are bounded + parenthesised (fixed a `&&/||` precedence bug). `disk()` resolves MinIO→default once; `TelegramBotService::downloadTelegramMedia()` uses the same cached resolver.
 - **SaaS commercial layer (2026-06-30)**: native Stripe billing (no SDK, raw HTTP). `plans` (catalogue from `config/billing.php`, seeded by `PlanSeeder`) + `subscriptions` tables; `businesses.stripe_customer_id` + `trial_ends_at`. `StripeService` (checkout sessions, billing portal, webhook signature verify — degrades gracefully when keys absent), `SubscriptionService` (reconciles local rows from webhook events), `BillingController` (`/billing` pricing, `/billing/checkout/{plan:slug}`, `/billing/portal`, `/dashboard/billing`, `POST /api/webhook/stripe`). **Plan gating**: `PlanGate` (feature flags, numeric limits, usage counters, `snapshot()`); `AiCostTrackerService::monthlyCap()` defers to the plan's `max_ai_usd_per_month` when enforcing; `feature:` route-middleware (`RequiresFeature`). Enforcement is gated by `BILLING_ENABLED` + `BILLING_ENFORCE_LIMITS` (default OFF → grandfathers existing tenants; everyone always gets ≥ free plan via `Business::currentPlan()` fallback). `Business` helpers: `isEntitled/currentPlan/planSlug/planLimit/onTrial/hasValidSubscription`.
 - **Operator console (superadmin / agency)**: `/admin/*` behind `IsSuperAdmin` (404 for non-admins). `AdminController`: **create client businesses** (`createTenant` — business + optional owner login + plan/trial; the agency onboarding flow), tenant directory + detail, agency overview (clients/active/suspended/subscribed + month-to-date AI-spend rollup), suspend/restore (`EnsureActiveBusiness` logs out suspended tenants), grant complimentary non-Stripe plan, extend trial, **set per-client brand voice** (`setBrandVoice` → `BusinessProfile.brand_voice.operator_guidance`, injected into every content prompt via `BusinessProfileService::contextFor()`), impersonate/stop-impersonate — all audited via `SystemEvent::emit`. Bootstrap first operator: `php artisan user:make-admin {email}`.
+- **Agency mode (2026-07-04, see MASTER_PLAN.md)**: NOT self-serve SaaS. `BILLING_ENABLED` defaults **false** (Billing nav hidden); `platform.self_serve_signup` (`config/platform.php`, `SELF_SERVE_SIGNUP`, default false) 404-gates `/register` + hides the login-page link (phpunit.xml sets it true so signup tests still run). Operator adds staff logins per tenant: `POST /admin/tenants/{business}/users` → `AdminController::addUser` (role `member`, pre-verified). Tenant detail shows a **live onboarding checklist** (brand voice, social connected, Telegram token `ApiCredentialService::source(...)==='business'`, login exists, first campaign). Legacy `/dashboard/social/auth/*` OAuth routes DELETED — `/oauth/{platform}/redirect|callback` is the only set (callback base `config('app.url').'/oauth'`). Sidebar: Marketing / Hiring / Advanced (collapsible); Catchment only when the tenant has `PatientEnquiry` rows (cache 300s); Settings pinned bottom.
 - **AI models (latest)**: tier defaults in `config/ai_tiers.php` — cheap=`claude-haiku-4-5`, standard=`claude-sonnet-4-6`, creative+vision=`claude-opus-4-8` (latest, $5/$25 per MTok). `AnthropicService` auto-omits `temperature`/`top_p` for `opus-4-[789]`/`fable`/`mythos` (they 400 on sampling params). Cost trackers price opus-4-8/4-7/4-6 at $5/$25. Override any tier via `AI_TIER_*` env. Per CLAUDE global rule, default new AI work to the latest Claude models.
 - **Auth hardening**: login brute-force lockout (`RateLimiter`, email+IP, 5/60s) + route throttles; password reset (`Auth\PasswordResetController` + views); email verification (`User implements MustVerifyEmail`, `email_verified_at`, `Auth\EmailVerificationController`) enforced only when `AUTH_REQUIRE_EMAIL_VERIFICATION=true` via `EnsureEmailVerified`. Mailer required for reset/verify (`MAIL_*`).
 - **Security headers**: `SecurityHeaders` middleware (global, `config/security.php`) sets CSP/HSTS(on HTTPS)/X-Frame-Options/X-Content-Type/Referrer/Permissions/COOP. CSP allows the CDN assets (Tailwind/Alpine/Chart.js/GSAP/Google Fonts) + Alpine's `unsafe-eval`; locks down object-src/base-uri/frame-ancestors/form-action. `SECURITY_CSP_REPORT_ONLY=true` for safe rollout.
@@ -190,7 +191,7 @@ changes or unpushed commits. Resolve immediately; do not continue with a dirty t
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **Marketing-Tech** (2996 symbols, 8361 relationships, 244 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **Marketing-Tech** (3881 symbols, 10703 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 
@@ -202,44 +203,12 @@ This project is indexed by GitNexus as **Marketing-Tech** (2996 symbols, 8361 re
 - When exploring unfamiliar code, use `gitnexus_query({query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
 - When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `gitnexus_context({name: "symbolName"})`.
 
-## When Debugging
-
-1. `gitnexus_query({query: "<error or symptom>"})` — find execution flows related to the issue
-2. `gitnexus_context({name: "<suspect function>"})` — see all callers, callees, and process participation
-3. `READ gitnexus://repo/Marketing-Tech/process/{processName}` — trace the full execution flow step by step
-4. For regressions: `gitnexus_detect_changes({scope: "compare", base_ref: "main"})` — see what your branch changed
-
-## When Refactoring
-
-- **Renaming**: MUST use `gitnexus_rename({symbol_name: "old", new_name: "new", dry_run: true})` first. Review the preview — graph edits are safe, text_search edits need manual review. Then run with `dry_run: false`.
-- **Extracting/Splitting**: MUST run `gitnexus_context({name: "target"})` to see all incoming/outgoing refs, then `gitnexus_impact({target: "target", direction: "upstream"})` to find all external callers before moving code.
-- After any refactor: run `gitnexus_detect_changes({scope: "all"})` to verify only expected files changed.
-
 ## Never Do
 
 - NEVER edit a function, class, or method without first running `gitnexus_impact` on it.
 - NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
 - NEVER rename symbols with find-and-replace — use `gitnexus_rename` which understands the call graph.
 - NEVER commit changes without running `gitnexus_detect_changes()` to check affected scope.
-
-## Tools Quick Reference
-
-| Tool | When to use | Command |
-|------|-------------|---------|
-| `query` | Find code by concept | `gitnexus_query({query: "auth validation"})` |
-| `context` | 360-degree view of one symbol | `gitnexus_context({name: "validateUser"})` |
-| `impact` | Blast radius before editing | `gitnexus_impact({target: "X", direction: "upstream"})` |
-| `detect_changes` | Pre-commit scope check | `gitnexus_detect_changes({scope: "staged"})` |
-| `rename` | Safe multi-file rename | `gitnexus_rename({symbol_name: "old", new_name: "new", dry_run: true})` |
-| `cypher` | Custom graph queries | `gitnexus_cypher({query: "MATCH ..."})` |
-
-## Impact Risk Levels
-
-| Depth | Meaning | Action |
-|-------|---------|--------|
-| d=1 | WILL BREAK — direct callers/importers | MUST update these |
-| d=2 | LIKELY AFFECTED — indirect deps | Should test |
-| d=3 | MAY NEED TESTING — transitive | Test if critical path |
 
 ## Resources
 
@@ -249,32 +218,6 @@ This project is indexed by GitNexus as **Marketing-Tech** (2996 symbols, 8361 re
 | `gitnexus://repo/Marketing-Tech/clusters` | All functional areas |
 | `gitnexus://repo/Marketing-Tech/processes` | All execution flows |
 | `gitnexus://repo/Marketing-Tech/process/{name}` | Step-by-step execution trace |
-
-## Self-Check Before Finishing
-
-Before completing any code modification task, verify:
-1. `gitnexus_impact` was run for all modified symbols
-2. No HIGH/CRITICAL risk warnings were ignored
-3. `gitnexus_detect_changes()` confirms changes match expected scope
-4. All d=1 (WILL BREAK) dependents were updated
-
-## Keeping the Index Fresh
-
-After committing code changes, the GitNexus index becomes stale. Re-run analyze to update it:
-
-```bash
-npx gitnexus analyze
-```
-
-If the index previously included embeddings, preserve them by adding `--embeddings`:
-
-```bash
-npx gitnexus analyze --embeddings
-```
-
-To check whether embeddings exist, inspect `.gitnexus/meta.json` — the `stats.embeddings` field shows the count (0 means no embeddings). **Running analyze without `--embeddings` will delete any previously generated embeddings.**
-
-> Claude Code users: A PostToolUse hook handles this automatically after `git commit` and `git merge`.
 
 ## CLI
 

@@ -13,7 +13,9 @@
 return [
 
     // Master switch — when false, gating/quotas are not enforced (e.g. self-hosted).
-    'enabled' => (bool) env('BILLING_ENABLED', true),
+    // Default OFF: this is an operator-run agency model, not self-serve SaaS —
+    // clients are onboarded from /admin and billed out-of-band unless enabled.
+    'enabled' => (bool) env('BILLING_ENABLED', false),
 
     // Active payment gateway: 'stripe' | 'pingpong' | 'manual'.
     // 'manual' = operator collects payment out-of-band (e.g. PingPong link/bank)

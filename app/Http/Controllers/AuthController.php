@@ -65,6 +65,9 @@ class AuthController extends Controller
 
     public function showRegister()
     {
+        // Operator-run agency model: no public self-serve signup unless enabled.
+        abort_unless((bool) config('platform.self_serve_signup'), 404);
+
         if (Auth::check()) {
             return redirect('/dashboard');
         }
@@ -73,6 +76,9 @@ class AuthController extends Controller
 
     public function register(Request $request)
     {
+        // Operator-run agency model: no public self-serve signup unless enabled.
+        abort_unless((bool) config('platform.self_serve_signup'), 404);
+
         $validated = $request->validate([
             'business_name' => 'required|string|max:255',
             'name'          => 'required|string|max:255',

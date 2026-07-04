@@ -13,6 +13,9 @@
     @if (session('error'))
         <div class="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-red-400 text-sm">{{ session('error') }}</div>
     @endif
+    @if ($errors->any())
+        <div class="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-red-400 text-sm">{{ $errors->first() }}</div>
+    @endif
 
     {{-- Header --}}
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex items-start justify-between flex-wrap gap-4">
@@ -62,6 +65,26 @@
         @endforeach
     </div>
 
+    {{-- Onboarding checklist --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-white mb-3">Onboarding checklist</p>
+        <ul class="space-y-2">
+            @foreach ($checklist as $label => $done)
+                <li class="flex items-center gap-3 text-sm">
+                    @if ($done)
+                        <span class="flex-none w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                        </span>
+                        <span class="text-slate-200">{{ $label }}</span>
+                    @else
+                        <span class="flex-none w-5 h-5 rounded-full border-2 border-amber-400/40"></span>
+                        <span class="text-slate-400">{{ $label }}</span>
+                    @endif
+                </li>
+            @endforeach
+        </ul>
+    </div>
+
     {{-- Lifecycle actions --}}
     <div class="grid gap-4 sm:grid-cols-2">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
@@ -100,13 +123,32 @@
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <p class="text-sm font-semibold text-white mb-3">Users ({{ $business->users->count() }})</p>
         <div class="divide-y divide-slate-800">
-            @foreach ($business->users as $u)
+            @forelse ($business->users as $u)
                 <div class="py-2 flex justify-between text-sm">
                     <span class="text-slate-200">{{ $u->name }} <span class="text-slate-500">· {{ $u->email }}</span></span>
                     <span class="text-slate-500">{{ $u->role }}</span>
                 </div>
-            @endforeach
+            @empty
+                <p class="py-2 text-sm text-slate-500">No logins yet — add a team member below.</p>
+            @endforelse
         </div>
+    </div>
+
+    {{-- Add team member (how hired staff / the owner get web access) --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-white mb-1">Add team member</p>
+        <p class="text-xs text-slate-500 mb-3">Creates a pre-verified login for this client — e.g. hired staff or the business owner.</p>
+        <form method="POST" action="{{ route('admin.user.create', $business->id) }}" class="grid gap-2 sm:grid-cols-3">@csrf
+            <input type="text" name="name" value="{{ old('name') }}" placeholder="Full name" required
+                   class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm placeholder-slate-500">
+            <input type="email" name="email" value="{{ old('email') }}" placeholder="email@client.com" required
+                   class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm placeholder-slate-500">
+            <input type="password" name="password" placeholder="Password (min 8)" required minlength="8"
+                   class="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm placeholder-slate-500">
+            <div class="sm:col-span-3">
+                <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Add member</button>
+            </div>
+        </form>
     </div>
 </div>
 @endsection

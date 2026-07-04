@@ -69,6 +69,33 @@ class AdminController extends Controller
             ->with('status', "Client \"{$business->name}\" created. Manage their marketing below.");
     }
 
+    /**
+     * Operator adds a team member login to a client business — this is how hired
+     * staff (and the client's own owner) get web access. Operator-created
+     * accounts are trusted, so we pre-verify the email.
+     */
+    public function addUser(Request $request, Business $business)
+    {
+        $validated = $request->validate([
+            'name'     => 'required|string|max:255',
+            'email'    => 'required|email|unique:users,email',
+            'password' => 'required|string|min:8',
+        ]);
+
+        $user = User::create([
+            'name'        => $validated['name'],
+            'email'       => $validated['email'],
+            'password'    => $validated['password'],
+            'business_id' => $business->id,
+            'role'        => 'member',
+        ]);
+        $user->forceFill(['email_verified_at' => now()])->save();
+
+        $this->audit('admin.tenant.user_added', "Added team member {$user->email} to {$business->name}", $business, ['user' => $user->id]);
+
+        return back()->with('status', "Added {$user->name} to {$business->name}.");
+    }
+
     /** Tenant directory with subscription + status at a glance. */
     public function index(Request $request)
     {
@@ -105,11 +132,23 @@ class AdminController extends Controller
         $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
         $brandVoice = is_array($profile->brand_voice) ? ($profile->brand_voice['operator_guidance'] ?? '') : '';
 
+        // Live onboarding checklist — each item is a real existence check so the
+        // operator can see at a glance what still needs setting up for this client.
+        $credentials = app(\App\Services\ApiCredentialService::class);
+        $checklist = [
+            'Business profile / brand voice set' => $brandVoice !== '' || ! empty($profile->brand_voice),
+            'Social account connected'           => \App\Models\SocialAccount::where('business_id', $business->id)->exists(),
+            'Telegram bot configured'            => $credentials->source('TELEGRAM_BOT_TOKEN', $business->id) === 'business',
+            'Owner/staff login exists'           => \App\Models\User::where('business_id', $business->id)->exists(),
+            'First campaign created'             => \App\Models\Campaign::where('business_id', $business->id)->exists(),
+        ];
+
         return view('admin.tenant', [
             'business'   => $business,
             'snapshot'   => $this->gate->snapshot($business),
             'plans'      => Plan::active()->get(),
             'brandVoice' => $brandVoice,
+            'checklist'  => $checklist,
         ]);
     }
 

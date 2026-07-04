@@ -700,7 +700,7 @@
                                 {{-- Instagram routes through Facebook OAuth — IG Business accounts
                                      must be linked to an FB Page, so one Connect captures both. --}}
                                 @php($oauthPlatform = $platform === 'instagram' ? 'facebook' : $platform)
-                                <a href="/dashboard/social/auth/{{ $oauthPlatform }}/redirect"
+                                <a href="/oauth/{{ $oauthPlatform }}/redirect"
                                    class="flex-1 text-center text-xs py-1.5 rounded-lg font-medium transition-colors"
                                    :class="accountFor('{{ $platform }}')?.is_connected
                                        ? 'bg-slate-700 hover:bg-slate-600 text-slate-300'
