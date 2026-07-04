@@ -77,6 +77,11 @@
 
 ## Session Log
 
+### 2026-07-04 (later still) — Social credentials layout fix + setup guides everywhere (main, deployed)
+- **Credentials tab "absurd" layout root cause**: the entire panel + script were nested INSIDE the tab-bar's `overflow-x-auto` flex div (unbalanced `</div>` placement) — it rendered as a flex item beside the tab buttons. Also `.btn-secondary` was used ×3 but never defined in the layout style block; badge rows lacked `flex-wrap`.
+- **Setup guides system**: `config/guides.php` (19 path-prefix-keyed guides) + `partials/page-guide.blade.php` ("? Guide" pill by every page title, right slide-over with numbered steps + amber tips, auto-open first visit via `localStorage guide_seen_<key>`, `x-teleport` to body because the header's backdrop-blur traps fixed children). Included once in the layout under `@auth`.
+- Layout gotcha worth remembering: `backdrop-blur` on an ancestor creates a containing block — `fixed` overlays inside it must be teleported to `<body>`.
+
 ### 2026-07-04 (later) — Agency v2: careers domains, HR intake, skills v3, fresh start (main, deployed)
 - **Empty-drafts bug root-caused + fixed**: `ProcessTrends` (4-hourly) created `content_calendar` rows with `draft_content=null` AND `business_id=null` (363 junk rows) + untargeted agent jobs. Now business-scoped agent jobs only; model `creating` guard rejects null business_id / empty drafts (unless `pending_enrichment`). Orphans hard-deleted in prod.
 - **Repo ingestion verified**: `arnabbagxd/brand-building-skills` → `agent-skills` chunks; retrieval via `getRagCategories` + ContextAssembler (only relevant slices per task — more skills ≠ more tokens).
