@@ -7,9 +7,9 @@ use App\Models\Campaign;
 use App\Models\ContentCalendar;
 use App\Models\SocialAccount;
 use App\Models\SystemEvent;
+use App\Services\TenantPurgeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -65,7 +65,7 @@ class AccountController extends Controller
      * Permanently delete the tenant: all business-scoped rows, users, and the
      * business itself. Requires the operator's password as confirmation.
      */
-    public function destroy(Request $request)
+    public function destroy(Request $request, TenantPurgeService $purge)
     {
         $user     = $request->user();
         $business = $user->business;
@@ -80,19 +80,9 @@ class AccountController extends Controller
         $email      = $user->email;
 
         try {
-            DB::transaction(function () use ($businessId) {
-                // Delete every row keyed to this tenant (Postgres-specific introspection),
-                // then the business itself. Child tables without business_id are removed
-                // via ON DELETE CASCADE from their business-scoped parents.
-                $tables = DB::select(
-                    "select table_name from information_schema.columns
-                     where column_name = 'business_id' and table_schema = 'public'"
-                );
-                foreach ($tables as $t) {
-                    DB::table($t->table_name)->where('business_id', $businessId)->delete();
-                }
-                DB::table('businesses')->where('id', $businessId)->delete();
-            });
+            // Delete every row keyed to this tenant, then the business itself.
+            // Shared with the operator purge tooling (TenantPurgeService).
+            $purge->purge($business);
         } catch (\Throwable $e) {
             Log::error('Account deletion failed', ['business' => $businessId, 'error' => $e->getMessage()]);
             return back()->with('error', 'We could not complete the deletion. Please contact support.');

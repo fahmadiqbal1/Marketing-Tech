@@ -8,9 +8,12 @@ use App\Models\Subscription;
 use App\Models\SystemEvent;
 use App\Models\User;
 use App\Services\Billing\PlanGate;
+use App\Services\TenantPurgeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class AdminController extends Controller
@@ -87,7 +90,8 @@ class AdminController extends Controller
             'email'       => $validated['email'],
             'password'    => $validated['password'],
             'business_id' => $business->id,
-            'role'        => 'member',
+            // users_role_check constraint allows only superadmin|admin|user
+            'role'        => 'user',
         ]);
         $user->forceFill(['email_verified_at' => now()])->save();
 
@@ -168,6 +172,43 @@ class AdminController extends Controller
         return back()->with('status', "{$business->name} has been reactivated.");
     }
 
+    /**
+     * Permanently delete a client and ALL their data (fresh start). Requires the
+     * operator to type the business name exactly as a safety interlock. Superadmins
+     * are never deleted. Shares TenantPurgeService with the CLI + self-serve delete.
+     */
+    public function purgeTenant(Request $request, Business $business, TenantPurgeService $purge)
+    {
+        $validated = $request->validate(['confirm_name' => 'required|string']);
+
+        if (trim($validated['confirm_name']) !== $business->name) {
+            return back()->with('error', 'The name you typed does not match this client exactly. Nothing was deleted.');
+        }
+
+        $name = $business->name;
+        $id   = $business->id;
+
+        try {
+            $deleted = $purge->purge($business);
+        } catch (\Throwable $e) {
+            Log::error('Tenant purge failed', ['business' => $id, 'error' => $e->getMessage()]);
+            return back()->with('error', 'Could not complete the deletion. Please try again or check the logs.');
+        }
+
+        SystemEvent::emit(
+            'admin.tenant.purged',
+            "Purged client {$name} ({$id}) — " . array_sum($deleted) . ' rows deleted',
+            'warning',
+            'admin',
+            null,
+            Business::class,
+            ['business_id' => $id, 'deleted' => $deleted, 'operator' => Auth::id()],
+        );
+
+        return redirect()->route('admin.tenants')
+            ->with('status', "Client \"{$name}\" and all their data were permanently deleted.");
+    }
+
     /** Grant a complimentary (non-Stripe) plan — useful for grandfathering. */
     public function grantPlan(Request $request, Business $business)
     {
@@ -209,6 +250,52 @@ class AdminController extends Controller
         $this->audit('admin.tenant.brand_voice', "Updated brand voice for {$business->name}", $business);
 
         return back()->with('status', "Brand voice updated for {$business->name}.");
+    }
+
+    /**
+     * Operator sets (or clears) a client's custom careers domain. The value is
+     * normalised to a bare hostname (scheme/path/port/www stripped) so it matches
+     * what ResolveCareersDomain compares the incoming Host against. Enforces the
+     * DB-level unique constraint with a friendly message before hitting it.
+     */
+    public function setCareersDomain(Request $request, Business $business)
+    {
+        $request->validate(['careers_domain' => 'nullable|string|max:255']);
+
+        $domain = null;
+        $raw = trim(strtolower((string) $request->input('careers_domain', '')));
+        if ($raw !== '') {
+            $raw = (string) preg_replace('#^https?://#', '', $raw); // strip scheme
+            $raw = (string) preg_replace('#/.*$#', '', $raw);        // strip any path
+            $raw = (string) preg_replace('#:\d+$#', '', $raw);       // strip port
+            $raw = (string) preg_replace('/^www\./', '', $raw);      // ignore www.
+            $raw = trim($raw, '.');
+
+            if (! preg_match('/^(?=.{1,253}$)([a-z0-9](-?[a-z0-9])*\.)+[a-z]{2,}$/', $raw)) {
+                return back()->with('error', 'Please enter a valid domain like careers.yourcompany.com (no http://, no path).');
+            }
+            $domain = $raw;
+        }
+
+        if ($domain !== null) {
+            $taken = Business::whereRaw('lower(careers_domain) = ?', [$domain])
+                ->where('id', '!=', $business->id)->exists();
+            if ($taken) {
+                return back()->with('error', 'That domain is already assigned to another client.');
+            }
+        }
+
+        $old = $business->careers_domain;
+        $business->forceFill(['careers_domain' => $domain])->save();
+
+        // Bust the routing cache for both the old and new host so the change is live.
+        foreach (array_filter([$old, $domain]) as $h) {
+            Cache::forget('careers-domain:' . $h);
+        }
+
+        $this->audit('admin.tenant.careers_domain', "Set careers domain for {$business->name} to " . ($domain ?: 'none'), $business, ['domain' => $domain]);
+
+        return back()->with('status', $domain ? "Careers domain set to {$domain}." : 'Careers domain cleared.');
     }
 
     public function extendTrial(Request $request, Business $business)

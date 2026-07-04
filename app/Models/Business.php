@@ -12,7 +12,7 @@ class Business extends Model
 {
     use HasFactory, HasUuids;
 
-    protected $fillable = ['name', 'slug', 'settings', 'is_active', 'stripe_customer_id', 'trial_ends_at'];
+    protected $fillable = ['name', 'slug', 'careers_domain', 'settings', 'is_active', 'stripe_customer_id', 'trial_ends_at'];
 
     protected $casts = [
         'settings'       => 'array',

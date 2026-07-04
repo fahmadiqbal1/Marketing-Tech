@@ -14,6 +14,14 @@ use Illuminate\Http\UploadedFile;
  * Public, per-tenant careers site + application intake. No auth — applicants are
  * external. Tenant is resolved from the slug, and every created record is scoped
  * to that business explicitly (BusinessScope only auto-filters for authed users).
+ *
+ * Two entry points, one body of logic:
+ *   • Slug routes    /careers/{slug}...           — the shared, always-on link.
+ *   • Domain routes  /  /{job}  /{job}/apply       — served on the client's own
+ *     careers_domain (ResolveCareersDomain rewrites the Host and tags the request
+ *     with the resolved business). The `$careersBase` passed to the views keeps
+ *     every link/form on the SAME host, so a client domain never bounces to the
+ *     shared one.
  */
 class CareersController extends Controller
 {
@@ -22,31 +30,86 @@ class CareersController extends Controller
         return Business::where('slug', $slug)->where('is_active', true)->firstOrFail();
     }
 
+    /** Business resolved by ResolveCareersDomain for a custom-careers-domain request. */
+    private function careersBusiness(Request $request): Business
+    {
+        $business = $request->attributes->get('careers_business');
+        abort_unless($business instanceof Business && $business->is_active, 404);
+
+        return $business;
+    }
+
+    // ── Slug entry points (shared link) ──────────────────────────────────────
+
     public function index(string $businessSlug)
     {
         $business = $this->business($businessSlug);
+
+        return $this->renderIndex($business, url('/careers/' . $business->slug));
+    }
+
+    public function show(string $businessSlug, string $job)
+    {
+        $business = $this->business($businessSlug);
+
+        return $this->renderShow($business, $job, url('/careers/' . $business->slug));
+    }
+
+    public function apply(Request $request, string $businessSlug, string $job)
+    {
+        $business = $this->business($businessSlug);
+
+        return $this->handleApplication($request, $business, $job, url('/careers/' . $business->slug . '/' . $job));
+    }
+
+    // ── Custom-careers-domain entry points (client's own domain, no redirect) ─
+
+    public function domainIndex(Request $request)
+    {
+        $business = $this->careersBusiness($request);
+
+        return $this->renderIndex($business, rtrim(url('/'), '/'));
+    }
+
+    public function domainShow(Request $request, string $job)
+    {
+        $business = $this->careersBusiness($request);
+
+        return $this->renderShow($business, $job, rtrim(url('/'), '/'));
+    }
+
+    public function domainApply(Request $request, string $job)
+    {
+        $business = $this->careersBusiness($request);
+
+        return $this->handleApplication($request, $business, $job, rtrim(url('/'), '/') . '/' . $job);
+    }
+
+    // ── Shared logic ─────────────────────────────────────────────────────────
+
+    private function renderIndex(Business $business, string $careersBase)
+    {
         $jobs = JobPosting::withoutGlobalScopes()
             ->where('business_id', $business->id)
             ->where('status', 'active')
             ->orderByDesc('created_at')
             ->get(['id', 'title', 'department', 'location', 'employment_type', 'level']);
 
-        return view('careers.index', compact('business', 'jobs'));
+        return view('careers.index', compact('business', 'jobs', 'careersBase'));
     }
 
-    public function show(string $businessSlug, string $job)
+    private function renderShow(Business $business, string $job, string $careersBase)
     {
-        $business = $this->business($businessSlug);
         $posting = JobPosting::withoutGlobalScopes()
             ->where('business_id', $business->id)->where('status', 'active')
             ->findOrFail($job);
 
-        return view('careers.show', compact('business', 'posting'));
+        return view('careers.show', compact('business', 'posting', 'careersBase'));
     }
 
-    public function apply(Request $request, string $businessSlug, string $job)
+    /** Validate + persist an application, then redirect to $successUrl on the same host. */
+    private function handleApplication(Request $request, Business $business, string $job, string $successUrl)
     {
-        $business = $this->business($businessSlug);
         $posting = JobPosting::withoutGlobalScopes()
             ->where('business_id', $business->id)->where('status', 'active')
             ->findOrFail($job);
@@ -72,8 +135,7 @@ class CareersController extends Controller
         $candidate = $this->createCandidate($business->id, $posting->id, $validated['name'], $validated['email'], $cv, 'careers');
         ScreenCandidateJob::dispatch($candidate->id);
 
-        return redirect()->route('careers.show', [$businessSlug, $job])
-            ->with('status', 'Thanks! Your application has been received.');
+        return redirect($successUrl)->with('status', 'Thanks! Your application has been received.');
     }
 
     /** Provider-agnostic inbound-email intake (Mailgun / Postmark / SendGrid). */

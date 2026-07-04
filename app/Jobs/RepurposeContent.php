@@ -61,6 +61,14 @@ class RepurposeContent implements ShouldQueue
                 continue;
             }
 
+            // Repurposed rows inherit the owning business from the source
+            // variation's agent job. Without it we cannot create an owned
+            // calendar entry — skip rather than create an orphan.
+            $sourceBusinessId = $variation->agentJob?->business_id;
+            if (empty($sourceBusinessId)) {
+                continue;
+            }
+
             // Find which platforms already have a calendar entry for this variation this week
             $usedPlatforms = ContentCalendar::where('content_variation_id', $variationId)
                 ->whereBetween('scheduled_at', [now()->startOfWeek(), now()->endOfWeek()])
@@ -85,6 +93,7 @@ class RepurposeContent implements ShouldQueue
                 };
 
                 ContentCalendar::create([
+                    'business_id' => $sourceBusinessId,
                     'title' => 'Repurposed: '.Str::limit($variation->content, 60),
                     'platform' => $platform,
                     'content_type' => $defaultType,

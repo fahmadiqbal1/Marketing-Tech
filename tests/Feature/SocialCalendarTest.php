@@ -51,6 +51,10 @@ class SocialCalendarTest extends TestCase
     private function makeEntry(array $attrs = []): ContentCalendar
     {
         return ContentCalendar::create(array_merge([
+            // Every calendar row must belong to a tenant (model guard). Default to
+            // the dashboard user's business so rows created here are visible to the
+            // authenticated conflict checks in the create endpoint.
+            'business_id'      => $this->dashboardUser()->business_id,
             'title'            => 'Existing Post',
             'platform'         => 'instagram',
             'content_type'     => 'post',

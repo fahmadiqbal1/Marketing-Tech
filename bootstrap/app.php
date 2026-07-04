@@ -25,12 +25,18 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->throttleApi('60,1');
 
+        // Custom careers-domain (CNAME) routing — must run BEFORE routing so it can
+        // rewrite a matching-Host request onto the internal careers routes. No-op
+        // (one cached lookup) for every non-careers Host.
+        $middleware->prepend(\App\Http\Middleware\ResolveCareersDomain::class);
+
         // Baseline security headers (CSP, HSTS, X-Frame-Options, …) on every response.
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
         // Route middleware aliases.
         $middleware->alias([
-            'feature' => \App\Http\Middleware\RequiresFeature::class,
+            'feature'         => \App\Http\Middleware\RequiresFeature::class,
+            'careers-domain'  => \App\Http\Middleware\EnsureCareersDomain::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

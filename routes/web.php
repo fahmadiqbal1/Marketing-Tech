@@ -24,6 +24,18 @@ Route::get ('/careers/{businessSlug}/{job}',         [\App\Http\Controllers\Care
 Route::post('/careers/{businessSlug}/{job}/apply',   [\App\Http\Controllers\CareersController::class, 'apply'])
     ->middleware('throttle:10,1')->name('careers.apply');
 
+// ── Custom careers-domain routing (CNAME) ──────────────────────────────────
+// Served at the ROOT of a client's own careers_domain. ResolveCareersDomain
+// (global, pre-routing) rewrites a matching-Host request under this prefix and
+// tags it with the resolved business; `careers-domain` 404s any un-tagged hit.
+// Not linked directly — the prefix is an internal rewrite target only.
+Route::middleware('careers-domain')->prefix('_careers-domain')->group(function () {
+    Route::get ('/',              [\App\Http\Controllers\CareersController::class, 'domainIndex'])->name('careers.domain.index');
+    Route::post('/{job}/apply',   [\App\Http\Controllers\CareersController::class, 'domainApply'])
+        ->middleware('throttle:10,1')->name('careers.domain.apply');
+    Route::get ('/{job}',         [\App\Http\Controllers\CareersController::class, 'domainShow'])->name('careers.domain.show');
+});
+
 // ── Authentication routes ─────────────────────────────────────────────────────
 Route::get('/login',    [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login',   [AuthController::class, 'login'])->middleware('throttle:20,1');
@@ -80,7 +92,9 @@ Route::prefix('admin')->name('admin.')
         Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
         Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
         Route::post('/tenants/{business}/brand-voice', [\App\Http\Controllers\AdminController::class, 'setBrandVoice'])->name('brand-voice');
+        Route::post('/tenants/{business}/careers-domain', [\App\Http\Controllers\AdminController::class, 'setCareersDomain'])->name('careers-domain');
         Route::post('/tenants/{business}/impersonate', [\App\Http\Controllers\AdminController::class, 'impersonate'])->name('impersonate');
+        Route::post('/tenants/{business}/purge',       [\App\Http\Controllers\AdminController::class, 'purgeTenant'])->name('purge');
     });
 
 // ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
@@ -320,9 +334,10 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/candidates/apply', [DashboardController::class, 'apiCandidateApply']);
             Route::patch('/candidates/{id}', [DashboardController::class, 'apiPatchCandidate']);
             // Hiring: job-posting management
-            Route::get  ('/job-postings',        [\App\Http\Controllers\HiringController::class, 'apiJobPostings']);
-            Route::post ('/job-postings',        [\App\Http\Controllers\HiringController::class, 'apiCreateJob']);
-            Route::patch('/job-postings/{id}',   [\App\Http\Controllers\HiringController::class, 'apiSetJobStatus']);
+            Route::get  ('/job-postings',            [\App\Http\Controllers\HiringController::class, 'apiJobPostings']);
+            Route::post ('/job-postings',            [\App\Http\Controllers\HiringController::class, 'apiCreateJob']);
+            Route::patch('/job-postings/{id}',       [\App\Http\Controllers\HiringController::class, 'apiSetJobStatus']);
+            Route::post ('/job-postings/{id}/promote', [\App\Http\Controllers\HiringController::class, 'apiPromoteJob']);
 
             // Social platform OAuth app credentials
             Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);

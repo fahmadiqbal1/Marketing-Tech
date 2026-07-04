@@ -82,7 +82,7 @@ class ContentAgent extends BaseAgent
             'hashtag_strategy' => $this->toolHashtagStrategy($args),
             'trend_analysis' => $this->toolTrendAnalysis($args),
             'cross_platform_adapt' => $this->toolCrossPlatformAdapt($args),
-            'create_content_calendar' => $this->toolCreateContentCalendar($args),
+            'create_content_calendar' => $this->toolCreateContentCalendar($args, $job),
             'select_hashtags'           => $this->toolSelectHashtags($args),
             'generate_platform_variants'=> $this->toolGeneratePlatformVariants($args, $job),
             'find_trending_audio'       => $this->toolFindTrendingAudio($args),
@@ -862,8 +862,18 @@ PROMPT;
         }
     }
 
-    private function toolCreateContentCalendar(array $args): string
+    private function toolCreateContentCalendar(array $args, AgentJob $job): string
     {
+        // Every calendar entry must belong to a tenant. In a queue there is no
+        // auth, so we take the business from the AgentJob. Refuse loudly rather
+        // than let the model guard throw mid-loop (untargeted jobs must not
+        // create ownerless rows — that was the "empty draft tasks" bug).
+        if (empty($job->business_id)) {
+            return $this->toolResult(false, null,
+                'This agent job has no business_id, so it cannot create calendar entries. '
+                . 'Dispatch the job with a business_id set.');
+        }
+
         $brandName = $args['brand_name'];
         $platforms = $args['platforms'] ?? [];
         $frequency = $args['frequency'] ?? 'daily';
@@ -931,13 +941,23 @@ PROMPT;
                     $contentType = $defaultTypes[$platform][0] ?? 'post';
                 }
 
+                // Never create an empty draft — the whole point of this tool is
+                // to persist REAL content the model just wrote. Skip (don't
+                // fabricate) anything without a caption.
+                $draftContent = trim((string) ($entry['draft_content'] ?? ''));
+                if ($draftContent === '') {
+                    $skipped[] = "{$platform}/{$contentType}: empty draft_content — skipped";
+                    continue;
+                }
+
                 $scheduledAt = now()->addDays((int) ($entry['day'] ?? 1));
 
                 $calendar = ContentCalendar::create([
+                    'business_id' => $job->business_id,
                     'title' => $entry['title'] ?? "Day {$entry['day']} — {$platform}",
                     'platform' => $platform,
                     'content_type' => $contentType,
-                    'draft_content' => $entry['draft_content'] ?? null,
+                    'draft_content' => $draftContent,
                     'status' => 'draft',
                     'scheduled_at' => $scheduledAt,
                     'hashtags' => $entry['hashtags'] ?? [],

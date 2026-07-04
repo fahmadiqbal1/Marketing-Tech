@@ -10,7 +10,7 @@
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 px-4 py-12">
     <div class="max-w-2xl mx-auto">
-        <a href="{{ route('careers.index', $business->slug) }}" class="text-sm text-violet-400 hover:text-violet-300">← All roles</a>
+        <a href="{{ $careersBase }}" class="text-sm text-violet-400 hover:text-violet-300">← All roles</a>
 
         <h1 class="text-3xl font-bold text-white mt-4">{{ $posting->title }}</h1>
         <p class="text-slate-500 text-sm mt-1">
@@ -38,7 +38,7 @@
                 <div class="mb-4 bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 text-red-400 text-sm">{{ $errors->first() }}</div>
             @endif
 
-            <form method="POST" action="{{ route('careers.apply', [$business->slug, $posting->id]) }}" enctype="multipart/form-data" class="space-y-4">
+            <form method="POST" action="{{ $careersBase . '/' . $posting->id . '/apply' }}" enctype="multipart/form-data" class="space-y-4">
                 @csrf
                 <div>
                     <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1.5">Full name</label>

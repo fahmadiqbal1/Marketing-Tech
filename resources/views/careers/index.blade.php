@@ -16,7 +16,7 @@
         </div>
 
         @forelse ($jobs as $job)
-            <a href="{{ route('careers.show', [$business->slug, $job->id]) }}"
+            <a href="{{ $careersBase . '/' . $job->id }}"
                class="block bg-slate-900 border border-slate-800 hover:border-violet-500/50 rounded-2xl p-5 mb-4 transition">
                 <div class="flex items-center justify-between">
                     <div>

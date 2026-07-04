@@ -2,6 +2,7 @@
 
 namespace App\Services\Campaign;
 
+use App\Models\Business;
 use App\Models\ContentCalendar;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Support\Facades\Cache;
@@ -33,12 +34,22 @@ class CampaignApprovalService
         $preview = $pending['preview'] ?? [];
         $created = [];
 
+        // Resolve the owning business from the Telegram chat — calendar entries
+        // must belong to a tenant. Without it we can't create owned rows.
+        $businessId = $this->resolveBusinessId($chatId);
+        if (! $businessId) {
+            $this->telegram()->sendMessage($chatId,
+                '⚠️ Could not match this chat to a business. Ask your operator to link your Telegram chat.');
+            return;
+        }
+
         foreach ($brief->targetPlatforms as $platform) {
             $variant = $preview['variants'][$platform] ?? null;
             if (!$variant) continue;
 
             try {
                 ContentCalendar::create([
+                    'business_id'       => $businessId,
                     'title'             => $brief->keyMessage,
                     'platform'          => $platform,
                     'content_type'      => $brief->getFormatForPlatform($platform),
@@ -97,6 +108,17 @@ class CampaignApprovalService
             $pending['preview']['media_key'] ?? null,
             'none',
         )->onQueue('agents');
+    }
+
+    /** Match a Telegram chat id to the business whose allowed chat ids contain it. */
+    private function resolveBusinessId(int $chatId): ?string
+    {
+        $business = Business::all()->first(function (Business $b) use ($chatId) {
+            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
+            return in_array($chatId, array_map('intval', $allowed), true);
+        });
+
+        return $business?->id;
     }
 
     public function requestEdit(string $campaignId, int $chatId, int $msgId): void

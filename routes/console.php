@@ -41,6 +41,10 @@ Schedule::job(new CheckAllSocialAccountHealth, 'low')->hourly();
 use App\Jobs\PruneRejectedCandidates;
 Schedule::job(new PruneRejectedCandidates, 'low')->dailyAt('02:30');
 
+// Hiring: daily top-5 candidate digest to each business (queue: low)
+use App\Jobs\SendCandidateDigest;
+Schedule::job(new SendCandidateDigest, 'low')->dailyAt('17:00');
+
 // Intelligence: extract strategic insights from outcome patterns (daily at 04:00)
 use App\Jobs\ExtractStrategicInsights;
 Schedule::job(new ExtractStrategicInsights, 'low')->dailyAt('04:00');

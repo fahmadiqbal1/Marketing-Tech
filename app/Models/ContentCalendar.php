@@ -23,6 +23,42 @@ class ContentCalendar extends Model
             }
         });
 
+        // ── Empty-draft guard ────────────────────────────────────────────────
+        // Registered AFTER the auth-fill closure above so business_id is already
+        // resolved by the time we check it. This is the permanent backstop for
+        // the "empty draft tasks" bug: ProcessTrends created 363 ownerless rows
+        // with draft_content=null and business_id=null that sat in the calendar
+        // forever. Fail loud instead of silently producing orphans.
+        static::creating(function (self $model) {
+            // 1) Every calendar entry MUST belong to a tenant. Queue/console
+            //    contexts have no auth, so callers there must set business_id
+            //    explicitly (e.g. from the AgentJob's business_id).
+            if (empty($model->business_id)) {
+                throw new \DomainException(
+                    'ContentCalendar requires a business_id. In a queue or console context '
+                    . 'there is no authenticated user, so set business_id explicitly (e.g. from '
+                    . 'the AgentJob). Orphaned calendar entries (business_id=null) are not permitted.'
+                );
+            }
+
+            // 2) A draft with no content will never publish and never enrich
+            //    unless it is explicitly awaiting enrichment. Callers that
+            //    intentionally create an empty-then-enrich row MUST set
+            //    metadata['pending_enrichment']=true (EnrichCalendarEntryJob
+            //    then fills draft_content from the title). Everything else must
+            //    ship real content at creation time.
+            if ($model->status === 'draft' && trim((string) $model->draft_content) === '') {
+                $pendingEnrichment = (bool) (($model->metadata['pending_enrichment'] ?? false));
+                if (! $pendingEnrichment) {
+                    throw new \DomainException(
+                        'ContentCalendar draft has empty draft_content. Provide real content, or '
+                        . "set metadata['pending_enrichment']=true if an enrichment job will populate "
+                        . 'it from the title.'
+                    );
+                }
+            }
+        });
+
         // Push an approval card to Telegram when an entry enters 'pending'.
         // Skip when draft_content is still empty — the enrichment job will
         // populate it and re-trigger this hook with the real content.

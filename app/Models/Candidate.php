@@ -27,12 +27,13 @@ class Candidate extends Model
         'summary', 'years_experience', 'current_title', 'current_company', 'skills', 'education',
         'experience', 'certifications', 'languages', 'source', 'pipeline_stage', 'pipeline_notes',
         'stage_updated_at', 'score', 'score_details', 'scored_for_job', 'cv_raw', 'outreach_history', 'embedding',
+        'digested_at',
     ];
 
     protected $casts = [
         'skills' => 'array', 'education' => 'array', 'experience' => 'array',
         'certifications' => 'array', 'languages' => 'array', 'score_details' => 'array',
-        'outreach_history' => 'array', 'stage_updated_at' => 'datetime',
+        'outreach_history' => 'array', 'stage_updated_at' => 'datetime', 'digested_at' => 'datetime',
     ];
 
     public function getSkillsTextAttribute(): string

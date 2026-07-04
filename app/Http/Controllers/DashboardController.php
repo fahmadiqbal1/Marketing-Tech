@@ -1522,6 +1522,16 @@ class DashboardController extends Controller
             }
         }
 
+        // When the user provides only a title (no draft body), the row is a
+        // placeholder awaiting enrichment. Flag it so the empty-draft guard on
+        // the model permits it — EnrichCalendarEntryJob (if requested) or a
+        // later manual edit fills the caption from the title.
+        if (trim((string) ($validated['draft_content'] ?? '')) === '') {
+            $validated['metadata'] = array_merge((array) ($validated['metadata'] ?? []), [
+                'pending_enrichment' => true,
+            ]);
+        }
+
         $entry = ContentCalendar::create($validated);
 
         // Optional: dispatch the content agent to enrich the draft with hashtags,

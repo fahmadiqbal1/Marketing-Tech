@@ -119,6 +119,24 @@
         </form>
     </div>
 
+    {{-- Careers domain (custom CNAME for the client's careers page) --}}
+    @php $platformHost = parse_url(config('app.url'), PHP_URL_HOST) ?: 'marketing.avivahealthcare.org'; @endphp
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-white mb-1">Careers domain</p>
+        <p class="text-xs text-slate-500 mb-3">Serve this client's careers page on their own domain (e.g. <span class="font-mono text-slate-400">careers.theircompany.com</span>). Leave blank to use the shared link.</p>
+        <form method="POST" action="{{ route('admin.careers-domain', $business->id) }}" class="flex flex-wrap gap-2">@csrf
+            <input type="text" name="careers_domain" value="{{ $business->careers_domain }}" placeholder="careers.theircompany.com" autocomplete="off"
+                   class="flex-1 min-w-[220px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm placeholder-slate-500">
+            <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Save domain</button>
+        </form>
+        <div class="mt-3 text-xs text-slate-400 bg-slate-800/50 rounded-xl p-3 space-y-1">
+            <p class="text-slate-300 font-medium">DNS setup (in the client's domain registrar):</p>
+            <p>1. Add a CNAME record: <span class="font-mono text-slate-200">{{ $business->careers_domain ?: 'careers.theircompany.com' }}</span> → <span class="font-mono text-slate-200">{{ $platformHost }}</span></p>
+            <p>2. In CyberPanel, add the domain and issue an SSL certificate (Let's Encrypt) for it.</p>
+            <p>3. Once DNS + SSL are live, their careers page loads at <span class="font-mono text-slate-200">https://{{ $business->careers_domain ?: 'careers.theircompany.com' }}</span> — their domain stays in the address bar.</p>
+        </div>
+    </div>
+
     {{-- Users --}}
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <p class="text-sm font-semibold text-white mb-3">Users ({{ $business->users->count() }})</p>
@@ -148,6 +166,24 @@
             <div class="sm:col-span-3">
                 <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Add member</button>
             </div>
+        </form>
+    </div>
+
+    {{-- Danger zone — permanent, irreversible deletion of the client + all data --}}
+    <div class="bg-red-500/5 border border-red-500/30 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-red-400 mb-1">Danger zone</p>
+        <p class="text-xs text-slate-400 mb-3">
+            Permanently delete <span class="text-slate-200 font-medium">{{ $business->name }}</span> and
+            <span class="text-slate-200 font-medium">every</span> piece of their data — campaigns, calendar,
+            social accounts, candidates, users, everything. This cannot be undone. Superadmins are never deleted.
+            To confirm, type the client's name exactly: <span class="text-slate-200 font-mono">{{ $business->name }}</span>
+        </p>
+        <form method="POST" action="{{ route('admin.purge', $business->id) }}"
+              onsubmit="return confirm('Permanently delete {{ $business->name }} and ALL their data? This cannot be undone.')"
+              class="flex flex-wrap gap-2">@csrf
+            <input type="text" name="confirm_name" placeholder="Type the client name to confirm" required autocomplete="off"
+                   class="flex-1 min-w-[220px] bg-slate-800 border border-red-500/40 rounded-xl px-3 py-2 text-white text-sm placeholder-slate-500">
+            <button class="bg-red-600 hover:bg-red-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Delete client permanently</button>
         </form>
     </div>
 </div>

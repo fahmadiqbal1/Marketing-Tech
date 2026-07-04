@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Agents\ContentAgent;
 use App\Models\AgentJob;
+use App\Models\Business;
 use App\Models\ContentCalendar;
 use App\Models\SocialAccount;
 use App\Models\SystemEvent;
@@ -15,12 +16,22 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * Tops up each business's content calendar when it's running thin.
+ *
+ * Business-scoped by design: it iterates tenants that have connected social
+ * accounts and dispatches ContentAgent jobs WITH business_id set, so the agent
+ * writes owned content (never the ownerless rows the old global version fed the
+ * content pipeline).
+ */
 class AutoReplenishContent implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 1;
     public int $timeout = 60;
+
+    private const MAX_RUNNING_JOBS = 5;
 
     public function __construct()
     {
@@ -29,59 +40,79 @@ class AutoReplenishContent implements ShouldQueue
 
     public function handle(): void
     {
-        $connectedPlatforms = SocialAccount::connected()->pluck('platform')->unique();
+        // Group connected accounts by business; skip the orphan (null) bucket.
+        $byBusiness = SocialAccount::connected()
+            ->whereNotNull('business_id')
+            ->get(['business_id', 'platform'])
+            ->groupBy('business_id');
 
-        if ($connectedPlatforms->isEmpty()) {
+        if ($byBusiness->isEmpty()) {
             return;
         }
 
-        // Safety: don't dispatch more agent jobs if queue is busy
-        $runningJobs = AgentJob::whereIn('status', ['pending', 'running'])->count();
-        if ($runningJobs >= 5) {
-            Log::info('AutoReplenishContent: skipped — too many running agent jobs', ['count' => $runningJobs]);
-
-            return;
-        }
-
-        foreach ($connectedPlatforms as $platform) {
-            $cooldownKey = "auto-replenish:{$platform}:last_run";
-
-            // 24h cooldown per platform
-            if (Cache::has($cooldownKey)) {
+        foreach ($byBusiness as $businessId => $accounts) {
+            $business = Business::find($businessId);
+            if (! $business || ! $business->is_active) {
                 continue;
             }
 
-            // Count calendar entries for next 7 days
-            $upcomingCount = ContentCalendar::forPlatform($platform)
-                ->whereIn('status', ['draft', 'scheduled'])
-                ->where('scheduled_at', '>', now())
-                ->where('scheduled_at', '<=', now()->addDays(7))
+            // Safety: don't dispatch more agent jobs if the queue is already busy
+            // (checked per iteration so a burst of tenants can't blow past the cap).
+            $runningJobs = AgentJob::withoutGlobalScopes()
+                ->whereIn('status', ['pending', 'running'])
                 ->count();
+            if ($runningJobs >= self::MAX_RUNNING_JOBS) {
+                Log::info('AutoReplenishContent: skipped — too many running agent jobs', ['count' => $runningJobs]);
 
-            if ($upcomingCount >= 3) {
-                continue;
+                return;
             }
 
-            // Log action BEFORE dispatching (anti-spam audit trail)
-            SystemEvent::create([
-                'level' => 'info',
-                'message' => "AutoReplenish: dispatching ContentAgent for {$platform} (only {$upcomingCount} entries in next 7 days)",
-            ]);
+            foreach ($accounts->pluck('platform')->unique() as $platform) {
+                $cooldownKey = "auto-replenish:{$business->id}:{$platform}:last_run";
 
-            // Set cooldown BEFORE dispatching to prevent duplicate dispatches
-            Cache::put($cooldownKey, true, now()->addHours(24));
+                // 24h cooldown per business+platform
+                if (Cache::has($cooldownKey)) {
+                    continue;
+                }
 
-            // Dispatch ContentAgent to generate social content
-            AgentJob::create([
-                'agent_type' => 'content',
-                'agent_class' => ContentAgent::class,
-                'task_type' => 'social',
-                'instruction' => "Create 3 engaging {$platform} posts for the content calendar. Use the create_content_calendar tool. Focus on educational and entertaining content pillars.",
-                'short_description' => "Auto-replenish {$platform} content calendar",
-                'status' => 'pending',
-            ]);
+                // Count THIS business's calendar entries for the next 7 days.
+                $upcomingCount = ContentCalendar::withoutGlobalScopes()
+                    ->where('business_id', $business->id)
+                    ->forPlatform($platform)
+                    ->whereIn('status', ['draft', 'scheduled'])
+                    ->where('scheduled_at', '>', now())
+                    ->where('scheduled_at', '<=', now()->addDays(7))
+                    ->count();
 
-            Log::info("AutoReplenishContent: dispatched ContentAgent for {$platform}");
+                if ($upcomingCount >= 3) {
+                    continue;
+                }
+
+                // Log action BEFORE dispatching (anti-spam audit trail)
+                SystemEvent::create([
+                    'message' => "AutoReplenish [{$business->name} · {$platform}]: dispatching ContentAgent "
+                        . "(only {$upcomingCount} entries in next 7 days)",
+                ]);
+
+                // Set cooldown BEFORE dispatching to prevent duplicate dispatches
+                Cache::put($cooldownKey, true, now()->addHours(24));
+
+                // Dispatch a business-scoped ContentAgent job to generate content.
+                AgentJob::create([
+                    'business_id'       => $business->id,
+                    'agent_type'        => 'content',
+                    'agent_class'       => ContentAgent::class,
+                    'task_type'         => 'social',
+                    'instruction'       => "Create 3 engaging {$platform} posts for {$business->name}'s content calendar. "
+                        . "Write full captions + hashtags, then save each as a draft via the create_content_calendar tool. "
+                        . "Focus on educational and entertaining content pillars.",
+                    'short_description' => "Auto-replenish {$platform} content calendar",
+                    'status'            => 'pending',
+                    'metadata'          => ['source' => 'auto_replenish', 'platform' => $platform],
+                ]);
+
+                Log::info("AutoReplenishContent: dispatched ContentAgent for {$business->slug}/{$platform}");
+            }
         }
     }
 }
