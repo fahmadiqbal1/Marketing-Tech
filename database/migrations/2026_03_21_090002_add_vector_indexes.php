@@ -19,6 +19,11 @@ return new class extends Migration
             return;
         }
 
+        // ivfflat/hnsw builds on 1536-dim columns need >64MB maintenance_work_mem
+        // (pgvector asks for ~78MB with lists=100); the Postgres default is 64MB.
+        // Session-level SET needs no special privileges.
+        DB::statement("SET maintenance_work_mem = '128MB'");
+
         // IVFFlat index on knowledge_base.embedding (up to 2000 dims — cosine similarity)
         // Note: IVFFlat requires > 0 rows; guard against missing column
         $hasKbEmbedding = DB::select(
@@ -51,6 +56,8 @@ return new class extends Migration
                  WITH (m = 16, ef_construction = 64)'
             );
         }
+
+        DB::statement('RESET maintenance_work_mem');
     }
 
     public function down(): void
