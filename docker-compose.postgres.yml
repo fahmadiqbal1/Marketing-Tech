@@ -1,0 +1,27 @@
+# Production Postgres (pgvector) for marketing.avivahealthcare.org.
+# Tracked in git so deploy.sh's `git clean` can never delete it (it was a
+# server-local untracked file until 2026-07-04, which aborted every deploy).
+# Recreate/start:  docker compose -f docker-compose.postgres.yml up -d
+# DB is bound to 127.0.0.1 only; password matches the app .env / phpunit.xml.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: marketing-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: opsplatform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - marketing_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d opsplatform"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  marketing_pgdata:
