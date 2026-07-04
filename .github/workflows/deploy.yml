@@ -42,12 +42,12 @@ jobs:
     name: Verify deployed version
     needs: promote
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - name: Wait for VPS auto-deploy to converge
         run: |
           echo "Waiting for https://marketing.avivahealthcare.org/version.txt == $GITHUB_SHA"
-          for i in $(seq 1 32); do
+          for i in $(seq 1 56); do
             live=$(curl -fsS -m 10 https://marketing.avivahealthcare.org/version.txt 2>/dev/null || true)
             echo "Attempt $i: live=$live"
             if [ "$live" = "$GITHUB_SHA" ]; then
@@ -57,5 +57,5 @@ jobs:
             fi
             sleep 15
           done
-          echo "VPS did not converge to $GITHUB_SHA within 8 minutes"
+          echo "VPS did not converge to $GITHUB_SHA within 14 minutes"
           exit 1
