@@ -26,7 +26,10 @@ class TenantPurge extends Command
     {
         $ref = (string) $this->argument('business');
 
-        $business = Business::where('id', $ref)->orWhere('slug', $ref)->first();
+        // id is uuid — querying it with a slug string makes Postgres throw 22P02.
+        $business = \Illuminate\Support\Str::isUuid($ref)
+            ? Business::find($ref)
+            : Business::where('slug', $ref)->first();
         if (! $business) {
             $this->error("No business found matching id or slug: {$ref}");
             return self::FAILURE;
