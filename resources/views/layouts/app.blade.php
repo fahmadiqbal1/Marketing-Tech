@@ -199,6 +199,24 @@
         }
         .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
+        /* ── Secondary button (slate, matches .btn-primary scale) ── */
+        .btn-secondary {
+            background: #1e293b;                     /* slate-800 */
+            color: #e2e8f0;                          /* slate-200 */
+            font-size: 0.875rem;
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            font-weight: 500;
+            transition: all 0.2s ease;
+            border: 1px solid rgba(71,85,105,0.7);   /* slate-600/70 */
+        }
+        .btn-secondary:hover {
+            background: #334155;                      /* slate-700 */
+            border-color: rgba(100,116,139,0.8);      /* slate-500/80 */
+            color: #fff;
+        }
+        .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+
         /* ── Form inputs ─────────────────────────────────────────── */
         .form-input {
             background: rgba(30,41,59,0.8);
@@ -391,6 +409,9 @@
                 <h1 class="text-base font-semibold text-white">@yield('title', 'Overview')</h1>
                 <p class="text-xs text-slate-500 hidden sm:block">@yield('subtitle', 'Autonomous Business Operations Platform')</p>
             </div>
+            @auth
+                @include('partials.page-guide')
+            @endauth
         </div>
         <div class="flex items-center gap-3">
             <span class="text-xs text-slate-500" id="last-updated">–</span>

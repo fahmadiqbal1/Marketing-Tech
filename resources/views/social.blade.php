@@ -40,14 +40,16 @@
                 :class="activeTab === '{{ $tab }}' ? 'border-b-2 border-violet-500 text-white' : 'text-slate-400 hover:text-slate-200'"
                 class="px-4 py-2 text-sm font-medium transition-colors -mb-px whitespace-nowrap">{{ $label }}</button>
             @endforeach
-                {{-- ── Settings Tab ─────────────────────────────────────────── --}}
+        </div>{{-- /tab-bar --}}
+
+        {{-- ── Settings Tab ─────────────────────────────────────────── --}}
                 <div x-show="activeTab === 'settings'" x-cloak>
                     <div x-data="credentialsComponent()" x-init="init()" class="space-y-6">
                         <h2 class="text-lg font-semibold text-white mb-4">Social Platform Credentials</h2>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                             <template x-for="cred in credentials" :key="cred.platform">
                                 <div class="bg-slate-800 rounded-xl border border-slate-700 p-5 flex flex-col gap-3">
-                                    <div class="flex items-center gap-2 mb-2">
+                                    <div class="flex items-center gap-2">
                                         <span x-html="platformIcon(cred.platform)"></span>
                                         <span class="font-semibold text-white text-base capitalize" x-text="cred.platform"></span>
                                         <button @click="openGuide(cred.platform)" class="ml-auto text-xs text-violet-400 hover:text-violet-300 hover:underline flex items-center gap-1">
@@ -55,16 +57,16 @@
                                             Setup guide
                                         </button>
                                     </div>
-                                    <div class="mb-2">
+                                    <div>
                                         <label class="text-xs text-slate-400 mb-1 block">Callback URL</label>
                                         <div class="flex items-center gap-2">
                                             <input type="text" :value="cred.callback_url" readonly class="form-input w-full bg-slate-900 text-slate-400">
-                                            <button @click="copyToClipboard(cred.callback_url)" class="btn-secondary px-2 py-1 text-xs">Copy</button>
+                                            <button @click="copyToClipboard(cred.callback_url)" class="btn-secondary px-3 py-1.5 text-xs flex-shrink-0 whitespace-nowrap">Copy</button>
                                         </div>
                                         <div class="bg-amber-500/20 text-amber-400 text-xs rounded px-2 py-1 mt-1">This exact URL must be added to your app's Authorized Redirect URIs</div>
                                     </div>
                                     <template x-for="field in platformFields[cred.platform] || defaultFields" :key="field.key">
-                                        <div class="mt-2">
+                                        <div>
                                             <label class="text-xs text-slate-400 mb-1 block" x-text="field.label + (field.required ? '' : ' (optional)')"></label>
                                             <input
                                                 :type="field.type || 'text'"
@@ -74,7 +76,7 @@
                                                 :placeholder="field.label">
                                         </div>
                                     </template>
-                                    <div class="flex items-center gap-2 mt-3">
+                                    <div class="flex items-center gap-2 flex-wrap">
                                         <button @click="saveAndVerify(cred)" :disabled="cred.saving" class="btn-primary px-3 py-1.5 text-xs disabled:opacity-50">
                                             <span x-show="!cred.saving">Save & Verify</span>
                                             <span x-show="cred.saving">Verifying…</span>
@@ -269,7 +271,6 @@
             }
         }
         </script>
-        </div>
 
         {{-- ── Calendar Tab ─────────────────────────────────────────── --}}
         <div x-show="activeTab === 'calendar'" x-cloak>
