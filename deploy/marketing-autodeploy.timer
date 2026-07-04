@@ -1,0 +1,12 @@
+# MIRROR of /etc/systemd/system/marketing-autodeploy.timer on the production VPS.
+[Unit]
+Description=Run marketing auto-deploy every 2 minutes
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=marketing-autodeploy.service
+
+[Install]
+WantedBy=timers.target

@@ -1,5 +1,14 @@
 name: Deploy to marketing.avivahealthcare.org
 
+# Pull-based deploy (2026-07-04): GitHub runners could not reliably reach the
+# VPS on port 22 (provider-level drops -> intermittent "dial tcp: i/o timeout"),
+# so CI no longer SSHes in. Instead:
+#   1. tests run (gate unchanged)
+#   2. the tested commit is promoted to the `release` branch
+#   3. the VPS polls `origin/release` every 2 min (marketing-autodeploy.timer)
+#      and runs deploy.sh — see deploy/ in this repo for the server scripts
+#   4. CI verifies the live site reports the promoted SHA via /version.txt
+
 on:
   push:
     branches:
@@ -15,28 +24,38 @@ jobs:
     name: Tests
     uses: ./.github/workflows/test.yml
 
-  deploy:
-    name: SSH deploy
+  promote:
+    name: Promote to release
     needs: test          # production deploy is blocked unless the suite is green
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fast-forward release to tested commit
+        run: git push origin HEAD:release --force
+
+  verify:
+    name: Verify deployed version
+    needs: promote
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Run deploy script on VPS
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.DEPLOY_SSH_HOST }}
-          username: ${{ secrets.DEPLOY_SSH_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          port: 22
-          command_timeout: 8m
-          script: /home/marketing.avivahealthcare.org/deploy.sh
-
-      - name: Verify site responds
+      - name: Wait for VPS auto-deploy to converge
         run: |
-          for i in 1 2 3 4 5; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" https://marketing.avivahealthcare.org/)
-            echo "Attempt $i: HTTP $code"
-            if [ "$code" = "200" ] || [ "$code" = "302" ]; then exit 0; fi
-            sleep 5
+          echo "Waiting for https://marketing.avivahealthcare.org/version.txt == $GITHUB_SHA"
+          for i in $(seq 1 32); do
+            live=$(curl -fsS -m 10 https://marketing.avivahealthcare.org/version.txt 2>/dev/null || true)
+            echo "Attempt $i: live=$live"
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              code=$(curl -s -o /dev/null -w "%{http_code}" -m 10 https://marketing.avivahealthcare.org/health)
+              echo "Deployed. /health -> HTTP $code"
+              [ "$code" = "200" ] && exit 0
+            fi
+            sleep 15
           done
+          echo "VPS did not converge to $GITHUB_SHA within 8 minutes"
           exit 1

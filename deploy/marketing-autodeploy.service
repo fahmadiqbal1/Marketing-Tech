@@ -1,0 +1,12 @@
+# MIRROR of /etc/systemd/system/marketing-autodeploy.service on the production VPS.
+[Unit]
+Description=Marketing platform auto-deploy (poll origin/release, deploy)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=marke8170
+Group=marke8170
+Environment=HOME=/home/marketing.avivahealthcare.org
+ExecStart=/usr/local/bin/marketing-autodeploy.sh
