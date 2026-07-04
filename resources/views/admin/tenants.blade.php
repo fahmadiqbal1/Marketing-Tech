@@ -60,6 +60,36 @@
                     @endforeach
                 </select>
             </div>
+            <div class="sm:col-span-2 border-t border-slate-800 pt-3 mt-1">
+                <p class="text-xs font-semibold text-slate-300 mb-1">Tell us about the business <span class="text-slate-500 font-normal">(all optional — powers automatic understanding)</span></p>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Website URL</label>
+                <input type="url" name="website_url" placeholder="https://calengsol.com" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                <p class="text-[11px] text-slate-500 mt-1">We'll read it to learn their services and tone automatically.</p>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Careers domain</label>
+                <input type="text" name="careers_domain" placeholder="careers.calengsol.com" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                <p class="text-[11px] text-slate-500 mt-1">Their own domain for the jobs page (CNAME to us).</p>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">LinkedIn page</label>
+                <input type="url" name="linkedin_url" placeholder="https://linkedin.com/company/…" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Facebook page</label>
+                <input type="url" name="facebook_url" placeholder="https://facebook.com/…" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Instagram</label>
+                <input type="url" name="instagram_url" placeholder="https://instagram.com/…" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 uppercase tracking-wider mb-1">Resume intake email</label>
+                <input type="email" name="intake_email" placeholder="careers@calengsol.com" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                <p class="text-[11px] text-slate-500 mt-1">The address they'll forward applications from.</p>
+            </div>
             <div class="sm:col-span-2">
                 <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2.5 rounded-xl">Create client</button>
             </div>

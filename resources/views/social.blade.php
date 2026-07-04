@@ -330,7 +330,9 @@
                                                   x-text="e.scheduled_at ? new Date(e.scheduled_at).toLocaleString() : 'unscheduled'"></span>
                                             <span class="text-slate-600 font-mono" x-text="'#' + e.id.substring(0,8)"></span>
                                         </div>
-                                        <p class="text-sm text-slate-200 truncate"
+                                        <p class="text-sm text-slate-200 truncate cursor-pointer hover:text-white"
+                                           title="Click to review the full post before approving"
+                                           @click="openEdit(e)"
                                            x-text="(e.draft_content || '_(empty draft)_').substring(0, 140)"></p>
                                     </div>
                                     <div class="flex flex-col gap-1 shrink-0">

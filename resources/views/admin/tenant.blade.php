@@ -137,6 +137,17 @@
         </div>
     </div>
 
+    {{-- Automated business understanding (website scrape → profile + knowledge) --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+            <p class="text-sm font-semibold text-white mb-1">Business understanding</p>
+            <p class="text-xs text-slate-500">Reads the client's website, learns their services/audience/tone, fills the profile and the agents' knowledge automatically.</p>
+        </div>
+        <form method="POST" action="{{ route('admin.understand', $business->id) }}">@csrf
+            <button class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium px-4 py-2 rounded-xl">Re-scan website</button>
+        </form>
+    </div>
+
     {{-- Users --}}
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <p class="text-sm font-semibold text-white mb-3">Users ({{ $business->users->count() }})</p>

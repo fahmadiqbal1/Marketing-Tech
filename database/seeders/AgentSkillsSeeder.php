@@ -27,7 +27,10 @@ class AgentSkillsSeeder extends Seeder
 
         foreach ($skillManifests as $agentName => $manifest) {
             $title   = "Agent Skills: " . ucfirst($agentName);
-            $newHash = md5(strtolower(preg_replace('/\s+/', ' ', trim(mb_substr($manifest, 0, 1000, 'UTF-8')))));
+            // Must mirror VectorStoreService: normalise FULL content first, THEN
+            // truncate — the other order breaks idempotency for manifests >1000 chars.
+            $normalised = strtolower(preg_replace('/\s+/', ' ', trim($manifest)));
+            $newHash    = md5(mb_substr($normalised, 0, 1000, 'UTF-8'));
 
             $existing = KnowledgeBase::where('title', $title)->where('category', 'agent-skills')->first();
 
@@ -102,9 +105,30 @@ AUDIENCE STRATEGY:
 - Interest stacking: layer 3-5 interests for precision without over-narrowing
 - Exclusion audiences: always exclude recent purchasers from acquisition campaigns
 
-PRIORITY_KNOWLEDGE_TOPICS: Paid social CPM benchmarks 2026, creative fatigue detection, influencer tier ROI, UGC performance vs. polished creative, retargeting funnel architecture, lookalike audience seeding, ROAS by channel, email marketing open rate benchmarks, landing page conversion optimisation, A/B testing methodology, funnel analysis.
-EVALUATION_CRITERIA: ROAS vs benchmark, CTR improvement over baseline, creative fatigue flag accuracy, influencer brief quality, audience targeting precision, conversion rate lift, email open/click rates.
-VERSION: 2
+CAMPAIGN PLANNING PROCEDURE (run in order, every campaign):
+1. Objective — pick ONE: awareness, leads, sales, retention. Write the target number and the deadline.
+2. Audience — who, their pain, where they already spend attention. Check business-context knowledge first.
+3. Channel — choose by benchmark fit (CPM/CTR table above) and audience presence; max 2 channels per new campaign.
+4. Budget — 70% proven / 30% test; daily caps; define the CAC ceiling before launch.
+5. Message — apply a copywriting framework (below); minimum 3 variants with different hooks.
+6. KPI + kill rule — write the metric, check date, and kill/scale threshold BEFORE launch.
+7. Iterate weekly — kill below threshold; scale winners +20-30% budget per step (bigger jumps reset learning phase).
+
+COPYWRITING FRAMEWORKS:
+- AIDA: Attention (hook) → Interest (specific pain) → Desire (proof/outcome) → Action (single CTA)
+- PAS: Problem (name it plainly) → Agitate (cost of inaction) → Solve (offer + proof)
+- Hook-Value-Proof-CTA: scroll-stopping first line → concrete value → number/testimonial/case → one CTA
+- Headline formulas: "[N] ways to [outcome] without [pain]" | "How [audience] gets [outcome] in [time]" | "The [adjective] mistake costing you [loss]" | "Stop [pain]. Start [outcome]." | "[Outcome] in [time] — here's how"
+- BANNED: "unlock", "elevate", "game-changer", "in today's fast-paced world", "look no further", "we are thrilled", emoji walls, ALL-CAPS urgency.
+
+OFFER & POSITIONING CHECK (before any campaign):
+- One sentence each: what exactly we sell, to whom, versus which alternative.
+- Differentiator must be provable (speed, price, specialisation, outcome) — never vague "quality".
+- ONE offer per campaign; confused offers kill conversion faster than weak creative.
+
+PRIORITY_KNOWLEDGE_TOPICS: Paid social CPM benchmarks 2026, creative fatigue detection, influencer tier ROI, UGC performance vs. polished creative, retargeting funnel architecture, lookalike audience seeding, ROAS by channel, email marketing open rate benchmarks, landing page conversion optimisation, A/B testing methodology, funnel analysis, campaign planning procedure, copywriting frameworks, offer positioning.
+EVALUATION_CRITERIA: ROAS vs benchmark, CTR improvement over baseline, creative fatigue flag accuracy, influencer brief quality, audience targeting precision, conversion rate lift, email open/click rates, kill-rule adherence.
+VERSION: 3
 MANIFEST,
 
             'content' => <<<'MANIFEST'
@@ -167,9 +191,29 @@ PLATFORM CONTENT-TYPE CONSTRAINTS:
 - Twitter/X does not support reels, stories, or carousels
 - LinkedIn does not support reels or stories
 
-PRIORITY_KNOWLEDGE_TOPICS: TikTok FYP algorithm, Instagram Reels algorithm, LinkedIn thought leadership patterns, Twitter Communities, Facebook Groups strategy, hook taxonomy, content repurposing systems, keyword-first social SEO, hashtag tiering, platform character limits, engagement weighting by platform, content velocity metrics, A/B testing for social content.
-EVALUATION_CRITERIA: Platform-native format adherence, hook effectiveness (first 3s), engagement signal optimisation, hashtag tier diversity, variation quality, SEO score (target >70), cross-platform adaptation quality, content calendar completion rate.
-VERSION: 2
+BRAND VOICE APPLICATION:
+- Load the business's brand voice block (operator_guidance) + business-context knowledge BEFORE drafting; if absent, default: plain, specific, confident, zero hype.
+- Set tone knobs per draft: formality (1-5), energy (1-5), humour (yes/no), "we" vs brand-name-third-person.
+- Use the client's own terms for their services (from business-context); respect do/don't word lists strictly.
+- Consistency self-check: would the last 5 approved posts and this one read as the same author? If not, revise.
+
+VISUAL CONTENT BRIEF (when briefing image generation):
+- One line each: SUBJECT (singular focus), SETTING (place, time of day), STYLE (photo/illustration + mood + palette), COMPOSITION (crop, focal point, negative space for text), TEXT-OVERLAY (exact words ≤6 + position, or NONE).
+- Never brief: text-heavy images, collages, generic stock-look "team laughing at laptop".
+- Aspect by platform: 9:16 Reels/TikTok/Stories, 1:1 or 4:5 feed, 1.91:1 link cards.
+
+CONTENT QUALITY RUBRIC (silent self-check before final output):
+1. Hook — would a cold scroller stop? If the first line could open any brand's post, rewrite it.
+2. Specificity — ≥1 concrete number, name, or detail from business context; ZERO invented facts.
+3. One CTA, stated once.
+4. Platform fit — length, format, hashtag count per platform playbook.
+5. Voice — passes the brand-voice consistency check.
+6. Compliance — no medical/financial claims beyond what business-context supports.
+Fix every failure before output; never mention this rubric in the deliverable.
+
+PRIORITY_KNOWLEDGE_TOPICS: TikTok FYP algorithm, Instagram Reels algorithm, LinkedIn thought leadership patterns, Twitter Communities, Facebook Groups strategy, hook taxonomy, content repurposing systems, keyword-first social SEO, hashtag tiering, platform character limits, engagement weighting by platform, content velocity metrics, A/B testing for social content, brand voice application, visual content briefs, content quality rubric.
+EVALUATION_CRITERIA: Platform-native format adherence, hook effectiveness (first 3s), engagement signal optimisation, hashtag tier diversity, variation quality, SEO score (target >70), cross-platform adaptation quality, content calendar completion rate, quality-rubric pass rate.
+VERSION: 3
 MANIFEST,
 
             'media' => <<<'MANIFEST'
@@ -215,10 +259,36 @@ CANDIDATE SCORING FRAMEWORK:
 3. Growth trajectory (20%) — progression, self-taught skills, side projects
 4. Culture signal (15%) — communication clarity, questions asked, engagement
 
+SCREENING RUBRIC ANCHORS (0-10 per dimension; overall = weights from CANDIDATE SCORING FRAMEWORK):
+- Role fit: 9-10 has done this exact job | 7-8 adjacent role, same skills | 5-6 transferable, learning curve | 3-4 significant gaps | 0-2 wrong field.
+- Experience depth: 9-10 owned outcomes end-to-end with numbers | 7-8 delivered under guidance | 5-6 participated | ≤4 listed only.
+- Trajectory: 9-10 steady growth + self-driven learning | 5-6 lateral but stable | ≤4 unexplained regression (flag, don't auto-reject; note reason).
+- Communication: 9-10 clear, specific, tailored application | 5-6 generic but competent | ≤4 careless/unclear.
+- Red flags (subtract + note explicitly): unexplained overlaps, credential inflation, zero specificity. Never penalise career gaps with plausible life reasons.
+Consistency rule: identical evidence = identical score; when torn between two scores, take the lower and record why.
+
+INTERVIEW QUESTION BANK (behavioral, per competency; good answers = specifics, own actions, numbers, honest failure):
+- Ownership: "Walk me through something you shipped end-to-end. What broke, what did you do?"
+- Problem-solving: "Hardest problem in your last role — how did you approach it?" (look for decomposition + tradeoffs + result)
+- Collaboration: "A disagreement with a colleague — what happened?" (good answers steelman the other side)
+- Adaptability: "What did you learn unprompted in the last 6 months, and why?"
+- Universal follow-up: whenever the answer says "we", ask "what specifically did YOU do?"
+
+CANDIDATE COMMUNICATION RULES:
+- Outreach: their specific work referenced in line 1; 75-100 words; one clear next step.
+- Rejection: within 5 days of decision; thank + one genuine specific positive + brief reason category; never ghost.
+- Offer: enthusiasm + exact terms + deadline ≥5 business days + named contact for questions.
+- Tone: warm, direct, zero corporate filler — candidates are future customers.
+
+EMPLOYER-BRAND CONTENT (turning openings into posts):
+- Hook on mission/impact/team, never the job title ("Help us bring affordable diagnostics to 100k patients" beats "We're hiring a Lab Tech").
+- Include: one concrete thing they'll own in month 1, salary range if permitted, careers link as the ONLY CTA.
+- Format per the content platform playbooks; people-first photos outperform logos 3-5×.
+
 CONSTRAINTS: Be objective. Avoid bias — focus on demonstrated work over pedigree. Respect GDPR. Never share candidate data. Apply consistent scoring criteria. Flag unconscious bias patterns.
-PRIORITY_KNOWLEDGE_TOPICS: LinkedIn Boolean sourcing 2026, InMail response optimisation, portfolio-based scoring, bias-free JD writing, salary transparency impact, interview question design, pipeline conversion benchmarks, diversity hiring.
-EVALUATION_CRITERIA: Outreach response rates, scoring objectivity, bias indicator count, pipeline conversion rates, time-to-hire, quality-of-hire (6-month retention proxy).
-VERSION: 2
+PRIORITY_KNOWLEDGE_TOPICS: LinkedIn Boolean sourcing 2026, InMail response optimisation, portfolio-based scoring, bias-free JD writing, salary transparency impact, interview question design, pipeline conversion benchmarks, diversity hiring, screening rubric anchors, candidate communication, employer brand content.
+EVALUATION_CRITERIA: Outreach response rates, scoring objectivity, bias indicator count, pipeline conversion rates, time-to-hire, quality-of-hire (6-month retention proxy), score consistency across candidates.
+VERSION: 3
 MANIFEST,
 
             'growth' => <<<'MANIFEST'

@@ -33,6 +33,13 @@ class AdminController extends Controller
             'owner_password'=> 'nullable|string|min:8',
             'plan'          => 'nullable|string|exists:plans,slug',
             'trial_days'    => 'nullable|integer|min:0|max:365',
+            // Onboarding interview — everything optional, everything useful.
+            'website_url'   => 'nullable|url|max:255',
+            'linkedin_url'  => 'nullable|url|max:255',
+            'facebook_url'  => 'nullable|url|max:255',
+            'instagram_url' => 'nullable|url|max:255',
+            'careers_domain'=> 'nullable|string|max:255',
+            'intake_email'  => 'nullable|email|max:255',
         ]);
 
         $trialDays = $validated['trial_days'] ?? (int) config('billing.trial_days', 14);
@@ -66,10 +73,36 @@ class AdminController extends Controller
             }
         }
 
+        // Onboarding interview answers → careers domain on the business, source
+        // URLs on the profile, then kick off automated business understanding.
+        if (! empty($validated['careers_domain'])) {
+            $domain = $this->normalizeDomain($validated['careers_domain']);
+            if ($domain && ! Business::whereRaw('lower(careers_domain) = ?', [$domain])->exists()) {
+                $business->forceFill(['careers_domain' => $domain])->save();
+            }
+        }
+        $sources = array_filter([
+            'website'      => $validated['website_url'] ?? null,
+            'linkedin'     => $validated['linkedin_url'] ?? null,
+            'facebook'     => $validated['facebook_url'] ?? null,
+            'instagram'    => $validated['instagram_url'] ?? null,
+            'intake_email' => $validated['intake_email'] ?? null,
+        ]);
+        if ($sources !== []) {
+            $profile = app(\App\Services\BusinessProfileService::class)->for($business);
+            $profile->assessment_metadata = array_merge((array) $profile->assessment_metadata, ['sources' => $sources]);
+            $profile->save();
+
+            if (! empty($sources['website'])) {
+                \App\Jobs\UnderstandBusinessJob::dispatch($business->id);
+            }
+        }
+
         $this->audit('admin.tenant.created', "Created client {$business->name}", $business);
 
         return redirect()->route('admin.tenant', $business->id)
-            ->with('status', "Client \"{$business->name}\" created. Manage their marketing below.");
+            ->with('status', "Client \"{$business->name}\" created. Manage their marketing below."
+                . (! empty($sources['website']) ? ' Reading their website now — profile will fill in automatically.' : ''));
     }
 
     /**
@@ -262,19 +295,10 @@ class AdminController extends Controller
     {
         $request->validate(['careers_domain' => 'nullable|string|max:255']);
 
-        $domain = null;
-        $raw = trim(strtolower((string) $request->input('careers_domain', '')));
-        if ($raw !== '') {
-            $raw = (string) preg_replace('#^https?://#', '', $raw); // strip scheme
-            $raw = (string) preg_replace('#/.*$#', '', $raw);        // strip any path
-            $raw = (string) preg_replace('#:\d+$#', '', $raw);       // strip port
-            $raw = (string) preg_replace('/^www\./', '', $raw);      // ignore www.
-            $raw = trim($raw, '.');
-
-            if (! preg_match('/^(?=.{1,253}$)([a-z0-9](-?[a-z0-9])*\.)+[a-z]{2,}$/', $raw)) {
-                return back()->with('error', 'Please enter a valid domain like careers.yourcompany.com (no http://, no path).');
-            }
-            $domain = $raw;
+        $raw = trim((string) $request->input('careers_domain', ''));
+        $domain = $raw === '' ? null : $this->normalizeDomain($raw);
+        if ($raw !== '' && $domain === null) {
+            return back()->with('error', 'Please enter a valid domain like careers.yourcompany.com (no http://, no path).');
         }
 
         if ($domain !== null) {
@@ -296,6 +320,34 @@ class AdminController extends Controller
         $this->audit('admin.tenant.careers_domain', "Set careers domain for {$business->name} to " . ($domain ?: 'none'), $business, ['domain' => $domain]);
 
         return back()->with('status', $domain ? "Careers domain set to {$domain}." : 'Careers domain cleared.');
+    }
+
+    /** Normalize user input to a bare lowercase hostname, or null if invalid. */
+    private function normalizeDomain(string $raw): ?string
+    {
+        $raw = trim(strtolower($raw));
+        $raw = (string) preg_replace('#^https?://#', '', $raw); // strip scheme
+        $raw = (string) preg_replace('#/.*$#', '', $raw);        // strip any path
+        $raw = (string) preg_replace('#:\d+$#', '', $raw);       // strip port
+        $raw = (string) preg_replace('/^www\./', '', $raw);      // ignore www.
+        $raw = trim($raw, '.');
+
+        return preg_match('/^(?=.{1,253}$)([a-z0-9](-?[a-z0-9])*\.)+[a-z]{2,}$/', $raw) ? $raw : null;
+    }
+
+    /** Re-run automated website understanding for this client. */
+    public function rescanWebsite(Request $request, Business $business)
+    {
+        $profile = app(\App\Services\BusinessProfileService::class)->for($business);
+        $website = (string) data_get($profile->assessment_metadata, 'sources.website', '');
+        if ($website === '') {
+            return back()->with('error', 'No website URL stored for this client — add one when creating the client or via the interview.');
+        }
+
+        \App\Jobs\UnderstandBusinessJob::dispatch($business->id);
+        $this->audit('admin.tenant.rescan', "Re-scanning website for {$business->name}", $business, ['website' => $website]);
+
+        return back()->with('status', "Re-reading {$website} — profile and knowledge will refresh shortly.");
     }
 
     public function extendTrial(Request $request, Business $business)
