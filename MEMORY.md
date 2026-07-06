@@ -77,6 +77,17 @@
 
 ## Session Log
 
+### 2026-07-06 — FINAL_PLAN delivered end-to-end (main, deployed efe2138)
+- **Groq form bug**: field wanted an env-var NAME regex; UI invited pasting the key. Now the form takes the actual key → encrypted via ApiCredentialService, env pointer auto-derived `CUSTOM_<NAME>_API_KEY`. (Owner should rotate the key pasted in chat and re-enter via UI.)
+- **Tiers → Sonnet-only for content** (creative+vision `claude-sonnet-4-6`); stale opus fallbacks fixed.
+- **Credential integrity**: purge no longer orphans core keys (re-scopes to platform + nulls dangling superadmin business_id); `credentials:rescope-orphans` ran on prod (6 rows fixed — ANTHROPIC/OPENAI/GEMINI were invisible to new tenants, only worked via .env fallback).
+- **ElevenLabs → OmniVoice-Studio** (self-hosted 127.0.0.1:3900, OpenAI-shaped `/v1/audio/speech`, docker-compose.omnivoice.yml, MCP at `/mcp`, `media:register-mcp`); **Replicate → OpenMontage** (`/opt/openmontage`; NO headless CLI by design — service writes production briefs + `make preflight`; agent session completes renders; docs/media-services.md). Replicate image path deleted; images = OpenAI only.
+- **Hiring**: ✨ Generate with AI writes the JD from title (+dept/location) via standard tier + JD skill.
+- **Campaign loop + content modal** (see entry below) — campaigns fully viewable incl. concept + revisions.
+- **Quality elevation**: images default `gpt-image-1` (b64 handling; quality low/med/high vs dall-e-3 standard/hd) + visual-brief scaffold in `MediaGenerationService::buildImagePrompt` (raw=true escape hatch); hashtag prompts get tier-mix + generic-tag ban.
+- **keys:doctor**: `ProviderDoctorService` shared by the artisan command + `/dashboard/api/keys-doctor` + System-page "Provider health" card. Anthropic=required (exit 1), others warn. Checks: Anthropic/OpenAI/Gemini/custom platforms (Groq via `{base}/models`)/OmniVoice health/OpenMontage install/per-business Telegram getMe/social app presence.
+- **Test hygiene root-fix**: phpunit.xml only set legacy `CACHE_DRIVER` — Laravel 11 reads `CACHE_STORE`, so tests used the FILE cache and leaked state across tests/runs (ApiCredentialService cache made TenantPurgeTest read another test's key). Fixed: `CACHE_STORE=array` + `Cache::flush()` in base TestCase::setUp. 93/93 green.
+
 ### 2026-07-06 — Campaign generate→review→act loop (FINAL_PLAN.md C7)
 - **Built**: "New Campaign" modal brief + "Generate with AI" → `GenerateCampaignConceptJob` (Sonnet creative tier, grounded in `BusinessProfileService::contextFor()` + the marketing agent's campaign-planning/banned-clichés skill text) writes a full concept (objective/KPI/audience/channels/key messages/3 sample posts/schedule/rationale) → `campaign-detail.blade.php` renders it with an Accept/Improve/Deny action bar. Accept creates pending-moderation `ContentCalendar` drafts (normal approval pipeline, never auto-approved); Improve appends to `concept.revisions` and redispatches the same job (it reads its own feedback, no separate payload); Deny archives with a reason.
 - **Schema**: `campaigns.status` turned out to already be a plain `string(50)` with no DB enum/check constraint — the new statuses (`generating`, `review`, `archived`) needed zero migration. Only added `brief` (text) + `concept` (jsonb) columns.
