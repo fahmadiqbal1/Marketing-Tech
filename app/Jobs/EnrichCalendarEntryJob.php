@@ -248,8 +248,11 @@ SYS;
 
         // Video generation for video-first platforms (TikTok, IG Reels, YT Shorts).
         // Skipped when the owner provided a manual upload (metadata.video.storage_key
-        // pre-populated from the Calendar entry form). Cost-gated at $0.10/video
-        // (Seedance ~$0.05 + headroom).
+        // pre-populated from the Calendar entry form). Cost-gated at $0.10/video.
+        // Goes through OpenMontageService, which — absent a headless full-pipeline
+        // entry point in OpenMontage itself — writes a production brief rather than
+        // a finished mp4 (see OpenMontageService docblock); the cost gate still
+        // applies since a future agent-driven run against that brief does spend.
         $videoMetadata = $entry->metadata['video'] ?? null;
         $isVideoFirst  = $platform === 'tiktok'
             || ($platform === 'instagram' && in_array($entry->content_type, ['reel', 'video'], true))
@@ -269,7 +272,7 @@ SYS;
                 if (! empty($vidResult['storage_key'])) {
                     $videoMetadata = [
                         'storage_key' => $vidResult['storage_key'],
-                        'source'      => $vidResult['source'] ?? 'replicate',
+                        'source'      => $vidResult['source'] ?? 'openmontage',
                         'duration'    => 5,
                     ];
                 }

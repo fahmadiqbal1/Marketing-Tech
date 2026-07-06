@@ -41,6 +41,9 @@
         <env name="DB_PASSWORD"          value="admin"/>
         <env name="REDIS_HOST"           value="redis"/>
         <env name="CACHE_DRIVER"         value="array"/>
+        <!-- Laravel 11 reads CACHE_STORE (CACHE_DRIVER alone fell through to 'file',
+             which leaks state across tests AND across runs) -->
+        <env name="CACHE_STORE"          value="array"/>
         <env name="SESSION_DRIVER"       value="array"/>
         <env name="QUEUE_CONNECTION"     value="sync"/>
         <env name="MAIL_MAILER"          value="array"/>

@@ -279,9 +279,9 @@ SYS;
         // Model comes from the 'vision' tier so cost is config-controlled.
         // Must be a Claude model (this method uses Anthropic's vision message
         // format); if the vision tier points elsewhere, fall back to a Claude default.
-        $visionModel = (string) config('ai_tiers.vision.model', 'claude-opus-4-8');
+        $visionModel = (string) config('ai_tiers.vision.model', 'claude-sonnet-4-6');
         if (! str_starts_with($visionModel, 'claude')) {
-            $visionModel = 'claude-opus-4-8';
+            $visionModel = 'claude-sonnet-4-6';
         }
 
         return $this->chat(

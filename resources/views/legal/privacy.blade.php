@@ -53,9 +53,8 @@
                 <li><span class="text-white">Meta (Facebook, Instagram)</span> &mdash; for posting and metrics retrieval.</li>
                 <li><span class="text-white">LinkedIn, X (Twitter), TikTok, YouTube/Google</span> &mdash; for posting and metrics retrieval on those platforms.</li>
                 <li><span class="text-white">Anthropic</span> (Claude) &mdash; for AI-assisted content generation.</li>
-                <li><span class="text-white">OpenAI</span> &mdash; optional fallback for image generation and tooling.</li>
-                <li><span class="text-white">Replicate</span> &mdash; for image generation (Flux 2 Pro) and short-form video.</li>
-                <li><span class="text-white">ElevenLabs</span> &mdash; for optional voiceover generation.</li>
+                <li><span class="text-white">OpenAI</span> &mdash; for image generation and optional tooling.</li>
+                <li><span class="text-white">OmniVoice</span> &mdash; self-hosted on our own server for optional voiceover generation; no data leaves the server.</li>
                 <li><span class="text-white">Telegram</span> &mdash; for approval notifications via the business&rsquo;s own bot.</li>
             </ul>
             <p>We do not sell personal information to third parties.</p>

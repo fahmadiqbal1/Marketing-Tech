@@ -75,10 +75,11 @@
             <div class="stat-card flex flex-col gap-3 group">
                 <div class="flex items-start justify-between">
                     <div class="flex-1 min-w-0">
-                        <p class="font-semibold text-white truncate" x-text="c.name"></p>
+                        <a :href="'/dashboard/campaigns/' + c.id" class="font-semibold text-white truncate hover:text-violet-300 transition block" x-text="c.name"></a>
                         <div class="flex items-center gap-2 mt-1">
                             <span class="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full capitalize" x-text="c.type ?? 'email'"></span>
-                            <span class="badge text-xs" :class="statusBadge(c.status)" x-text="c.status"></span>
+                            <span class="badge text-xs" :class="[statusBadge(c.status), c.status === 'generating' ? 'animate-pulse' : '']"
+                                  x-text="c.status === 'review' ? 'Awaiting review' : c.status"></span>
                         </div>
                     </div>
                     {{-- Hover-revealed action buttons --}}
@@ -159,17 +160,24 @@
                 </div>
                 <input x-model="newCampaign.subject" type="text" placeholder="Subject line" class="form-input w-full">
                 <input x-model="newCampaign.schedule_at" type="datetime-local" class="form-input w-full">
+                <textarea x-model="newCampaign.brief" rows="3"
+                          placeholder="What do you want this campaign to achieve? (optional — AI drafts a full concept: objective, audience, channels, sample posts)"
+                          class="form-input w-full resize-none"></textarea>
                 <div class="flex gap-2 pt-1">
-                    <button @click="createCampaign()" :disabled="saving"
+                    <button @click="createCampaign(true)" :disabled="saving"
                             class="btn-primary flex-1 text-sm py-2 flex items-center justify-center gap-2">
                         <svg x-show="saving" class="animate-spin w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                         </svg>
-                        <span x-text="saving ? 'Creating…' : 'Create Campaign'"></span>
+                        <span x-text="saving ? 'Starting…' : 'Generate with AI'"></span>
                     </button>
-                    <button @click="showCreate = false" class="flex-1 text-sm py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors">Cancel</button>
+                    <button @click="createCampaign(false)" :disabled="saving"
+                            class="flex-1 text-sm py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-colors disabled:opacity-50">
+                        Create blank
+                    </button>
                 </div>
+                <button @click="showCreate = false" class="w-full text-xs text-slate-500 hover:text-slate-300 transition-colors pt-1">Cancel</button>
                 <div x-show="createError" x-text="createError" class="text-red-400 text-sm"></div>
             </div>
         </div>
@@ -279,7 +287,7 @@ function campaignsApp() {
         detailData: {},
         saving: false,
         createError: '',
-        newCampaign: { name: '', type: 'email', audience: '', subject: '', schedule_at: '' },
+        newCampaign: { name: '', type: 'email', audience: '', subject: '', schedule_at: '', brief: '' },
 
         get sortedCampaigns() {
             const arr = [...this.campaigns];
@@ -332,18 +340,18 @@ function campaignsApp() {
         },
 
         openCreate() {
-            this.newCampaign = { name: '', type: 'email', audience: '', subject: '', schedule_at: '' };
+            this.newCampaign = { name: '', type: 'email', audience: '', subject: '', schedule_at: '', brief: '' };
             this.createError = '';
             this.showCreate  = true;
         },
 
-        async createCampaign() {
+        async createCampaign(generate = false) {
             this.saving = true; this.createError = '';
             try {
-                const r = await apiPost('/dashboard/api/campaigns', this.newCampaign);
+                const r = await apiPost('/dashboard/api/campaigns', { ...this.newCampaign, generate });
                 if (r.error) { this.createError = r.error; return; }
                 this.showCreate = false;
-                showToast('Campaign created successfully', 'success');
+                showToast(generate ? 'Campaign created — generating concept…' : 'Campaign created successfully', 'success');
                 await this.load();
             } catch (e) { this.createError = e.message; }
             finally { this.saving = false; }

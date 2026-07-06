@@ -342,14 +342,14 @@ When generating (only when no suitable real photo exists):
 - Aspect ratio: map to platform (1:1 IG, 9:16 Reels/TikTok/Shorts, 16:9 LinkedIn/YouTube).
 - Avoid: anything implying a specific medical outcome, identifiable real people, or fake "before/after".
 - Prefer COLLAGES of the clinic's own real photos for facility/showcase posts — more authentic than synthetic images.
-- Video (Seedance): short, slow smooth camera movement, single clear scene, no text; keep clips 5s and layer caption/voiceover after.
+- Video (OpenMontage): short, slow smooth camera movement, single clear scene, no text; keep clips 5s and layer caption/voiceover after.
 TXT],
             ['Short-Form Video Recipes (Reels / TikTok / Shorts)', <<<TXT
 Short video drives the most reach. Keep it simple and tasteful:
 - HOOK in the first 1 second (text or spoken): "3 signs you need a blood test", "What happens during an ultrasound?".
 - 5–15s structure: hook → 1 quick value point → soft CTA.
 - B-roll ideas per service: clean equipment shots, a report being handed over, a smiling consultation (consented), the pharmacy shelf, the reception welcome.
-- Captions/voiceover: add a clear caption for sound-off viewing; an ElevenLabs voiceover (calm, bilingual-friendly) can narrate the tip.
+- Captions/voiceover: add a clear caption for sound-off viewing; an OmniVoice voiceover (calm, bilingual-friendly) can narrate the tip.
 - Trend use: only adopt trends that stay professional and respectful for healthcare; skip anything jokey that could undercut trust.
 - One idea per video. Post consistently (2–3 Reels/week) rather than one perfect video a month.
 TXT],

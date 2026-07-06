@@ -719,6 +719,9 @@ Generate a hashtag strategy for {$platform}. Return ONLY valid JSON.
 Topic: {$topic}
 Niche: {$niche}
 Platform rule: {$rules}
+Quality rules: mix roughly 60% niche (<100k posts), 30% medium, 10% broad. Every tag must be
+specifically relevant to the topic/business — NEVER generic filler (#love #instagood #follow
+#viral #fyp). Prefer service-, industry-, and location-specific tags.
 
 Return:
 {

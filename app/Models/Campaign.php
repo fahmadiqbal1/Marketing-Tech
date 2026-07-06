@@ -11,7 +11,8 @@ class Campaign extends Model {
         'workflow_id','name','type','status','subject','body','audience','list_id',
         'ab_variants','winning_variant','send_count','open_count','click_count',
         'conversion_count','unsubscribe_count','revenue_attributed','performance_data',
-        'experiment_id','created_by_agent','agent_run_id','schedule_at','sent_at'
+        'experiment_id','created_by_agent','agent_run_id','schedule_at','sent_at',
+        'brief','concept',
     ];
     protected static function booted(): void {
         static::addGlobalScope(new BusinessScope());
@@ -21,7 +22,7 @@ class Campaign extends Model {
     }
     protected $casts = [
         'ab_variants'=>'array','performance_data'=>'array','created_by_agent'=>'boolean',
-        'schedule_at'=>'datetime','sent_at'=>'datetime'
+        'schedule_at'=>'datetime','sent_at'=>'datetime','concept'=>'array',
     ];
     public function getOpenRateAttribute(): float {
         return $this->send_count > 0 ? round($this->open_count / $this->send_count * 100, 2) : 0;

@@ -44,6 +44,32 @@
         </div>
     </div>
 
+    {{-- ── Provider Health (keys:doctor) ──────────────────────────── --}}
+    <div class="stat-card">
+        <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+            <div>
+                <p class="text-sm font-semibold text-white">Provider health</p>
+                <p class="text-xs text-slate-500">Live checks of every configured AI key, media service, and bot. Also runnable as <span class="font-mono text-slate-400">php artisan keys:doctor</span>.</p>
+            </div>
+            <button @click="loadDoctor(true)" class="btn-secondary text-xs px-3 py-1.5" :disabled="doctorLoading">
+                <span x-show="!doctorLoading">Re-check</span><span x-show="doctorLoading" x-cloak>Checking…</span>
+            </button>
+        </div>
+        <div x-show="doctor.length === 0 && !doctorLoading" class="text-xs text-slate-500">Loading provider checks…</div>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            <template x-for="p in doctor" :key="p.provider">
+                <div class="flex items-start gap-2 bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2">
+                    <span class="mt-0.5 w-2 h-2 rounded-full flex-shrink-0"
+                          :class="p.ok ? 'bg-emerald-400' : (p.required ? 'bg-red-400' : 'bg-amber-400')"></span>
+                    <div class="min-w-0">
+                        <p class="text-xs font-medium text-slate-200 truncate" x-text="p.provider"></p>
+                        <p class="text-[11px] text-slate-500 truncate" :title="p.detail" x-text="p.detail"></p>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
     {{-- ── Events Table ───────────────────────────────────────────── --}}
     <div class="stat-card overflow-x-auto">
         <table class="w-full text-sm">
@@ -151,6 +177,8 @@ function systemApp() {
         loading: false,
         expanded: null,
         counts: {},
+        doctor: [],
+        doctorLoading: false,
         severities: [
             { key: 'info',    label: 'Info',    color: 'text-sky-400' },
             { key: 'warning', label: 'Warning', color: 'text-amber-400' },
@@ -164,8 +192,18 @@ function systemApp() {
             this.levelFilter = validLevels.includes(saved.levelFilter ?? '') ? (saved.levelFilter ?? '') : '';
             // Run load and counts in parallel
             await Promise.all([this.load(), this.loadCounts()]);
+            this.loadDoctor(false);
             // Auto-refresh every 20 seconds
             setInterval(() => this.load(), 20000);
+        },
+
+        async loadDoctor(fresh) {
+            this.doctorLoading = true;
+            try {
+                const r = await fetch('/dashboard/api/keys-doctor' + (fresh ? '?fresh=1' : ''), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                const d = await r.json();
+                this.doctor = d.providers ?? [];
+            } catch(_) {} finally { this.doctorLoading = false; }
         },
 
         async loadCounts() {

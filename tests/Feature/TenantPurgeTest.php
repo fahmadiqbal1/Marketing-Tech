@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Candidate;
 use App\Models\ContentCalendar;
 use App\Models\User;
+use App\Services\ApiCredentialService;
 use App\Services\TenantPurgeService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -58,6 +59,40 @@ class TenantPurgeTest extends TestCase
         // Tenant-scoped data gone (hard-deleted, bypassing SoftDeletes)
         $this->assertDatabaseMissing('content_calendar', ['id' => $entry->id]);
         $this->assertDatabaseMissing('candidates', ['id' => $candidate->id]);
+    }
+
+    /**
+     * Production reality this guards against: a superadmin saved their
+     * ANTHROPIC_API_KEY while scoped to a business that later got purged for
+     * a fresh start. Without re-scoping, that key (and the whole app's only
+     * copy of it) would be hard-deleted along with the rest of the tenant's
+     * data, and the superadmin's business_id would dangle forever.
+     */
+    public function test_purge_rescopes_core_credentials_and_clears_superadmin_business_id(): void
+    {
+        $business   = Business::factory()->create();
+        $superadmin = User::factory()->create(['business_id' => $business->id, 'role' => 'superadmin']);
+
+        app(ApiCredentialService::class)->store('anthropic', 'ANTHROPIC_API_KEY', 'sk-ant-real-secret-key', $business->id);
+
+        app(TenantPurgeService::class)->purge($business);
+
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+
+        // Credential survives, re-scoped to platform level (business_id null).
+        $this->assertDatabaseHas('api_credentials', [
+            'env_key'     => 'ANTHROPIC_API_KEY',
+            'business_id' => null,
+        ]);
+        $this->assertSame(
+            'sk-ant-real-secret-key',
+            app(ApiCredentialService::class)->retrieve('ANTHROPIC_API_KEY', null)
+        );
+
+        // Superadmin survives (existing guarantee) and no longer points at
+        // the deleted business.
+        $superadmin->refresh();
+        $this->assertNull($superadmin->business_id);
     }
 
     public function test_preview_counts_rows_without_deleting(): void

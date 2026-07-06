@@ -12,6 +12,9 @@ abstract class TestCase extends BaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The array cache store persists within a process — flush per test so
+        // cached credentials/locks never leak between tests.
+        \Illuminate\Support\Facades\Cache::flush();
         RateLimiter::clear('api');
         // Disable throttle and CSRF middleware in tests
         $this->withoutMiddleware([

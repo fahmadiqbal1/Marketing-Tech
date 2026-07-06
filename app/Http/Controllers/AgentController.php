@@ -330,19 +330,15 @@ class AgentController extends Controller
         $openaiKey     = $this->credentials->retrieve('OPENAI_API_KEY') ?? '';
         $geminiKey     = $this->credentials->retrieve('GEMINI_API_KEY') ?? '';
         $anthropicKey  = $this->credentials->retrieve('ANTHROPIC_API_KEY') ?? '';
-        $elevenlabsKey = $this->credentials->retrieve('ELEVENLABS_API_KEY') ?? '';
-        $replicateKey  = $this->credentials->retrieve('REPLICATE_API_TOKEN') ?? '';
 
         return response()->json([
             'openai_configured'     => ! empty($openaiKey)     && ! str_contains($openaiKey,     'CHANGE_ME'),
             'gemini_configured'     => ! empty($geminiKey)     && ! str_contains($geminiKey,     'CHANGE_ME'),
             'anthropic_configured'  => ! empty($anthropicKey)  && ! str_contains($anthropicKey,  'CHANGE_ME'),
-            'elevenlabs_configured' => ! empty($elevenlabsKey) && ! str_contains($elevenlabsKey, 'CHANGE_ME'),
-            'replicate_configured'  => ! empty($replicateKey)  && ! str_contains($replicateKey,  'CHANGE_ME'),
             'default_provider'     => config('agent_system.default_provider', 'openai'),
             'openai_model'         => $this->credentials->retrieve('OPENAI_DEFAULT_MODEL') ?? config('agents.openai.default_model', 'gpt-4o'),
             'gemini_model'         => $this->credentials->retrieve('GEMINI_DEFAULT_MODEL') ?? config('agents.gemini.default_model', 'gemini-2.0-flash'),
-            'anthropic_model'      => $this->credentials->retrieve('ANTHROPIC_DEFAULT_MODEL') ?? config('agents.anthropic.default_model', 'claude-opus-4-8'),
+            'anthropic_model'      => $this->credentials->retrieve('ANTHROPIC_DEFAULT_MODEL') ?? config('agents.anthropic.default_model', 'claude-sonnet-4-6'),
         ]);
     }
 

@@ -32,6 +32,8 @@ class MediaGenerationService
         private readonly ImageService $imageService,
         private readonly \App\Services\ApiCredentialService $credentials,
         private readonly \App\Services\AiCostTrackerService $costs,
+        private readonly OmniVoiceService $omniVoice,
+        private readonly OpenMontageService $openMontage,
     ) {}
 
     /** Bind a tenant so we use their OpenAI key (queue worker has no auth). */
@@ -68,16 +70,6 @@ class MediaGenerationService
         return $this->resolveKey('OPENAI_API_KEY', config('services.openai.key'));
     }
 
-    private function resolveElevenLabsKey(): ?string
-    {
-        return $this->resolveKey('ELEVENLABS_API_KEY', null);
-    }
-
-    private function resolveReplicateKey(): ?string
-    {
-        return $this->resolveKey('REPLICATE_API_TOKEN', null);
-    }
-
     private function resolveKey(string $envKey, ?string $platformDefault): ?string
     {
         // Tenant override → platform default → env. Same precedence as AnthropicService.
@@ -99,9 +91,17 @@ class MediaGenerationService
      */
     public function generateImage(string $prompt, array $options = []): array
     {
-        $size    = $options['size']    ?? '1024x1024';
-        $quality = $options['quality'] ?? 'standard';
-        $model   = $options['model']   ?? 'dall-e-3';
+        $size  = $options['size']  ?? '1024x1024';
+        $model = $options['model'] ?? config('media.image_model', 'gpt-image-1');
+        // gpt-image-1 takes low|medium|high; dall-e-3 takes standard|hd.
+        $quality = $options['quality']
+            ?? (str_starts_with($model, 'gpt-image') ? 'high' : 'standard');
+
+        // Wrap plain prompts in the visual-brief scaffold unless the caller
+        // opts out (raw) or already wrote a structured brief.
+        if (empty($options['raw'])) {
+            $prompt = $this->buildImagePrompt($prompt, $options);
+        }
 
         $apiKey = $this->resolveOpenAiKey();
 
@@ -136,14 +136,17 @@ class MediaGenerationService
             ]);
 
             if ($response->failed()) {
-                throw new \RuntimeException("DALL-E API error: " . $response->body());
+                throw new \RuntimeException("Image API error: " . $response->body());
             }
 
-            $imageUrl = $response->json('data.0.url');
-
-            // Download and store in MinIO/local storage
-            $imageContent = Http::get($imageUrl)->body();
-            $storageKey   = 'generated/' . Str::uuid() . '.png';
+            // gpt-image-1 returns b64_json; dall-e-3 returns a signed url.
+            if ($b64 = $response->json('data.0.b64_json')) {
+                $imageContent = base64_decode($b64);
+            } else {
+                $imageUrl     = $response->json('data.0.url');
+                $imageContent = Http::get($imageUrl)->body();
+            }
+            $storageKey = 'generated/' . Str::uuid() . '.png';
 
             try {
                 $this->disk()->put($storageKey, $imageContent);
@@ -156,7 +159,7 @@ class MediaGenerationService
                 'storage_key' => $storageKey,
                 'prompt'      => $prompt,
                 'size'        => $size,
-                'source'      => 'dall-e',
+                'source'      => $model,
                 'success'     => true,
             ];
             Cache::put($cacheKey, $result, now()->addDays(7));
@@ -172,6 +175,37 @@ class MediaGenerationService
                 'error'       => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Visual-brief scaffold — turns a plain subject line into a structured,
+     * high-quality image brief (single subject, setting, style, composition,
+     * hard constraints). Callers pass options: setting, style, palette,
+     * text_overlay (reserves negative space), brand (palette/mood strings),
+     * or raw=true to bypass entirely.
+     */
+    private function buildImagePrompt(string $subject, array $options = []): string
+    {
+        // Already looks like a structured brief? Leave it alone.
+        if (str_contains($subject, 'STYLE:') || mb_strlen($subject) > 600) {
+            return $subject;
+        }
+
+        $lines   = [];
+        $lines[] = 'SUBJECT: ' . trim($subject) . ' — one clear focal subject, no clutter.';
+        $lines[] = 'SETTING: ' . ($options['setting'] ?? 'a clean, real-world environment that fits the subject, natural light');
+        $style   = $options['style'] ?? 'premium editorial photography, shallow depth of field, true-to-life colour';
+        if (! empty($options['brand'])) {
+            $style .= ', brand palette: ' . $options['brand'];
+        } elseif (! empty($options['palette'])) {
+            $style .= ', palette: ' . $options['palette'];
+        }
+        $lines[] = 'STYLE: ' . $style;
+        $lines[] = 'COMPOSITION: rule-of-thirds, uncluttered background'
+            . (! empty($options['text_overlay']) ? ', generous negative space at the top third for a text overlay' : '');
+        $lines[] = 'CONSTRAINTS: no text, no words, no watermarks, no logos, no collage, no distorted anatomy, photorealistic unless the style says otherwise.';
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -281,28 +315,15 @@ class MediaGenerationService
     }
 
     /**
-     * Generate a platform-sized ad creative image.
-     * Prefers Replicate Flux 2 Pro when REPLICATE_API_TOKEN is configured
-     * (better quality + native aspect ratio support, ~$0.04/image vs DALL-E
-     * 3 HD's $0.08). Falls back to DALL-E 3 when only OpenAI is set.
+     * Generate a platform-sized ad creative image via DALL-E (OpenAI).
+     * Replicate's Flux 2 Pro path was removed — OpenAI is now the single
+     * image-generation backend (see CLAUDE.md "Media resilience").
      */
     public function generateAdCreative(string $prompt, string $platform = 'default'): array
     {
         $size           = self::PLATFORM_SIZES[strtolower($platform)] ?? self::PLATFORM_SIZES['default'];
         $platformPrompt = "{$prompt}. Style: professional marketing creative for {$platform}. No text overlay.";
 
-        if ($this->resolveReplicateKey() !== null) {
-            $aspect = match (true) {
-                str_starts_with($size, '1080x1080') => '1:1',
-                str_starts_with($size, '1200x627')  => '16:9', // closest Flux supports to LinkedIn
-                str_starts_with($size, '1080x1920') => '9:16',
-                str_starts_with($size, '1600x900')  => '16:9',
-                default                             => '1:1',
-            };
-            return $this->generateImageViaReplicate($platformPrompt, ['aspect_ratio' => $aspect]);
-        }
-
-        // DALL-E fallback
         $dalleSize = match (true) {
             str_starts_with($size, '1080x1080') => '1024x1024',
             str_starts_with($size, '1200x627')  => '1792x1024',
@@ -314,198 +335,43 @@ class MediaGenerationService
     }
 
     /**
-     * Generate an image via Replicate. Default model: black-forest-labs/flux-2-pro.
-     * Override with options.model. Returns same shape as generateImage().
-     *
-     * @return array{storage_key: string|null, prompt: string, size: string, source: string, success: bool}
-     */
-    public function generateImageViaReplicate(string $prompt, array $options = []): array
-    {
-        $apiKey = $this->resolveReplicateKey();
-        if ($apiKey === null) {
-            return [
-                'storage_key' => null,
-                'prompt'      => $prompt,
-                'size'        => 'n/a',
-                'source'      => 'no_key',
-                'success'     => false,
-                'error'       => 'REPLICATE_API_TOKEN not configured.',
-            ];
-        }
-
-        $model       = $options['model']        ?? 'black-forest-labs/flux-2-pro';
-        $aspectRatio = $options['aspect_ratio'] ?? '1:1';
-
-        // Serve an identical prior generation instead of paying Replicate again.
-        $cacheKey = 'genimg:' . md5("replicate|{$model}|{$aspectRatio}|{$prompt}");
-        if ($hit = $this->cachedImage($cacheKey)) {
-            return $hit;
-        }
-
-        try {
-            $resp = Http::withHeaders([
-                'Authorization' => "Bearer {$apiKey}",
-                'Content-Type'  => 'application/json',
-                'Prefer'        => 'wait=60',
-            ])->timeout(90)->post("https://api.replicate.com/v1/models/{$model}/predictions", [
-                'input' => array_merge([
-                    'prompt'        => $prompt,
-                    'aspect_ratio'  => $aspectRatio,
-                    'output_format' => 'png',
-                    'safety_tolerance' => 2,
-                ], $options['extra_input'] ?? []),
-            ]);
-
-            if ($resp->failed()) {
-                throw new \RuntimeException("Replicate create error ({$resp->status()}): " . $resp->body());
-            }
-
-            $prediction = $resp->json();
-            $status     = $prediction['status']  ?? 'unknown';
-            $imageUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
-
-            // Poll if not finished (Prefer:wait should catch most cases)
-            $pollUrl = $prediction['urls']['get'] ?? null;
-            $waited  = 0;
-            while ($pollUrl && in_array($status, ['starting', 'processing'], true) && $waited < 90) {
-                sleep(2); $waited += 2;
-                $poll = Http::withToken($apiKey)->timeout(15)->get($pollUrl);
-                if ($poll->failed()) break;
-                $prediction = $poll->json();
-                $status     = $prediction['status'] ?? 'unknown';
-                $imageUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
-            }
-
-            if ($status !== 'succeeded' || ! $imageUrl) {
-                throw new \RuntimeException("Replicate prediction failed: status={$status}");
-            }
-
-            $imageContent = Http::timeout(60)->get($imageUrl)->body();
-            $storageKey   = 'generated/' . Str::uuid() . '.png';
-
-            try {
-                $this->disk()->put($storageKey, $imageContent);
-            } catch (\Throwable) {
-                Storage::put($storageKey, $imageContent);
-            }
-
-            $result = [
-                'storage_key' => $storageKey,
-                'prompt'      => $prompt,
-                'size'        => $aspectRatio,
-                'source'      => 'replicate:' . $model,
-                'success'     => true,
-            ];
-            Cache::put($cacheKey, $result, now()->addDays(7));
-            return $result;
-        } catch (\Throwable $e) {
-            Log::error("[MediaGenerationService] generateImageViaReplicate failed: " . $e->getMessage());
-            return [
-                'storage_key' => null,
-                'prompt'      => $prompt,
-                'size'        => $aspectRatio,
-                'source'      => 'failed',
-                'success'     => false,
-                'error'       => $e->getMessage(),
-            ];
-        }
-    }
-
-    /**
-     * Generate a short video clip via Replicate (default model: bytedance/seedance-1-lite,
-     * 5-second 9:16 vertical, good for IG Reels / TikTok / YT Shorts).
-     * Falls back to a script brief if no Replicate token is configured.
+     * Generate a short video clip via OpenMontage (agentic video production —
+     * replaces Replicate). OpenMontage has no non-interactive full-pipeline
+     * entry point (see OpenMontageService docblock), so this writes a
+     * production brief and returns a graceful "brief only" result — same
+     * shape/spirit as the old Replicate no-token fallback — when a real mp4
+     * cannot be produced headlessly. Never throws.
      *
      * @return array{storage_key: string|null, prompt: string, source: string, success: bool}
      */
     public function generateVideo(string $prompt, array $options = []): array
     {
-        $apiKey = $this->resolveReplicateKey();
-        if ($apiKey === null) {
-            Log::info("[MediaGenerationService] No Replicate token — returning video brief only.");
-            return [
-                'storage_key' => null,
-                'prompt'      => $prompt,
-                'source'      => 'script_brief',
-                'success'     => true,
-                'brief'       => [
-                    'script'       => $prompt,
-                    'duration_sec' => $options['duration_sec'] ?? 5,
-                    'aspect_ratio' => $options['aspect_ratio'] ?? '9:16',
-                    'note'         => 'Configure REPLICATE_API_TOKEN (per-business or platform default) to enable actual video generation.',
-                ],
-            ];
+        $result = $this->openMontage->renderShortClip([
+            'prompt'       => $prompt,
+            'platform'     => $options['platform']     ?? 'default',
+            'duration_sec' => $options['duration_sec'] ?? 5,
+            'aspect_ratio' => $options['aspect_ratio'] ?? '9:16',
+            'content_type' => $options['content_type'] ?? null,
+            'business_id'  => $this->businessIdOverride,
+        ]);
+
+        if ($result !== null) {
+            return $result;
         }
 
-        // Default model: cheap + fast vertical video. User can override via options.model.
-        $model = $options['model'] ?? 'bytedance/seedance-1-lite';
-
-        try {
-            // 1. Create prediction
-            $create = Http::withHeaders([
-                'Authorization' => "Bearer {$apiKey}",
-                'Content-Type'  => 'application/json',
-                'Prefer'        => 'wait=60', // hold connection up to 60s for sync result
-            ])->timeout(90)->post("https://api.replicate.com/v1/models/{$model}/predictions", [
-                'input' => array_merge([
-                    'prompt'        => $prompt,
-                    'duration'      => $options['duration_sec'] ?? 5,
-                    'aspect_ratio'  => $options['aspect_ratio'] ?? '9:16',
-                ], $options['extra_input'] ?? []),
-            ]);
-
-            if ($create->failed()) {
-                throw new \RuntimeException("Replicate create error: " . $create->body());
-            }
-
-            $prediction = $create->json();
-            $status     = $prediction['status']  ?? 'unknown';
-            $videoUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
-
-            // Poll if still running (Prefer:wait should usually catch it, but fall back).
-            // NB: parenthesised in_array — the old `$a && $b || $c` form looped on
-            // 'processing' even when $pollUrl was null.
-            $pollUrl = $prediction['urls']['get'] ?? null;
-            $waited  = 0;
-            while ($pollUrl && in_array($status, ['starting', 'processing'], true) && $waited < 120) {
-                sleep(3); $waited += 3;
-                $poll = Http::withToken($apiKey)->timeout(15)->get($pollUrl);
-                if ($poll->failed()) break;
-                $prediction = $poll->json();
-                $status     = $prediction['status'] ?? 'unknown';
-                $videoUrl   = is_array($prediction['output'] ?? null) ? ($prediction['output'][0] ?? null) : ($prediction['output'] ?? null);
-            }
-
-            if ($status !== 'succeeded' || ! $videoUrl) {
-                throw new \RuntimeException("Replicate prediction failed: status={$status} body=" . json_encode($prediction));
-            }
-
-            // Download and store
-            $videoContent = Http::timeout(120)->get($videoUrl)->body();
-            $storageKey   = 'generated/videos/' . Str::uuid() . '.mp4';
-
-            try {
-                $this->disk()->put($storageKey, $videoContent);
-            } catch (\Throwable) {
-                Storage::put($storageKey, $videoContent);
-            }
-
-            return [
-                'storage_key' => $storageKey,
-                'prompt'      => $prompt,
-                'source'      => 'replicate:' . $model,
-                'success'     => true,
-            ];
-        } catch (\Throwable $e) {
-            Log::error("[MediaGenerationService] generateVideo failed: " . $e->getMessage());
-            return [
-                'storage_key' => null,
-                'prompt'      => $prompt,
-                'source'      => 'failed',
-                'success'     => false,
-                'error'       => $e->getMessage(),
-            ];
-        }
+        Log::info("[MediaGenerationService] OpenMontage unavailable/disabled — returning video brief only.");
+        return [
+            'storage_key' => null,
+            'prompt'      => $prompt,
+            'source'      => 'script_brief',
+            'success'     => true,
+            'brief'       => [
+                'script'       => $prompt,
+                'duration_sec' => $options['duration_sec'] ?? 5,
+                'aspect_ratio' => $options['aspect_ratio'] ?? '9:16',
+                'note'         => 'Enable VIDEO_GEN_ENABLED and install OpenMontage (deploy/install-media-services.sh) to produce a production brief.',
+            ],
+        ];
     }
 
     /**
@@ -607,69 +473,38 @@ class MediaGenerationService
     }
 
     /**
-     * Generate a voiceover via ElevenLabs TTS.
-     * Default voice "Rachel" (calm female English). Override via options.voice_id.
-     * Returns mp3 storage key.
+     * Generate a voiceover via OmniVoice-Studio (local, self-hosted — replaces
+     * ElevenLabs). Default voice "alloy". Override via options.voice_id.
+     * Returns the same shape the ElevenLabs code returned; never throws —
+     * OmniVoiceService::speak() already swallows every failure and returns
+     * null, which we translate into the standard failure shape here.
      *
      * @return array{storage_key: string|null, source: string, success: bool}
      */
     public function generateVoiceover(string $text, array $options = []): array
     {
-        $apiKey = $this->resolveElevenLabsKey();
-        if ($apiKey === null) {
-            Log::info("[MediaGenerationService] No ElevenLabs key — skipping voiceover.");
+        $voice  = $options['voice_id'] ?? null;
+        $result = $this->omniVoice->speak($text, $voice, [
+            'model'           => $options['model_id']        ?? 'tts-1',
+            'response_format' => $options['response_format']  ?? 'mp3',
+        ]);
+
+        if ($result !== null) {
             return [
-                'storage_key' => null,
-                'source'      => 'no_key',
-                'success'     => false,
-                'note'        => 'Configure ELEVENLABS_API_KEY (per-business or platform default) to enable voiceover generation.',
-            ];
-        }
-
-        // Rachel = 21m00Tcm4TlvDq8ikWAM (default, calm female English)
-        $voiceId = $options['voice_id'] ?? '21m00Tcm4TlvDq8ikWAM';
-        $modelId = $options['model_id'] ?? 'eleven_multilingual_v2'; // supports Urdu/Hindi too
-
-        try {
-            $resp = Http::withHeaders([
-                'xi-api-key'   => $apiKey,
-                'Accept'       => 'audio/mpeg',
-                'Content-Type' => 'application/json',
-            ])->timeout(60)->post("https://api.elevenlabs.io/v1/text-to-speech/{$voiceId}", [
-                'text'           => $text,
-                'model_id'       => $modelId,
-                'voice_settings' => [
-                    'stability'        => $options['stability']        ?? 0.5,
-                    'similarity_boost' => $options['similarity_boost'] ?? 0.75,
-                ],
-            ]);
-
-            if ($resp->failed()) {
-                throw new \RuntimeException("ElevenLabs TTS error: " . $resp->body());
-            }
-
-            $storageKey = 'generated/audio/' . Str::uuid() . '.mp3';
-            try {
-                $this->disk()->put($storageKey, $resp->body());
-            } catch (\Throwable) {
-                Storage::put($storageKey, $resp->body());
-            }
-
-            return [
-                'storage_key' => $storageKey,
-                'voice_id'    => $voiceId,
-                'source'      => 'elevenlabs',
+                'storage_key' => $result['storage_key'],
+                'voice_id'    => $result['voice'],
+                'source'      => $result['source'],
                 'success'     => true,
             ];
-        } catch (\Throwable $e) {
-            Log::error("[MediaGenerationService] generateVoiceover failed: " . $e->getMessage());
-            return [
-                'storage_key' => null,
-                'source'      => 'failed',
-                'success'     => false,
-                'error'       => $e->getMessage(),
-            ];
         }
+
+        Log::info("[MediaGenerationService] OmniVoice unavailable/disabled — skipping voiceover.");
+        return [
+            'storage_key' => null,
+            'source'      => 'no_voice',
+            'success'     => false,
+            'note'        => 'OmniVoice is disabled or unreachable — check OMNIVOICE_ENABLED / OMNIVOICE_BASE_URL and that the container is running.',
+        ];
     }
 
     /**

@@ -6,9 +6,11 @@ use App\Models\Business;
 use App\Models\ContentCalendar;
 use App\Models\JobPosting;
 use App\Models\SystemEvent;
+use App\Services\AI\AiTierService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Unified hiring surface: manage job postings + view the candidate pipeline,
@@ -68,6 +70,87 @@ class HiringController extends Controller
         ]);
 
         return response()->json(['success' => true, 'job' => $job], 201);
+    }
+
+    /**
+     * "Generate with AI" — draft a job description from just the title (+
+     * optional department/location/employment type). Standard tier: solid
+     * reasoning, not the expensive creative tier — this is an editable draft,
+     * not final public copy. Returns the description for the operator to
+     * review/edit before posting; nothing is saved here.
+     */
+    public function apiGenerateJobDescription(Request $request, AiTierService $ai): JsonResponse
+    {
+        $validated = $request->validate([
+            'title'           => 'required|string|max:255',
+            'department'      => 'nullable|string|max:255',
+            'location'        => 'nullable|string|max:255',
+            'employment_type' => 'nullable|string|in:full_time,part_time,contract,internship',
+        ]);
+
+        $business = $request->user()->business;
+
+        $context = array_filter([
+            'Role'       => $validated['title'],
+            'Department' => $validated['department'] ?? null,
+            'Location'   => $validated['location'] ?? null,
+            'Type'       => str_replace('_', '-', $validated['employment_type'] ?? 'full_time'),
+            'Company'    => $business?->name,
+        ]);
+        $contextLines = collect($context)->map(fn ($v, $k) => "- {$k}: {$v}")->implode("\n");
+
+        $system = <<<SYS
+You are an expert recruiter writing an honest, inclusive job description.
+
+Structure (plain text, not JSON, ready to paste into a job posting):
+1. Impact-led opening (1-2 sentences) starting with "You will own..." — what
+   the person actually does, not company boilerplate.
+2. "What you'll do" — 4 to 6 concrete responsibilities as short bullet points.
+3. "Must have" — at most 5 REQUIRED qualifications. Do not require a formal
+   degree unless the role is legally or technically essential (e.g. a
+   licensed clinician).
+4. "Nice to have" — 2 to 4 bonus qualifications, framed as a plus, not a bar
+   to applying.
+5. Inclusive language throughout — no gendered or age-coded terms, no
+   unnecessary jargon; encourage applicants who don't meet every requirement
+   to apply anyway.
+6. One salary-transparency line, e.g. "Salary: competitive, based on
+   experience — discussed openly at interview."
+7. A short "How to apply" closing line.
+
+Keep the whole thing under 400 words with clear section headers.
+SYS;
+
+        try {
+            $resp = $ai->forBusiness($business?->id)->chat(
+                tier: 'standard',
+                messages: [
+                    ['role' => 'user', 'content' => "Write the job description for:\n{$contextLines}"],
+                ],
+                systemPrompt: $system,
+                maxTokens: 1200,
+                temperature: 0.7,
+                jsonSchema: [
+                    'name'   => 'job_description',
+                    'schema' => [
+                        'type'                 => 'object',
+                        'properties'           => ['description' => ['type' => 'string']],
+                        'required'             => ['description'],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            );
+        } catch (\Throwable $e) {
+            Log::warning('[HiringController] generate-description failed: ' . $e->getMessage());
+            return response()->json(['error' => 'Could not generate a description right now. Try again shortly.'], 500);
+        }
+
+        $description = trim((string) ($resp['description'] ?? ''));
+        if ($description === '') {
+            return response()->json(['error' => 'The AI did not return a usable description.'], 500);
+        }
+
+        return response()->json(['description' => $description]);
     }
 
     public function apiSetJobStatus(Request $request, string $id): JsonResponse

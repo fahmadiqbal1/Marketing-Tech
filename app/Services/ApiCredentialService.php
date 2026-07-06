@@ -22,6 +22,27 @@ class ApiCredentialService
 {
     private const CACHE_TTL = 300; // 5 minutes
 
+    /**
+     * Env-key prefixes that are platform infrastructure, not a tenant secret:
+     * the core LLM providers plus any custom-platform key (CUSTOM_*). Used to
+     * decide whether an orphaned/purged-tenant credential should be re-scoped
+     * to platform level instead of deleted (see TenantPurgeService::purge and
+     * the `credentials:rescope-orphans` command) — a tenant purge must never
+     * take the platform's only copy of an Anthropic/OpenAI/Gemini/custom key
+     * down with it.
+     */
+    private const CORE_PROVIDER_PREFIXES = ['ANTHROPIC_', 'OPENAI_', 'GEMINI_', 'CUSTOM_'];
+
+    public static function isCoreProviderEnvKey(string $envKey): bool
+    {
+        foreach (self::CORE_PROVIDER_PREFIXES as $prefix) {
+            if (str_starts_with($envKey, $prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static function cacheKey(string $envKey, ?string $businessId): string
     {
         return 'api_cred:' . ($businessId ?? 'platform') . ':' . $envKey;

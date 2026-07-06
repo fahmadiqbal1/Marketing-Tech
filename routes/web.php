@@ -241,6 +241,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/content/{id}',                [DashboardController::class, 'apiContentDetail']);
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
             Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
+            Route::get('/keys-doctor',                 [DashboardController::class, 'apiKeysDoctor']);
             Route::get('/settings',                    [SettingsController::class,  'show']);
             Route::get('/integrations',                [SettingsController::class,  'integrations']);
             Route::get('/pipeline',                    [DashboardController::class, 'apiPipeline']);
@@ -282,6 +283,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/campaigns',                           [DashboardController::class,      'apiCreateCampaign']);
             Route::post('/campaigns/{id}/pause',               [DashboardController::class,      'apiPauseCampaign']);
             Route::post('/campaigns/{id}/resume',              [DashboardController::class,      'apiResumeCampaign']);
+            Route::post('/campaigns/{id}/accept',              [DashboardController::class,      'apiAcceptCampaign']);
+            Route::post('/campaigns/{id}/improve',              [DashboardController::class,      'apiImproveCampaign']);
+            Route::post('/campaigns/{id}/deny',                 [DashboardController::class,      'apiDenyCampaign']);
             Route::post('/workflows/{id}/approve',              [DashboardController::class,      'apiWorkflowApprove']);
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
@@ -339,6 +343,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post ('/job-postings',            [\App\Http\Controllers\HiringController::class, 'apiCreateJob']);
             Route::patch('/job-postings/{id}',       [\App\Http\Controllers\HiringController::class, 'apiSetJobStatus']);
             Route::post ('/job-postings/{id}/promote', [\App\Http\Controllers\HiringController::class, 'apiPromoteJob']);
+            Route::post ('/job-postings/generate-description', [\App\Http\Controllers\HiringController::class, 'apiGenerateJobDescription']);
 
             // Social platform OAuth app credentials
             Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);

@@ -65,6 +65,14 @@
                         <option value="senior">Senior</option><option value="lead">Lead</option><option value="exec">Exec</option>
                     </select>
                 </div>
+                <div class="flex items-center justify-between">
+                    <label class="text-xs text-slate-500">Job description *</label>
+                    <button type="button" @click="generateDescription()" :disabled="!form.title.trim() || generatingDescription"
+                            class="shrink-0 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-violet-300 text-xs font-medium px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                        <span x-show="!generatingDescription">✨ Generate with AI</span>
+                        <span x-show="generatingDescription" x-cloak class="flex items-center gap-1.5"><span class="inline-block animate-spin">↻</span> Generating…</span>
+                    </button>
+                </div>
                 <textarea x-model="form.description" rows="4" placeholder="Job description *" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></textarea>
                 <textarea x-model="form.requirements" rows="2" placeholder="Requirements (one per line)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"></textarea>
                 <input x-model="form.salary_range" placeholder="Salary range (optional)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
@@ -134,6 +142,7 @@ function hiringApp() {
     return {
         jobs: [], counts: {}, saving: false, msg: '', ok: false,
         showEmailHelp: false,
+        generatingDescription: false,
         promoteOpen: null, promoting: false, promoteMsg: '',
         promoteForm: { linkedin: true, facebook: true, note: '' },
         stages: ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected'],
@@ -161,6 +170,24 @@ function hiringApp() {
                 await this.loadJobs();
             } catch (e) { this.ok = false; this.msg = 'Could not post the job.'; }
             finally { this.saving = false; }
+        },
+        async generateDescription() {
+            if (!this.form.title.trim() || this.generatingDescription) return;
+            this.generatingDescription = true;
+            try {
+                const r = await apiPost('/dashboard/api/job-postings/generate-description', {
+                    title: this.form.title,
+                    department: this.form.department,
+                    location: this.form.location,
+                    employment_type: this.form.employment_type,
+                });
+                this.form.description = r.description || '';
+                showToast('Draft description generated — review and edit before posting.', 'success');
+            } catch (e) {
+                showToast('Could not generate a description: ' + (e.message || 'unknown error'), 'error');
+            } finally {
+                this.generatingDescription = false;
+            }
         },
         async setStatus(job, status) {
             try {

@@ -18,17 +18,15 @@ class SettingsController extends Controller
         'OPENAI_API_KEY',
         'ANTHROPIC_API_KEY',
         'GEMINI_API_KEY',
-        'ELEVENLABS_API_KEY',
-        'REPLICATE_API_TOKEN',
+        'OMNIVOICE_TOKEN',
     ];
 
     /** Provider mapping for secrets */
     private const PROVIDER_MAP = [
-        'OPENAI_API_KEY'     => 'openai',
-        'ANTHROPIC_API_KEY'  => 'anthropic',
-        'GEMINI_API_KEY'     => 'gemini',
-        'ELEVENLABS_API_KEY' => 'elevenlabs',
-        'REPLICATE_API_TOKEN'=> 'replicate',
+        'OPENAI_API_KEY'    => 'openai',
+        'ANTHROPIC_API_KEY' => 'anthropic',
+        'GEMINI_API_KEY'    => 'gemini',
+        'OMNIVOICE_TOKEN'   => 'omnivoice',
     ];
 
     /** Mail (SMTP) settings — managed from the dashboard, stored platform-wide in DB. */
@@ -76,8 +74,11 @@ class SettingsController extends Controller
             'OPENAI_API_KEY'      => $this->maskOrEmpty('OPENAI_API_KEY'),
             'ANTHROPIC_API_KEY'   => $this->maskOrEmpty('ANTHROPIC_API_KEY'),
             'GEMINI_API_KEY'      => $this->maskOrEmpty('GEMINI_API_KEY'),
-            'ELEVENLABS_API_KEY'  => $this->maskOrEmpty('ELEVENLABS_API_KEY'),
-            'REPLICATE_API_TOKEN' => $this->maskOrEmpty('REPLICATE_API_TOKEN'),
+            // Local media services (self-hosted — no third-party key to mask
+            // except the optional remote-backend bearer token).
+            'OMNIVOICE_BASE_URL'  => (string) config('media.omnivoice.base_url', 'http://127.0.0.1:3900'),
+            'OMNIVOICE_TOKEN'     => $this->maskOrEmpty('OMNIVOICE_TOKEN'),
+            'VIDEO_GEN_ENABLED'   => (bool) config('media.openmontage.enabled', false),
             'DB_CONNECTION'     => $conn,
             'DB_HOST' => (string) config("database.connections.{$conn}.host", ''),
             'DB_PORT' => (string) config("database.connections.{$conn}.port", ''),
@@ -94,6 +95,7 @@ class SettingsController extends Controller
         $nonSecretAllowed = [
             'APP_URL', 'APP_DEBUG', 'APP_ENV',
             'QUEUE_CONNECTION', 'CACHE_STORE',
+            'OMNIVOICE_BASE_URL', 'VIDEO_GEN_ENABLED',
         ];
 
         $data = $request->only(array_merge($secretFields, $nonSecretAllowed));

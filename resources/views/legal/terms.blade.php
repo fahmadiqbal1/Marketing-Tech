@@ -58,7 +58,8 @@
             <h2 class="text-2xl font-semibold text-white pt-6">5. AI-Generated Content</h2>
             <p>
                 Content generated with AI assistance (text, images, video, audio) is produced by third-party models
-                (Anthropic, OpenAI, Replicate, ElevenLabs). You are solely responsible for reviewing, approving, and
+                (Anthropic, OpenAI) and self-hosted local services (OmniVoice for voiceover, OpenMontage for video
+                production). You are solely responsible for reviewing, approving, and
                 publishing any AI-generated content. AI may produce inaccurate, biased, or otherwise inappropriate output;
                 you must verify factual claims and comply with all applicable disclosure requirements for AI-generated
                 marketing material.
@@ -75,7 +76,7 @@
             <p>
                 Where the Service is provided to external businesses on a paid basis, fees and billing terms will be set
                 out in a separate agreement. Tenants are responsible for the cost of any third-party API usage (e.g.
-                Anthropic, Replicate) where they provide their own API keys.
+                Anthropic, OpenAI) where they provide their own API keys.
             </p>
 
             <h2 class="text-2xl font-semibold text-white pt-6">8. Suspension &amp; Termination</h2>

@@ -1,0 +1,42 @@
+# OmniVoice-Studio (local, self-hosted, OpenAI-compatible TTS) for
+# marketing.avivahealthcare.org. Replaces ElevenLabs — see CLAUDE.md
+# "Media resilience" and docs/media-services.md.
+#
+# Tracked in git like docker-compose.postgres.yml (so deploy.sh's `git clean`
+# can never delete it). Bound to 127.0.0.1 only — never expose this port
+# publicly (OmniVoice ships with no auth by default; see docs/media-services.md
+# if you ever need the remote-backend bearer-auth mode).
+#
+# CPU mode: no `--gpus` / NVIDIA runtime configured below, so the container
+# runs CPU-only automatically (no extra env needed for that — see OmniVoice's
+# docs/install/docker.md). Deliberately does NOT set OMNIVOICE_TTS_BACKEND —
+# left at the image's built-in engine (600+ languages, CPU-capable) rather
+# than opting into a heavyweight engine (MOSS-TTS-v1.5 ~16GB, dots.tts ~9GB)
+# given the 2 vCPU / 7.5 GB VPS budget.
+#
+# Recreate/start:  docker compose -f docker-compose.omnivoice.yml up -d
+services:
+  omnivoice:
+    image: palashdeb/omnivoice-studio:stable
+    container_name: marketing-omnivoice
+    restart: unless-stopped
+    mem_limit: 3g
+    environment:
+      # Ships as the image default for headless/Docker deployments already;
+      # set explicitly so this file is self-documenting and idempotent.
+      OMNIVOICE_SERVER_MODE: "1"
+    ports:
+      - "127.0.0.1:3900:3900"
+    volumes:
+      - omnivoice_data:/app/omnivoice_data
+      - omnivoice_hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3900/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  omnivoice_data:
+  omnivoice_hf_cache:

@@ -4,12 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Jobs\EvaluateSocialAccount;
 use App\Jobs\TestSocialConnectionJob;
+use App\Jobs\GenerateCampaignConceptJob;
 use App\Jobs\IngestAiPlatformCapabilities;
 use App\Jobs\IngestGitHubRepo;
 use App\Jobs\IngestMcpServerCapabilities;
 use App\Models\McpServer;
 use App\Models\AgentJob;
 use App\Models\Campaign;
+use App\Models\SystemEvent;
 use App\Models\Candidate;
 use App\Models\ContentCalendar;
 use App\Models\ContentItem;
@@ -40,6 +42,7 @@ use App\Services\Knowledge\VectorStoreService;
 use App\Workflows\WorkflowDispatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -144,9 +147,22 @@ class DashboardController extends Controller
             'audience'    => 'nullable|string|max:255',
             'subject'     => 'nullable|string|max:500',
             'schedule_at' => 'nullable|date',
+            'brief'       => 'nullable|string|max:2000',
+            'generate'    => 'nullable|boolean',
         ]);
 
-        $campaign = Campaign::create(array_merge($validated, ['status' => 'draft']));
+        // Campaign::booted() auto-fills business_id from the authenticated user
+        // (same pattern as every other tenant-scoped model) — no need to set it here.
+        $generate = (bool) ($validated['generate'] ?? false);
+        unset($validated['generate']);
+
+        $campaign = Campaign::create(array_merge($validated, [
+            'status' => $generate ? 'generating' : 'draft',
+        ]));
+
+        if ($generate) {
+            GenerateCampaignConceptJob::dispatch($campaign->id);
+        }
 
         return response()->json($campaign, 201);
     }
@@ -163,6 +179,134 @@ class DashboardController extends Controller
     {
         $campaign = Campaign::findOrFail($id);
         $campaign->update(['status' => 'active']);
+
+        return response()->json($campaign->fresh());
+    }
+
+    /**
+     * Accept the AI-generated concept: each sample post becomes a
+     * pending-moderation ContentCalendar draft — the SAME approval pipeline
+     * every other content path uses (never auto-approved). See
+     * HiringController::apiPromoteJob for the identical pattern.
+     */
+    public function apiAcceptCampaign(string $id): JsonResponse
+    {
+        $campaign = Campaign::findOrFail($id);
+        if ($campaign->status !== 'review') {
+            return response()->json(['error' => 'Campaign is not awaiting review.'], 422);
+        }
+
+        $samplePosts = (array) (($campaign->concept ?? [])['sample_posts'] ?? []);
+        $allowedPlatforms = ['tiktok', 'instagram', 'facebook', 'twitter', 'linkedin'];
+
+        $created = 0;
+        foreach ($samplePosts as $post) {
+            $platform = (string) ($post['platform'] ?? '');
+            $content  = trim((string) ($post['content'] ?? ''));
+            if ($content === '' || ! in_array($platform, $allowedPlatforms, true)) {
+                continue;
+            }
+
+            ContentCalendar::create([
+                'business_id'       => $campaign->business_id,
+                'title'             => Str::limit($campaign->name . ' — ' . ucfirst($platform), 120),
+                'platform'          => $platform,
+                'content_type'      => $platform === 'tiktok' ? 'reel' : 'post',
+                'status'            => 'draft',
+                'moderation_status' => 'pending',
+                'draft_content'     => $content,
+                'hashtags'          => array_values(array_filter((array) ($post['hashtags'] ?? []))),
+                'campaign_id'       => $campaign->id,
+                'metadata'          => [
+                    'source'      => 'campaign_concept',
+                    'campaign_id' => $campaign->id,
+                ],
+            ]);
+            $created++;
+        }
+
+        $campaign->update(['status' => 'active']);
+
+        SystemEvent::emit(
+            'campaign.accepted',
+            "Campaign \"{$campaign->name}\" accepted — {$created} draft(s) created for approval.",
+            'info',
+            'marketing',
+            $campaign->id,
+            Campaign::class,
+            ['created' => $created],
+        );
+
+        return response()->json($campaign->fresh());
+    }
+
+    /**
+     * Push operator feedback into revision history and regenerate the concept.
+     * GenerateCampaignConceptJob reads the latest concept.revisions entry to
+     * build the "address every point" prompt — no separate payload needed.
+     */
+    public function apiImproveCampaign(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'comments' => 'required|string|max:2000',
+        ]);
+
+        $campaign = Campaign::findOrFail($id);
+        if ($campaign->status !== 'review') {
+            return response()->json(['error' => 'Campaign is not awaiting review.'], 422);
+        }
+
+        $concept   = (array) ($campaign->concept ?? []);
+        $revisions = (array) ($concept['revisions'] ?? []);
+        $revisions[] = [
+            'comments'         => $validated['comments'],
+            'at'               => now()->toIso8601String(),
+            'concept_snapshot' => Arr::except($concept, ['revisions']),
+        ];
+        $concept['revisions'] = $revisions;
+
+        $campaign->update([
+            'concept' => $concept,
+            'status'  => 'generating',
+        ]);
+
+        GenerateCampaignConceptJob::dispatch($campaign->id);
+
+        return response()->json($campaign->fresh());
+    }
+
+    /** Archive the campaign; reason is kept on the concept for the learning loop. */
+    public function apiDenyCampaign(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:2000',
+        ]);
+
+        $campaign = Campaign::findOrFail($id);
+        if ($campaign->status !== 'review') {
+            return response()->json(['error' => 'Campaign is not awaiting review.'], 422);
+        }
+
+        $concept = (array) ($campaign->concept ?? []);
+        $concept['denied'] = [
+            'reason' => $validated['reason'] ?? null,
+            'at'     => now()->toIso8601String(),
+        ];
+
+        $campaign->update([
+            'concept' => $concept,
+            'status'  => 'archived',
+        ]);
+
+        SystemEvent::emit(
+            'campaign.denied',
+            "Campaign \"{$campaign->name}\" denied" . (! empty($validated['reason']) ? ": {$validated['reason']}" : '.'),
+            'info',
+            'marketing',
+            $campaign->id,
+            Campaign::class,
+            ['reason' => $validated['reason'] ?? null],
+        );
 
         return response()->json($campaign->fresh());
     }
@@ -299,6 +443,17 @@ class DashboardController extends Controller
         return response()->json($this->stats->getAiCosts($days));
     }
 
+    /** Provider health for the System page — cached 5 min inside the service. */
+    public function apiKeysDoctor(Request $request, \App\Services\ProviderDoctorService $doctor): JsonResponse
+    {
+        $rows = $doctor->run(fresh: $request->boolean('fresh'));
+
+        return response()->json([
+            'providers'   => $rows,
+            'required_ok' => $doctor->allRequiredOk($rows),
+        ]);
+    }
+
     // ── API: Pipeline ─────────────────────────────────────────────────
 
     public function apiPipeline(): JsonResponse
@@ -389,6 +544,8 @@ class DashboardController extends Controller
 
     public function apiCampaignDetail(string $id): JsonResponse
     {
+        $campaign = Campaign::findOrFail($id);
+
         $jobs = AgentJob::where('campaign_id', $id)
             ->latest()
             ->get(['id', 'agent_type', 'ai_provider', 'instruction', 'status', 'steps_taken', 'total_tokens', 'created_at', 'completed_at']);
@@ -402,12 +559,21 @@ class DashboardController extends Controller
                    'generated_outputs.is_winner', 'generated_outputs.metadata', 'generated_outputs.created_at',
                    'generated_outputs.agent_job_id']);
 
+        // Drafts created by accept() — lets the detail page link straight
+        // through to the approval inbox once a concept has been actioned.
+        $calendarEntries = ContentCalendar::where('campaign_id', $id)
+            ->latest()
+            ->limit(20)
+            ->get(['id', 'title', 'platform', 'status', 'moderation_status', 'created_at']);
+
         return response()->json([
-            'campaign_id'  => $id,
-            'jobs'         => $jobs,
-            'outputs'      => $outputs,
-            'best_assets'  => $this->campaignContext->getBestPerformingAssets($id),
-            'context'      => $this->campaignContext->getCampaignContext($id),
+            'campaign_id'      => $id,
+            'campaign'         => $campaign,
+            'jobs'             => $jobs,
+            'outputs'          => $outputs,
+            'best_assets'      => $this->campaignContext->getBestPerformingAssets($id),
+            'context'          => $this->campaignContext->getCampaignContext($id),
+            'calendar_entries' => $calendarEntries,
         ]);
     }
 
@@ -622,35 +788,14 @@ class DashboardController extends Controller
                     $message = "Connected. {$modelCount} models available.";
                     break;
 
-                case 'elevenlabs':
-                    $key = $this->credentials->retrieve('ELEVENLABS_API_KEY') ?? '';
-                    if (empty($key) || str_contains($key, 'CHANGE_ME')) {
-                        throw new \RuntimeException('ElevenLabs API key is not configured.');
+                case 'omnivoice':
+                    // Local, self-hosted, no API key — cheap GET /health probe.
+                    $baseUrl = rtrim((string) config('media.omnivoice.base_url', 'http://127.0.0.1:3900'), '/');
+                    $response = Http::timeout(10)->get($baseUrl . '/health');
+                    if ($response->failed() || $response->json('status') !== 'ok') {
+                        throw new \RuntimeException('OmniVoice responded with HTTP ' . $response->status() . ' — container may not be running.');
                     }
-                    $response = Http::withHeaders(['xi-api-key' => $key])
-                        ->timeout(10)
-                        ->get('https://api.elevenlabs.io/v1/user');
-                    if ($response->failed()) {
-                        throw new \RuntimeException('ElevenLabs responded with HTTP ' . $response->status() . ': ' . ($response->json('detail.message') ?? 'Unknown error'));
-                    }
-                    $tier = $response->json('subscription.tier') ?? 'free';
-                    $charsLeft = (int) ($response->json('subscription.character_limit') ?? 0) - (int) ($response->json('subscription.character_count') ?? 0);
-                    $message = "Connected. Tier: {$tier}. Characters remaining: " . number_format($charsLeft) . ".";
-                    break;
-
-                case 'replicate':
-                    $key = $this->credentials->retrieve('REPLICATE_API_TOKEN') ?? '';
-                    if (empty($key) || str_contains($key, 'CHANGE_ME')) {
-                        throw new \RuntimeException('Replicate API token is not configured.');
-                    }
-                    $response = Http::withToken($key)
-                        ->timeout(10)
-                        ->get('https://api.replicate.com/v1/account');
-                    if ($response->failed()) {
-                        throw new \RuntimeException('Replicate responded with HTTP ' . $response->status() . ': ' . ($response->json('detail') ?? 'Unknown error'));
-                    }
-                    $username = $response->json('username') ?? 'unknown';
-                    $message = "Connected as {$username}.";
+                    $message = 'Connected. Version: ' . ($response->json('version') ?? 'unknown') . '.';
                     break;
 
                 case 'telegram':
@@ -757,8 +902,6 @@ class DashboardController extends Controller
             'anthropic'  => 'ANTHROPIC_API_KEY',
             'gemini'     => 'GEMINI_API_KEY',
             'openai'     => 'OPENAI_API_KEY',
-            'elevenlabs' => 'ELEVENLABS_API_KEY',
-            'replicate'  => 'REPLICATE_API_TOKEN',
             default      => CustomAiPlatform::where('name', $provider)->value('api_key_env'),
         };
 
@@ -810,12 +953,37 @@ class DashboardController extends Controller
             'website_url'   => 'nullable|url|max:255',
             'api_base_url'  => 'required|url|max:255',
             'default_model' => 'required|string|max:100',
-            'api_key_env'   => 'required|string|max:100|regex:/^[A-Z0-9_]+$/',
+            'api_key'       => 'required|string|min:8|max:500',
             'auth_type'     => 'required|in:bearer,x-api-key',
             'auth_header'   => 'nullable|string|max:100',
         ]);
 
-        $platform = CustomAiPlatform::create($validated);
+        // Derive the internal env-key pointer from the platform name — the user
+        // pastes the actual API key (fixes the Groq bug: the form used to demand
+        // an ENV VAR NAME while inviting a pasted key, so real keys never got
+        // stored anywhere the app could read them back from).
+        $envKey = 'CUSTOM_' . Str::upper(Str::slug($validated['name'], '_')) . '_API_KEY';
+
+        if (CustomAiPlatform::where('api_key_env', $envKey)->exists()) {
+            return response()->json([
+                'error' => "A platform already uses the internal key \"{$envKey}\" (derived from this name). Choose a more distinct platform name.",
+            ], 422);
+        }
+
+        $platform = CustomAiPlatform::create([
+            'name'          => $validated['name'],
+            'website_url'   => $validated['website_url'] ?? null,
+            'api_base_url'  => $validated['api_base_url'],
+            'default_model' => $validated['default_model'],
+            'api_key_env'   => $envKey,
+            'auth_type'     => $validated['auth_type'],
+            'auth_header'   => $validated['auth_header'] ?? null,
+        ]);
+
+        // Platform-level (business_id null) — matches AIRouter/CustomAiPlatform's
+        // fallback chain, and marks the credential valid immediately.
+        $this->credentials->store($platform->name, $envKey, $validated['api_key'], null);
+
         IngestAiPlatformCapabilities::dispatch($platform->id);
 
         return response()->json(['created' => true, 'id' => $platform->id], 201);
