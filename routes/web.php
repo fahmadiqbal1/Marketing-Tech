@@ -83,6 +83,11 @@ Route::middleware('auth')->group(function () {
 Route::prefix('admin')->name('admin.')
     ->middleware(['auth', \App\Http\Middleware\IsSuperAdmin::class])
     ->group(function () {
+        // Portfolio cockpit — the cross-client morning view. Superadmin only:
+        // it deliberately reads across tenants.
+        Route::get('/portfolio',                     [\App\Http\Controllers\PortfolioController::class, 'index'])->name('portfolio');
+        Route::get('/portfolio/overview',            [\App\Http\Controllers\PortfolioController::class, 'apiOverview'])->name('portfolio.overview');
+
         Route::get('/',                              [\App\Http\Controllers\AdminController::class, 'index'])->name('tenants');
         Route::post('/tenants',                      [\App\Http\Controllers\AdminController::class, 'createTenant'])->name('tenant.create');
         Route::get('/tenants/{business}',            [\App\Http\Controllers\AdminController::class, 'show'])->name('tenant');
@@ -92,6 +97,7 @@ Route::prefix('admin')->name('admin.')
         Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
         Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
         Route::post('/tenants/{business}/brand-voice', [\App\Http\Controllers\AdminController::class, 'setBrandVoice'])->name('brand-voice');
+        Route::post('/tenants/{business}/autonomy',    [\App\Http\Controllers\AdminController::class, 'setAutonomy'])->name('autonomy');
         Route::post('/tenants/{business}/careers-domain', [\App\Http\Controllers\AdminController::class, 'setCareersDomain'])->name('careers-domain');
         Route::post('/tenants/{business}/understand', [\App\Http\Controllers\AdminController::class, 'rescanWebsite'])->name('understand');
         Route::post('/tenants/{business}/impersonate', [\App\Http\Controllers\AdminController::class, 'impersonate'])->name('impersonate');
@@ -216,6 +222,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/content',    [DashboardController::class, 'content']);
     Route::get('/system',     [DashboardController::class, 'system']);
     Route::get('/operations', [\App\Http\Controllers\OperationsController::class, 'index'])->name('dashboard.operations');
+    Route::get('/approvals',  [\App\Http\Controllers\ApprovalController::class, 'index'])->name('dashboard.approvals');
     Route::get('/settings',   [SettingsController::class,  'index']);
     Route::get('/billing',    [\App\Http\Controllers\BillingController::class, 'settings'])->name('dashboard.billing');
     Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
@@ -242,6 +249,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/content/{id}',                [DashboardController::class, 'apiContentDetail']);
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
             Route::get('/exceptions',                  [\App\Http\Controllers\OperationsController::class, 'apiExceptions']);
+            Route::get('/approvals',                   [\App\Http\Controllers\ApprovalController::class, 'apiQueue']);
             Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
             Route::get('/keys-doctor',                 [DashboardController::class, 'apiKeysDoctor']);
             Route::get('/settings',                    [SettingsController::class,  'show']);
@@ -291,6 +299,10 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/workflows/{id}/approve',              [DashboardController::class,      'apiWorkflowApprove']);
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
+
+            // Approval centre bulk actions (see ApprovalController)
+            Route::post('/approvals/bulk-approve',              [\App\Http\Controllers\ApprovalController::class, 'apiBulkApprove']);
+            Route::post('/approvals/dismiss-expired',           [\App\Http\Controllers\ApprovalController::class, 'apiDismissExpired']);
 
             // Exception queue actions (see OperationsController)
             Route::post('/exceptions/breakers/reset',           [\App\Http\Controllers\OperationsController::class, 'apiResetBreaker']);

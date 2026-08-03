@@ -38,10 +38,12 @@ class SocialPublisher
     public const OUTCOME_NO_ACCOUNT  = 'no_account';
     public const OUTCOME_NO_TENANT   = 'no_tenant';
     public const OUTCOME_DISABLED    = 'auto_post_disabled';
+    public const OUTCOME_POLICY_BLOCKED = 'policy_blocked';
     public const OUTCOME_FAILED      = 'failed';
 
     public function __construct(
         private readonly SocialPlatformService $social,
+        private readonly \App\Governance\AutonomyPolicy $policy,
     ) {}
 
     /**
@@ -61,6 +63,23 @@ class SocialPublisher
 
         if (! $this->social->autoPostEnabled()) {
             return ['outcome' => self::OUTCOME_DISABLED, 'reason' => 'auto-post disabled (SOCIAL_AUTO_POST_ENABLED=false)'];
+        }
+
+        // Per-client policy gate. The platform-wide feature flag above says
+        // whether publishing is possible at all; this says whether it is
+        // permitted for THIS client right now (autonomy level capped by
+        // readiness). A suspended or draft-only client never publishes, even
+        // with an approved entry and a healthy account.
+        $decision = $this->policy->decideAndRecord(
+            business:   $entry->business,
+            action:     \App\Governance\AutonomyPolicy::ACTION_CONTENT_PUBLISH,
+            context:    ['text' => $entry->draft_content, 'platform' => $entry->platform],
+            entityId:   $entry->id,
+            entityType: 'ContentCalendar',
+        );
+
+        if ($decision->isDenied()) {
+            return ['outcome' => self::OUTCOME_POLICY_BLOCKED, 'reason' => $decision->reason, 'policy' => $decision->toArray()];
         }
 
         $account = $this->resolveAccount($entry);

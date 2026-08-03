@@ -91,4 +91,34 @@ abstract class TestCase extends BaseTestCase
 
         return $this->actingAs($user);
     }
+
+    /**
+     * Give a business enough real setup to clear the readiness checks that gate
+     * outbound actions.
+     *
+     * AutonomyPolicy caps a client's autonomy at what ClientReadinessService can
+     * prove it is set up for, and a bare Business::factory() row caps out at
+     * Draft Only — which correctly refuses to publish anything. Tests about
+     * publishing mechanics need a client that is genuinely allowed to publish,
+     * so they call this rather than weakening the gate.
+     */
+    protected function makePublishReady(Business $business): Business
+    {
+        if (! User::where('business_id', $business->id)->exists()) {
+            User::factory()->create(['business_id' => $business->id]);
+        }
+
+        \App\Models\BusinessProfile::updateOrCreate(
+            ['business_id' => $business->id],
+            [
+                'identity'    => ['name' => $business->name],
+                'services'    => ['general'],
+                'brand_voice' => ['operator_guidance' => 'Plain, warm English.'],
+            ],
+        );
+
+        app(\App\Governance\ClientReadinessService::class)->forget($business);
+
+        return $business->fresh();
+    }
 }

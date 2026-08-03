@@ -180,13 +180,65 @@ class AdminController extends Controller
             'First campaign created'             => \App\Models\Campaign::where('business_id', $business->id)->exists(),
         ];
 
+        $readiness = app(\App\Governance\ClientReadinessService::class)->assess($business, fresh: true);
+
         return view('admin.tenant', [
             'business'   => $business,
             'snapshot'   => $this->gate->snapshot($business),
             'plans'      => Plan::active()->get(),
             'brandVoice' => $brandVoice,
             'checklist'  => $checklist,
+            'readiness'  => $readiness,
+            'autonomy'   => [
+                'configured' => $business->autonomyLevel(),
+                'effective'  => $business->effectiveAutonomyLevel(),
+                'ceiling'    => \App\Governance\AutonomyLevel::from($readiness['ceiling']),
+                'options'    => \App\Governance\AutonomyLevel::cases(),
+            ],
         ]);
+    }
+
+    /**
+     * Set how autonomous a client's agents may be.
+     *
+     * The readiness ceiling is enforced HERE, server-side — the operator may
+     * select a level the client is not ready for, and we accept the intent but
+     * say plainly that policy will keep capping it until the blocking checks
+     * pass. That is friendlier than rejecting the form, and it is safe because
+     * AutonomyPolicy re-applies the cap on every decision anyway.
+     */
+    public function setAutonomy(Request $request, Business $business)
+    {
+        $validated = $request->validate([
+            'autonomy_level' => ['required', 'string', \Illuminate\Validation\Rule::in(
+                array_column(\App\Governance\AutonomyLevel::cases(), 'value')
+            )],
+        ]);
+
+        $requested = \App\Governance\AutonomyLevel::from($validated['autonomy_level']);
+        $previous  = $business->autonomyLevel();
+
+        $business->forceFill(['autonomy_level' => $requested->value])->save();
+
+        $readinessService = app(\App\Governance\ClientReadinessService::class);
+        $readinessService->forget($business);
+        $ceiling = $readinessService->autonomyCeiling($business->fresh());
+
+        $this->audit(
+            'admin.tenant.autonomy_changed',
+            "Autonomy for {$business->name}: {$previous->label()} → {$requested->label()}",
+            $business,
+            ['from' => $previous->value, 'to' => $requested->value, 'ceiling' => $ceiling->value],
+        );
+
+        if (! $requested->isAtMost($ceiling)) {
+            return back()->with('status',
+                "Saved {$requested->label()}, but this client is not ready for it yet — "
+                . "policy will keep it at {$ceiling->label()} until the blocking readiness checks pass."
+            );
+        }
+
+        return back()->with('status', "{$business->name} is now set to {$requested->label()}.");
     }
 
     public function suspend(Request $request, Business $business)

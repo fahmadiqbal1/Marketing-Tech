@@ -28,8 +28,9 @@ class PublishIdempotencyTest extends TestCase
     {
         parent::setUp();
 
-        $this->business = Business::factory()->create();
-        User::factory()->create(['business_id' => $this->business->id]);
+        // Must clear the readiness gate: an unconfigured client is capped at
+        // Draft Only and AutonomyPolicy refuses to publish for it at all.
+        $this->business = $this->makePublishReady(Business::factory()->create());
 
         // Dry-run keeps the platform driver out of it; the claim/receipt path
         // under test is identical either way.

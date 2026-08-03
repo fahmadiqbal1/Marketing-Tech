@@ -65,6 +65,76 @@
         @endforeach
     </div>
 
+    {{-- Autonomy + readiness gate.
+         Readiness is a versioned capability status, not a one-time form: the
+         configured level is capped by what the client is provably set up for,
+         and AutonomyPolicy re-applies that cap on every decision. --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <div class="flex flex-wrap items-start gap-4">
+            <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-white">Autonomy</p>
+                <p class="text-xs text-slate-500 mt-0.5">How much this client's agents may do without you.</p>
+
+                <form method="POST" action="{{ route('admin.autonomy', $business->id) }}" class="flex flex-wrap gap-2 mt-3">@csrf
+                    <select name="autonomy_level" class="flex-1 min-w-[200px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                        @foreach ($autonomy['options'] as $level)
+                            <option value="{{ $level->value }}" @selected($autonomy['configured'] === $level)>{{ $level->label() }}</option>
+                        @endforeach
+                    </select>
+                    <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium rounded-xl px-4 py-2 transition">Save</button>
+                </form>
+
+                <p class="text-xs text-slate-400 mt-2">{{ $autonomy['configured']->description() }}</p>
+
+                @if ($autonomy['effective'] !== $autonomy['configured'])
+                    <p class="mt-2 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg px-3 py-2">
+                        Currently capped at <strong>{{ $autonomy['effective']->label() }}</strong> —
+                        readiness is not high enough for {{ $autonomy['configured']->label() }} yet.
+                        Clear the blocking checks below to lift it.
+                    </p>
+                @endif
+            </div>
+
+            <div class="w-full sm:w-64">
+                <div class="flex items-baseline justify-between">
+                    <p class="text-sm font-semibold text-white">Readiness</p>
+                    <p class="text-2xl font-bold {{ $readiness['score'] === 100 ? 'text-emerald-400' : ($readiness['score'] >= 60 ? 'text-amber-400' : 'text-red-400') }}">{{ $readiness['score'] }}%</p>
+                </div>
+                <div class="h-1.5 rounded-full bg-slate-800 mt-2 overflow-hidden">
+                    <div class="h-full {{ $readiness['score'] === 100 ? 'bg-emerald-500' : ($readiness['score'] >= 60 ? 'bg-amber-500' : 'bg-red-500') }}"
+                         style="width: {{ $readiness['score'] }}%"></div>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1.5">
+                    {{ $readiness['met'] }}/{{ $readiness['total'] }} checks · ceiling {{ $autonomy['ceiling']->label() }}
+                </p>
+            </div>
+        </div>
+
+        <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4">
+            @foreach ($readiness['checks'] as $check)
+                <li class="flex items-start gap-3 text-sm">
+                    @if ($check['ok'])
+                        <span class="flex-none mt-0.5 w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                        </span>
+                        <span class="text-slate-200">{{ $check['label'] }}</span>
+                    @else
+                        <span class="flex-none mt-0.5 w-5 h-5 rounded-full border-2 {{ $check['required_for'] ? 'border-amber-400/60' : 'border-slate-600' }}"></span>
+                        <span class="min-w-0">
+                            <span class="text-slate-400">{{ $check['label'] }}</span>
+                            @if ($check['required_for'])
+                                <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-400">blocks {{ \App\Governance\AutonomyLevel::from($check['required_for'])->label() }}</span>
+                            @else
+                                <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-slate-700/60 text-slate-400">optional</span>
+                            @endif
+                            <span class="block text-[11px] text-slate-500 mt-0.5">{{ $check['why'] }}</span>
+                        </span>
+                    @endif
+                </li>
+            @endforeach
+        </ul>
+    </div>
+
     {{-- Onboarding checklist --}}
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <p class="text-sm font-semibold text-white mb-3">Onboarding checklist</p>

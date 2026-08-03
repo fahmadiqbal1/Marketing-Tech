@@ -12,7 +12,7 @@ class Business extends Model
 {
     use HasFactory, HasUuids;
 
-    protected $fillable = ['name', 'slug', 'careers_domain', 'settings', 'is_active', 'stripe_customer_id', 'trial_ends_at'];
+    protected $fillable = ['name', 'slug', 'careers_domain', 'settings', 'is_active', 'autonomy_level', 'stripe_customer_id', 'trial_ends_at'];
 
     protected $casts = [
         'settings'       => 'array',
@@ -28,6 +28,35 @@ class Business extends Model
     public function socialAccounts(): HasMany
     {
         return $this->hasMany(SocialAccount::class)->withoutGlobalScopes();
+    }
+
+    // ── Governance ────────────────────────────────────────────────────────────
+
+    /**
+     * How autonomous this client's agents are ALLOWED to be, as configured.
+     * The effective level is min(this, readiness ceiling) — see AutonomyPolicy.
+     */
+    public function autonomyLevel(): \App\Governance\AutonomyLevel
+    {
+        if (! $this->is_active) {
+            return \App\Governance\AutonomyLevel::Suspended;
+        }
+
+        return \App\Governance\AutonomyLevel::fromNullable($this->autonomy_level);
+    }
+
+    /** Effective level after the readiness gate caps it. */
+    public function effectiveAutonomyLevel(): \App\Governance\AutonomyLevel
+    {
+        $configured = $this->autonomyLevel();
+        $ceiling    = app(\App\Governance\ClientReadinessService::class)->autonomyCeiling($this);
+
+        return $configured->isAtMost($ceiling) ? $configured : $ceiling;
+    }
+
+    public function readiness(): array
+    {
+        return app(\App\Governance\ClientReadinessService::class)->assess($this);
     }
 
     // ── Billing ───────────────────────────────────────────────────────────────

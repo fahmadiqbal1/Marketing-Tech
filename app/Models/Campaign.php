@@ -30,6 +30,7 @@ class Campaign extends Model {
     public function getClickRateAttribute(): float {
         return $this->send_count > 0 ? round($this->click_count / $this->send_count * 100, 2) : 0;
     }
+    public function business() { return $this->belongsTo(Business::class); }
     public function candidates() { return $this->hasMany(Candidate::class); }
     public function agentJobs() { return $this->hasMany(AgentJob::class); }
 }

@@ -169,6 +169,11 @@ class TenantIsolationTest extends TestCase
     {
         config(['services.social.auto_post_enabled' => true, 'services.social.dry_run' => true]);
 
+        // Client A must be allowed to publish, so that reaching OUTCOME_NO_ACCOUNT
+        // proves the account lookup is tenant-scoped rather than the policy gate
+        // having stopped us earlier for an unrelated reason.
+        $this->makePublishReady($this->clientA);
+
         // Only client B has a connected Instagram account.
         \App\Models\SocialAccount::create([
             'business_id'  => $this->clientB->id,

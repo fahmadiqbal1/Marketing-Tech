@@ -292,7 +292,29 @@ SYS;
             'image'       => $imageMetadata,
             'video'       => $videoMetadata,
         ]);
-        $entry->moderation_status = 'pending';
+
+        // Whether this needs a human is a POLICY decision, not a constant. It
+        // was hard-coded to 'pending' here while other creation paths defaulted
+        // to 'auto_approved', so whether a draft got reviewed depended on which
+        // code happened to make it. AutonomyPolicy decides once, from the
+        // client's autonomy level (capped by readiness) and the content's risk —
+        // and records the reason so the approval queue can explain itself.
+        // Routine on-brand copy that cleared compliance is the "evergreen" case
+        // the audit says may auto-approve under Guarded Auto. Anything the
+        // compliance pass flagged escalates and goes to a person.
+        $complianceSeverity = $complianceResult['severity'] ?? 'none';
+
+        $policy = app(\App\Governance\AutonomyPolicy::class);
+        [$moderationStatus, $decision] = $policy->moderationStatusFor($entry->business, [
+            'text'             => $refined,
+            'platform'         => $entry->platform,
+            'compliance'       => $complianceSeverity,
+            'regulated_claim'  => in_array($complianceSeverity, ['high', 'critical'], true),
+            'new_creative'     => ! in_array($complianceSeverity, ['none', 'low'], true),
+        ]);
+
+        $entry->moderation_status = $moderationStatus;
+        $policy->stamp($entry, $decision);
         $entry->save();
 
         // Dispatch the approval card DIRECTLY — don't rely on the model's saved

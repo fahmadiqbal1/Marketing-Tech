@@ -184,6 +184,34 @@ return [
         ],
     ],
 
+    'dashboard/approvals' => [
+        'title' => 'Approvals',
+        'intro' => 'Everything waiting on a decision from you, across every client, sorted by risk before age. This is where your attention should go first each morning.',
+        'steps' => [
+            'The <strong>risk badge</strong> tells you why an item is here. Low and medium are routine content; high means money, a regulated claim, or a bulk action.',
+            'Tick the checkboxes and use <strong>Approve selected</strong> for routine content. High-risk items and campaign concepts cannot be bulk-approved — open them individually.',
+            'Every item shows the <strong>policy reason</strong> it needs you: usually the client\'s autonomy level, or a risk escalation the content triggered.',
+            'Items older than 72 hours are marked <strong>expired</strong>. Use "Return expired to draft" — publishing a three-day-old "today only" post is worse than not publishing it.',
+        ],
+        'tips' => [
+            'If a client\'s routine content keeps landing here, raise its autonomy level on the client detail page (Operator → the client → Autonomy). That is the lever that shrinks this queue.',
+        ],
+    ],
+
+    'admin/portfolio' => [
+        'title' => 'Portfolio',
+        'intro' => 'Every client on one screen. Built to answer the five questions that open the working day without entering each client workspace.',
+        'steps' => [
+            '<strong>Needs a decision from you</strong> is the ranked inbox — red first, then amber. Each line says which client and why.',
+            'The <strong>client table</strong> shows autonomy, readiness, what is waiting, what ships in the next 24 hours, spend and health.',
+            'A <strong>capped</strong> badge means you configured more autonomy than the client is set up for — open the client to see which readiness checks are blocking.',
+            'A client with 0 published in 7 days and nothing queued is flagged even when every other metric looks fine. That silent-failure case is the one worth catching early.',
+        ],
+        'tips' => [
+            'Health is red when something may already be wrong for the client (unverified publish, unhealthy account) and amber when work failed but was contained.',
+        ],
+    ],
+
     'dashboard/operations' => [
         'title' => 'Exceptions',
         'intro' => 'The one screen for work that did not finish cleanly: blocked tools, publishes we could not confirm, stuck tasks, failed workflows and dead-lettered agents. If this page is empty, nothing needs you.',

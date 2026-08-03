@@ -90,6 +90,11 @@ class ContentCalendar extends Model
         'retry_count'   => 'integer',
     ];
 
+    public function business(): BelongsTo
+    {
+        return $this->belongsTo(Business::class);
+    }
+
     public function agentJob(): BelongsTo
     {
         return $this->belongsTo(AgentJob::class, 'agent_job_id');
