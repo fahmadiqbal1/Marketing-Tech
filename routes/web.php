@@ -215,6 +215,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/hiring',     [\App\Http\Controllers\HiringController::class, 'index'])->name('dashboard.hiring');
     Route::get('/content',    [DashboardController::class, 'content']);
     Route::get('/system',     [DashboardController::class, 'system']);
+    Route::get('/operations', [\App\Http\Controllers\OperationsController::class, 'index'])->name('dashboard.operations');
     Route::get('/settings',   [SettingsController::class,  'index']);
     Route::get('/billing',    [\App\Http\Controllers\BillingController::class, 'settings'])->name('dashboard.billing');
     Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
@@ -240,6 +241,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/content',                     [DashboardController::class, 'apiContent']);
             Route::get('/content/{id}',                [DashboardController::class, 'apiContentDetail']);
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
+            Route::get('/exceptions',                  [\App\Http\Controllers\OperationsController::class, 'apiExceptions']);
             Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
             Route::get('/keys-doctor',                 [DashboardController::class, 'apiKeysDoctor']);
             Route::get('/settings',                    [SettingsController::class,  'show']);
@@ -289,6 +291,11 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/workflows/{id}/approve',              [DashboardController::class,      'apiWorkflowApprove']);
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
+
+            // Exception queue actions (see OperationsController)
+            Route::post('/exceptions/breakers/reset',           [\App\Http\Controllers\OperationsController::class, 'apiResetBreaker']);
+            Route::post('/exceptions/reconcile',                [\App\Http\Controllers\OperationsController::class, 'apiReconcileNow']);
+            Route::post('/exceptions/receipts/{id}/release',    [\App\Http\Controllers\OperationsController::class, 'apiReleaseReceipt']);
             Route::post('/settings',                            [SettingsController::class,       'update']);
             Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
 

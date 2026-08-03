@@ -47,3 +47,4 @@ i.status
 
 # Written by deploy.sh on the server (read by CI verify job)
 /public/version.txt
+.gstack/

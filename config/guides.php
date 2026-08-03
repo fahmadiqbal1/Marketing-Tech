@@ -184,6 +184,21 @@ return [
         ],
     ],
 
+    'dashboard/operations' => [
+        'title' => 'Exceptions',
+        'intro' => 'The one screen for work that did not finish cleanly: blocked tools, publishes we could not confirm, stuck tasks, failed workflows and dead-lettered agents. If this page is empty, nothing needs you.',
+        'steps' => [
+            '<strong>Circuit breakers</strong> — a tool is refusing calls after repeated failures. It retries itself with one probe after the cooldown; only press <strong>Reset</strong> if you know the underlying problem is fixed.',
+            '<strong>Unverified publishes</strong> — we could not confirm whether the post reached the platform, so it is held rather than retried. Reconciliation checks the platform every 5 minutes and clears these on its own.',
+            '<strong>Stuck tasks</strong> and <strong>failed workflows</strong> — the workflow engine reaps and retries these; use <strong>Retry</strong> for one that has exhausted its attempts.',
+            '<strong>Dead letters</strong> — an agent used its whole step budget without reaching an answer. Usually means the instruction was too broad; re-issue it in smaller pieces.',
+        ],
+        'tips' => [
+            'Only release a publish claim after you have checked the platform yourself and confirmed the post is NOT live. Releasing a claim for a post that did go out will publish it a second time.',
+            'A breaker that has opened several times in a row (see the ×N count) is telling you the integration is genuinely broken, not flaky — check credentials before resetting it again.',
+        ],
+    ],
+
     // ── Agent OS ──────────────────────────────────────────────────────────
     'dashboard/agent-os' => [
         'title' => 'Agent OS',

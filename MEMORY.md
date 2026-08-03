@@ -58,7 +58,13 @@
 | 47 | ai | Opus 4.7+/Fable/Mythos reject `temperature`/`top_p`/`top_k` (400). `AnthropicService` auto-omits via `preg_match('/opus-4-[789]|fable|mythos/')`. Tier defaults: creative/vision=opus-4-8 ($5/$25, cheaper than old $15/$75 opus). Update this regex when newer Opus ships. | 2026-06-30 | Phase2 |
 | 48 | db | UUID primary keys: NEVER use `hasOne(...)->latestOfMany()`/`ofMany()` — it adds a `MAX(primary key)` tiebreaker and Postgres has no `max(uuid)` → 500. Use a plain ordered hasOne: `->orderByDesc('created_at')`. (`Business::subscription()` hit this on /billing + /admin.) | 2026-06-30 | Phase2 |
 | 49 | ci | CI must run on **PHP 8.4** (committed composer.lock pins symfony/* v8 → php>=8.4). `fakerphp/faker` IS required (Eloquent Factory base instantiates Faker in its constructor even if definition() doesn't use it) — it's in require-dev now. New vendor/ files are gitignored; CI installs from lock via `composer install`. Prod uses committed vendor (dev deps absent — fine, dev-only). | 2026-06-30 | Phase2 |
-| 50 | test | DashboardApiTest + SocialCalendarTest are QUARANTINED in phpunit.xml (`<exclude>`) — they predate session-auth + BusinessScope and assert old Basic-Auth/pre-scoping behaviour. Rewrite for tenant scoping before re-enabling. Dashboard test helpers now `actingAs` a per-test business user (session), not Basic Auth. | 2026-06-30 | Phase2 |
+| 50 | test | ~~DashboardApiTest + SocialCalendarTest QUARANTINED~~ — **RESOLVED 2026-08-03, see R6.** phpunit.xml has NO exclusions; do not re-quarantine a suite to make the deploy gate green. | 2026-06-30 | Phase2 |
+| 52 | bootstrap | `bootstrap/providers.php` is the COMPLETE provider list in Laravel 11 — `AppServiceProvider` is NOT auto-loaded on top of it. It was missing, so ~40 singleton bindings were ignored and `boot()` never ran (incl. `Queue::failing` → critical SystemEvent: failed jobs died silently). Never trim that file. | 2026-08-03 | Spine |
+| 53 | workflow | ONE lifecycle: `AgentOrchestrator::dispatchWorkflow()` only builds rows + dispatches `ProcessWorkflowJob`; `WorkflowStateMachine` owns scheduling AND completion. Never re-add step dispatch or completion to `RunAgentJob`. Agent tasks are deferred (`execute()` returns false) — never `sleep()`-poll a nested job from a queue worker. | 2026-08-03 | Spine |
+| 54 | tenancy | `workflows`/`workflow_tasks`/`artifacts` now have `business_id`; `Workflow` has BusinessScope. `user_id`/`chat_id` are BIGINT **Telegram** ids — the app user (uuid) goes in `actor_user_id`. Passing `$request->user()->id` into `user_id` throws SQLSTATE[22P02]. | 2026-08-03 | Spine |
+| 55 | social | NEVER resolve a publishing account without `where('business_id', $entry->business_id)` — BusinessScope is a deliberate no-op in queue workers, so an unscoped `first()` picks another client's account. Use `SocialPublisher`; it also claims an `ExecutionReceipt` before the API call so retries can't double-post. | 2026-08-03 | Spine |
+| 56 | events | `SystemEvent` has NO `level` column — it's `severity`, and `create(['level' => ...])` silently drops it and writes `severity=info`. Always use `SystemEvent::emit(...)`, or the supervisor's error-severity alert sweep never fires. | 2026-08-03 | Spine |
+| 57 | test | Run the suite on a host shell with `DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit` — PHPUnit does not overwrite env vars that already exist, so the Docker hostnames in phpunit.xml are only defaults. Needs `marketing_tech_test` + `CREATE EXTENSION vector`. | 2026-08-03 | Spine |
 | 51 | settings | Mail + payment-gateway creds are set in the dashboard (Settings → Email/Payments), stored platform-wide in DB via ApiCredentialService, and bridged onto config(mail.*/services.*) by `IntegrationCredentialServiceProvider` (config:cache-safe). `BILLING_GATEWAY`=manual\|pingpong\|stripe. 'manual' = collect via PingPong link then Grant plan in /admin. | 2026-06-30 | Phase2 |
 
 ---
@@ -72,10 +78,23 @@
 | R3 | frontend | localStorage filter persistence — all 5 pages (jobs, candidates, content, system, knowledge) | Phase 8E | dd03541 |
 | R4 | api | GitHub import URL normalization mismatch between PHP and JS | Phase 8D | f929be5 |
 | R5 | api | Rate limiting split into 3 tiers on dashboard API routes | Phase 8 | 2b64940 |
+| R6 | test | DashboardApiTest + SocialCalendarTest un-quarantined. They were never "test rot": they seeded ownerless (`business_id = null`) fixtures that tenant scoping correctly hides, plus one drifted error string. phpunit.xml now has zero exclusions. | Spine | — |
 
 ---
 
 ## Session Log
+
+### 2026-08-03 — Spine hardening against operators_tour.md (branch `claude/spine-hardening`, NOT pushed)
+- **Scope**: the audit's P0 ("establish truth and prevent cross-client mistakes") + the launch-ready criteria that depend on it. P1–P3 (portfolio cockpit, canonical campaign brief, outcome ledger, weekly reviews) are deliberately NOT done — they are product surface, not spine.
+- **Tenant spine**: `ExecutionEnvelope` + `business_id` on workflows/workflow_tasks/artifacts + `actor_user_id`; BusinessScope on `Workflow`.
+- **One engine**: DAG demoted to a plan; state machine owns scheduling + completion; `sleep(3)` polling replaced with event-driven continuation (it pinned a Horizon worker per in-flight workflow); task-timeout reaping, dead-dependency skip, deadlock detection added.
+- **Verified execution**: `WorkflowExecutorRegistry` + `ExecutionReceipt`; a workflow can't leave `execution` without a settled receipt. Output contract validated BEFORE completion. Max-steps exhaustion is now a failure, not a "completed" job with a success tick.
+- **Publishing**: cross-tenant leak fixed (unscoped account lookup in a queue worker), idempotency claims, `ReconcileSocialPublishes`.
+- **Breaker**: rewritten as scoped closed/open/half-open with flap damping, transient-vs-permanent classification, lock-serialised counters, operator visibility.
+- **Three latent defects the new tests exposed** (all pre-existing, all silently disabling documented features): `AppServiceProvider` missing from `bootstrap/providers.php`; `workflows.instruction` NOT NULL with no writer (every `Workflow::create()` threw → the whole workflow engine + `POST /agent/workflows` were dead); UUID passed into the BIGINT `user_id`.
+- **Tests 93 → 177**, zero exclusions. Local run: `DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit`.
+- **New operator screen** `/dashboard/operations` — verified in a real browser (login → render → Reset breaker → Release claim → DB + audit event), zero console errors.
+- **Not pushed**: a push to `main` promotes to `release` and auto-deploys to production. Awaiting the owner's go-ahead.
 
 ### 2026-07-06 — FINAL_PLAN delivered end-to-end (main, deployed efe2138)
 - **Groq form bug**: field wanted an env-var NAME regex; UI invited pasting the key. Now the form takes the actual key → encrypted via ApiCredentialService, env pointer auto-derived `CUSTOM_<NAME>_API_KEY`. (Owner should rotate the key pasted in chat and re-enter via UI.)

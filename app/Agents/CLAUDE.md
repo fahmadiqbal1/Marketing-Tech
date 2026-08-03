@@ -27,11 +27,48 @@ Queue Job (RunAgentJob) → BaseAgent::run()
   → advanceWorkflowDag()              (if workflow_id — unblocks dependent steps)
 ```
 
-## Circuit Breaker (IterationEngineService)
-- `isToolBlocked($name)` — cache key `tool:blocked:{name}`
-- `recordToolOutcome($name, $success)` — increments `tool:fail_streak:{name}`
-- Trips after **5 consecutive failures**, blocks for **120 seconds**
-- Never modify circuit breaker thresholds without updating this doc
+## Circuit Breaker — `App\Services\Reliability\CircuitBreaker` (rewritten 2026-08-03)
+
+The real breaker is now a scoped closed → open → half-open state machine.
+`IterationEngineService::isToolBlocked()` / `recordToolOutcome()` remain only as a
+tool-only, tenant-less **compatibility shim** that delegates to it.
+
+- **Scope** = `BreakerScope(tool, tenant, target, operation)`. `BaseAgent` builds it with
+  `tenant: $job->business_id, target: $this->provider`. One client's expired credential no
+  longer fail-fasts a tool for every other client.
+- Each scope also rolls up into a **tenant-less provider breaker** (`globalKey()`) that needs
+  `failureThreshold * globalMultiplier` (5 × 4 = 20) failures — that one catches a genuinely
+  down provider.
+- Defaults: threshold **5**, cooldown **120s**, max cooldown **1800s**, **1** half-open probe,
+  state TTL 3600s. Cooldown **doubles on each reopen** (flap damping).
+- `allows($scope)` is the gate and grants the probe. `isOpen($scope)` is read-only — use it for
+  dashboards so you don't consume a probe.
+- A success recorded while OPEN does **not** close the breaker; only a granted half-open probe does.
+- `recordFailure($scope, $error, transient: false)` for permanent input/contract errors — see
+  `BaseAgent::isPermanentToolError()` (UnexpectedValueException / InvalidArgumentException /
+  DomainException / non-408/429 4xx). Those never count toward opening.
+- Read-modify-write is serialised with `Cache::lock` — parallel workers no longer race the counter.
+- State + `snapshot()` are surfaced on **/dashboard/operations**; opening/flapping emits a
+  `circuit_breaker.*` SystemEvent.
+- Never modify thresholds without updating this doc.
+
+## Non-idempotent tools are never retried
+`BaseAgent::nonIdempotentTools()` (default `publish_content`, `send_campaign`,
+`send_outreach_email`) sets `maxRetries = 0` in `executeToolWithReliability()`. A retried
+publish is a duplicate post, not a recovered one. **Extend this list whenever you add a tool
+that writes to an external system.**
+
+## Output contract is validated BEFORE completion
+`BaseAgent::run()` calls `assertOutput()` *before* `status => completed`, before `storeOutput()`,
+before `notifyUser()` and before the workflow advances. It used to validate ~50 lines later, so a
+contract violation was only detected once the bad output had already been persisted and shipped
+downstream.
+
+## Max-steps exhaustion is a FAILURE
+Hitting `maxSteps` with no final answer writes the dead letter **and sets the job `failed`**
+(no exception thrown — retrying just burns the same budget). It used to be saved as `completed`,
+so an agent that never reached an answer still unblocked dependent workflow steps and sent the
+user a success tick. `RunAgentJob` reads the failed status and fails the workflow task from there.
 
 ## Variation Label Assumptions
 Never assume variation label `A` exists. Always query the earliest/any variation for a job:

@@ -323,7 +323,7 @@
         </a>
 
         {{-- Advanced — collapsible; expanded when one of its pages is active --}}
-        <div x-data="{ openAdv: {{ request()->is('dashboard/pipeline') || request()->is('dashboard/workflows') || request()->is('dashboard/jobs') || request()->is('dashboard/system') || request()->is('dashboard/agent-os') || request()->is('dashboard/intelligence') ? 'true' : 'false' }} }">
+        <div x-data="{ openAdv: {{ request()->is('dashboard/pipeline') || request()->is('dashboard/workflows') || request()->is('dashboard/jobs') || request()->is('dashboard/system') || request()->is('dashboard/operations') || request()->is('dashboard/agent-os') || request()->is('dashboard/intelligence') ? 'true' : 'false' }} }">
             <button type="button" @click="openAdv = !openAdv"
                     class="w-full flex items-center justify-between px-3 pt-3 pb-1.5 text-[10px] font-semibold text-slate-500 uppercase tracking-wider hover:text-slate-300 transition-colors">
                 <span>Advanced</span>
@@ -341,6 +341,10 @@
                 <a href="/dashboard/jobs" class="sidebar-link {{ request()->is('dashboard/jobs') ? 'active' : '' }}">
                     <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/></svg>
                     Agent Jobs
+                </a>
+                <a href="/dashboard/operations" class="sidebar-link {{ request()->is('dashboard/operations') ? 'active' : '' }}">
+                    <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    Exceptions
                 </a>
                 <a href="/dashboard/system" class="sidebar-link {{ request()->is('dashboard/system') ? 'active' : '' }}">
                     <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
