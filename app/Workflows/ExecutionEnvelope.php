@@ -25,6 +25,7 @@ final class ExecutionEnvelope implements Arrayable
 {
     public function __construct(
         public readonly ?string $businessId = null,
+        /** Telegram user id (bigint) — NOT the application user's UUID. */
         public readonly ?int    $userId = null,
         public readonly ?int    $chatId = null,
         public readonly ?string $campaignId = null,

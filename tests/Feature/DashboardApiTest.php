@@ -75,8 +75,11 @@ class DashboardApiTest extends TestCase
 
     public function test_api_jobs_returns_jobs_with_failure_reason_key(): void
     {
-        // Seed a failed job so top_failure_reason is populated (HasUuids auto-assigns id)
+        // Seed a failed job so top_failure_reason is populated (HasUuids auto-assigns id).
+        // business_id is required: dashboard reads are tenant-scoped by
+        // BusinessScope, so an ownerless row is invisible to the acting user.
         AgentJob::create([
+            'business_id'       => $this->dashboardUser()->business_id,
             'agent_type'        => 'content',
             'agent_class'       => 'App\\Agents\\ContentAgent',
             'instruction'       => 'Write a blog post',
@@ -149,11 +152,13 @@ class DashboardApiTest extends TestCase
 
     public function test_pause_campaign_sets_status_to_paused(): void
     {
-        // HasUuids auto-assigns a UUID — do not pass 'id' through $fillable
+        // HasUuids auto-assigns a UUID — do not pass 'id' through $fillable.
+        // Must be owned by the acting user's business or BusinessScope hides it (404).
         $campaign = Campaign::create([
-            'name'   => 'Active Campaign',
-            'type'   => 'social',
-            'status' => 'active',
+            'business_id' => $this->dashboardUser()->business_id,
+            'name'        => 'Active Campaign',
+            'type'        => 'social',
+            'status'      => 'active',
         ]);
 
         $response = $this->dashboardPost("/dashboard/api/campaigns/{$campaign->id}/pause");
@@ -169,9 +174,10 @@ class DashboardApiTest extends TestCase
     public function test_resume_campaign_sets_status_to_active(): void
     {
         $campaign = Campaign::create([
-            'name'   => 'Paused Campaign',
-            'type'   => 'social',
-            'status' => 'paused',
+            'business_id' => $this->dashboardUser()->business_id,
+            'name'        => 'Paused Campaign',
+            'type'        => 'social',
+            'status'      => 'paused',
         ]);
 
         $response = $this->dashboardPost("/dashboard/api/campaigns/{$campaign->id}/resume");

@@ -6,6 +6,7 @@ use App\Workflows\ExecutionEnvelope;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -65,7 +66,13 @@ class ExecutionReceipt extends Model
         array $attributes = [],
     ): ?self {
         try {
-            return static::create(array_merge([
+            // Wrapped in a transaction so the expected unique violation is
+            // contained. On PostgreSQL a failed statement aborts the whole
+            // enclosing transaction ("current transaction is aborted, commands
+            // ignored"), so an unguarded duplicate claim would poison any
+            // transaction the caller had already opened. Nested here, Laravel
+            // issues a SAVEPOINT and rolls back only to it.
+            return DB::transaction(fn () => static::create(array_merge([
                 'business_id'     => $businessId,
                 'kind'            => $kind,
                 'idempotency_key' => $idempotencyKey,
@@ -74,7 +81,7 @@ class ExecutionReceipt extends Model
                 'status'          => self::STATUS_IN_FLIGHT,
                 'attempt'         => 1,
                 'occurred_at'     => now(),
-            ], $attributes));
+            ], $attributes)));
         } catch (QueryException $e) {
             // 23505 = unique_violation. Anything else is a real failure.
             if (($e->errorInfo[0] ?? null) !== '23505' && ! str_contains($e->getMessage(), 'Unique')) {

@@ -186,7 +186,7 @@ class SocialCalendarTest extends TestCase
         ]));
 
         $response->assertStatus(422)
-            ->assertJsonFragment(['error' => 'Another instagram post is already scheduled within 15 minutes of this time.']);
+            ->assertJsonFragment(['error' => 'Another instagram post is already scheduled within 15 minutes of this time. Move or delete it from the Inbox first.']);
     }
 
     public function test_create_entry_rejects_conflict_14_minutes_before_existing(): void
@@ -209,7 +209,7 @@ class SocialCalendarTest extends TestCase
         ]));
 
         $response->assertStatus(422)
-            ->assertJsonFragment(['error' => 'Another instagram post is already scheduled within 15 minutes of this time.']);
+            ->assertJsonFragment(['error' => 'Another instagram post is already scheduled within 15 minutes of this time. Move or delete it from the Inbox first.']);
     }
 
     public function test_create_entry_rejects_conflict_14_minutes_after_existing(): void

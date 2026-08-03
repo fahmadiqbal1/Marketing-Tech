@@ -16,7 +16,9 @@ class AgentJob extends Model
         'workflow_id', 'campaign_id', 'agent_type', 'agent_class', 'task_type', 'ai_provider', 'model',
         'instruction', 'short_description', 'status',
         'result', 'error_message', 'steps_taken', 'total_tokens', 'last_tool', 'metadata',
-        'chat_id', 'user_id', 'started_at', 'completed_at',
+        // chat_id / user_id are TELEGRAM ids (bigint). actor_user_id is the
+        // authenticated application user (uuid) — never mix the two.
+        'chat_id', 'user_id', 'actor_user_id', 'started_at', 'completed_at',
     ];
 
     protected static function booted(): void

@@ -9,15 +9,14 @@
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
         </testsuite>
+        <!-- No exclusions. DashboardApiTest and SocialCalendarTest were quarantined
+             as "pre-existing test rot"; they were in fact only asserting against
+             ownerless (business_id = null) fixtures and one drifted error string.
+             Fixed and re-enabled 2026-08-03 — the deploy gate now covers the
+             dashboard API and the social calendar again. Do not re-quarantine a
+             suite to make the gate green. -->
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
-            <!-- Quarantined: these predate the session-auth + tenant-scoping (BusinessScope)
-                 refactor and assert against the old Basic-Auth dashboard / pre-scoping
-                 behaviour. They need rewriting before re-enabling; excluded so the deploy
-                 gate protects current code without blocking on pre-existing test rot.
-                 Run locally with: vendor/bin/phpunit tests/Feature/DashboardApiTest.php -->
-            <exclude>tests/Feature/DashboardApiTest.php</exclude>
-            <exclude>tests/Feature/SocialCalendarTest.php</exclude>
         </testsuite>
     </testsuites>
 
@@ -28,7 +27,14 @@
     </source>
 
     <php>
-        <!-- PostgreSQL test database — mirrors production stack exactly -->
+        <!-- PostgreSQL test database — mirrors production stack exactly.
+             DB_HOST/REDIS_HOST default to the CI/Docker service hostnames. PHPUnit
+             does NOT overwrite variables already present in the environment, so a
+             host shell without those hostnames runs the same suite with:
+
+               DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit
+
+             (one-off setup: createdb marketing_tech_test + CREATE EXTENSION vector). -->
         <env name="APP_ENV"              value="testing"/>
         <env name="APP_KEY"              value="base64:U29tZVZlcnlTZWNyZXRLZXlGb3JUZXN0aW5nT25seSE="/>
         <env name="APP_DEBUG"            value="true"/>

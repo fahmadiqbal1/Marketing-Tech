@@ -113,6 +113,7 @@ class AgentOrchestrator
         int     $chatId = 0,
         string  $name = '',
         ?string $businessId = null,
+        ?string $actorUserId = null,
     ): Workflow {
         $workflow = Workflow::create([
             'id'            => (string) Str::uuid(),
@@ -121,6 +122,7 @@ class AgentOrchestrator
             'type'          => 'agent_dag',
             'status'        => Workflow::STATUS_TASK_EXECUTION,
             'user_id'       => $userId,
+            'actor_user_id' => $actorUserId,
             'chat_id'       => $chatId,
             'input_payload' => ['steps' => $steps],
             'plan'          => ['tasks' => $steps, 'source' => 'caller_supplied_dag'],
@@ -196,6 +198,7 @@ class AgentOrchestrator
             'status'            => 'pending',
             'chat_id'           => $chatId ?? $workflow->chat_id ?? 0,
             'user_id'           => $userId ?? $workflow->user_id ?? 0,
+            'actor_user_id'     => $workflow->actor_user_id,
             'metadata'          => [
                 'workflow_task_id' => $taskId,
                 'envelope'         => $envelope->toArray(),

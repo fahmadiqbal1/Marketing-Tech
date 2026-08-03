@@ -28,10 +28,12 @@ class WorkflowDispatcher
         int     $priority = 5,
         bool    $requiresApproval = false,
         ?string $businessId = null,
+        ?string $actorUserId = null,
     ): Workflow {
         $workflow = Workflow::create([
             'id'               => (string) Str::uuid(),
             'business_id'      => $businessId,
+            'actor_user_id'    => $actorUserId,
             'name'             => $name,
             'type'             => $type,
             'status'           => Workflow::STATUS_INTAKE,

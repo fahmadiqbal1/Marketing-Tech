@@ -21,6 +21,15 @@ class Workflow extends Model
             if (auth()->check() && auth()->user()->business_id) {
                 $model->business_id ??= auth()->user()->business_id;
             }
+
+            // `instruction` is the legacy column superseded by input_payload.
+            // Keep it populated so pre-refactor readers still work — and because
+            // it was NOT NULL until 2026_08_03_100002, which silently broke every
+            // workflow-creation path.
+            if (($model->attributes['instruction'] ?? null) === null) {
+                $payload = $model->input_payload ?? [];
+                $model->attributes['instruction'] = $payload['instruction'] ?? $model->name ?? '';
+            }
         });
     }
 
@@ -61,7 +70,9 @@ class Workflow extends Model
         'input_payload', 'context', 'plan', 'output',
         'metadata', 'error_message',
         'retry_count', 'max_retries',
-        'chat_id', 'user_id',
+        // chat_id / user_id are TELEGRAM ids (bigint). actor_user_id is the
+        // authenticated application user (uuid) — never mix the two.
+        'chat_id', 'user_id', 'actor_user_id',
         'requires_approval', 'approval_granted',
         'approved_at', 'approved_by',
         'scheduled_at', 'started_at', 'completed_at',

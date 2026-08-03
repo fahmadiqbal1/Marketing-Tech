@@ -223,11 +223,15 @@ class AgentController extends Controller
 
         $orchestrator = app(AgentOrchestrator::class);
         $workflow = $orchestrator->dispatchWorkflow(
-            steps:      $validated['steps'],
-            userId:     $request->user()?->id ?? 0,
-            chatId:     0,
-            name:       $validated['name'] ?? '',
-            businessId: $request->user()?->business_id,
+            steps:  $validated['steps'],
+            // user_id is the TELEGRAM user id (bigint); an API caller has none.
+            // Passing $request->user()->id here shoved a UUID into a bigint
+            // column and 500'd this endpoint. The app user goes to actor_user_id.
+            userId:      0,
+            chatId:      0,
+            name:        $validated['name'] ?? '',
+            businessId:  $request->user()?->business_id,
+            actorUserId: $request->user()?->id,
         );
 
         return response()->json([
