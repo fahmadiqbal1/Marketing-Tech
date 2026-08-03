@@ -223,6 +223,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/system',     [DashboardController::class, 'system']);
     Route::get('/operations', [\App\Http\Controllers\OperationsController::class, 'index'])->name('dashboard.operations');
     Route::get('/approvals',  [\App\Http\Controllers\ApprovalController::class, 'index'])->name('dashboard.approvals');
+    Route::get('/reviews',    [\App\Http\Controllers\ReviewController::class, 'index'])->name('dashboard.reviews');
     Route::get('/settings',   [SettingsController::class,  'index']);
     Route::get('/billing',    [\App\Http\Controllers\BillingController::class, 'settings'])->name('dashboard.billing');
     Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
@@ -250,6 +251,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
             Route::get('/exceptions',                  [\App\Http\Controllers\OperationsController::class, 'apiExceptions']);
             Route::get('/approvals',                   [\App\Http\Controllers\ApprovalController::class, 'apiQueue']);
+            Route::get('/reviews',                     [\App\Http\Controllers\ReviewController::class,   'apiIndex']);
             Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
             Route::get('/keys-doctor',                 [DashboardController::class, 'apiKeysDoctor']);
             Route::get('/settings',                    [SettingsController::class,  'show']);
@@ -299,6 +301,10 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/workflows/{id}/approve',              [DashboardController::class,      'apiWorkflowApprove']);
             Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
             Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
+
+            // Weekly operating reviews (see ReviewController)
+            Route::post('/reviews/generate',                    [\App\Http\Controllers\ReviewController::class, 'apiGenerate']);
+            Route::post('/reviews/{id}/annotate',               [\App\Http\Controllers\ReviewController::class, 'apiAnnotate']);
 
             // Approval centre bulk actions (see ApprovalController)
             Route::post('/approvals/bulk-approve',              [\App\Http\Controllers\ApprovalController::class, 'apiBulkApprove']);

@@ -65,6 +65,9 @@
 | 55 | social | NEVER resolve a publishing account without `where('business_id', $entry->business_id)` — BusinessScope is a deliberate no-op in queue workers, so an unscoped `first()` picks another client's account. Use `SocialPublisher`; it also claims an `ExecutionReceipt` before the API call so retries can't double-post. | 2026-08-03 | Spine |
 | 56 | events | `SystemEvent` has NO `level` column — it's `severity`, and `create(['level' => ...])` silently drops it and writes `severity=info`. Always use `SystemEvent::emit(...)`, or the supervisor's error-severity alert sweep never fires. | 2026-08-03 | Spine |
 | 57 | test | Run the suite on a host shell with `DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit` — PHPUnit does not overwrite env vars that already exist, so the Docker hostnames in phpunit.xml are only defaults. Needs `marketing_tech_test` + `CREATE EXTENSION vector`. | 2026-08-03 | Spine |
+| 58 | governance | Autonomy is per-CLIENT and capped by readiness: effective = min(`businesses.autonomy_level`, `ClientReadinessService::autonomyCeiling()`), re-applied on EVERY `AutonomyPolicy::decide()`. Never gate outbound work on the level alone. Unknown actions default to Medium risk, never Low. | 2026-08-03 | P1 |
+| 59 | governance | A bare `Business::factory()` row caps at Draft Only and therefore CANNOT publish. Publish-path tests must call `$this->makePublishReady($business)` (TestCase helper) — do not weaken the gate to make a test pass. | 2026-08-03 | P1 |
+| 60 | reporting | `OperatingReviewService` headlines/recommendations are DERIVED from the measured figures, not model-written — a client-facing report whose prose can drift from its own numbers is worse than none. Regeneration never overwrites `status = final`. | 2026-08-03 | P1 |
 | 51 | settings | Mail + payment-gateway creds are set in the dashboard (Settings → Email/Payments), stored platform-wide in DB via ApiCredentialService, and bridged onto config(mail.*/services.*) by `IntegrationCredentialServiceProvider` (config:cache-safe). `BILLING_GATEWAY`=manual\|pingpong\|stripe. 'manual' = collect via PingPong link then Grant plan in /admin. | 2026-06-30 | Phase2 |
 
 ---
@@ -83,6 +86,14 @@
 ---
 
 ## Session Log
+
+### 2026-08-03 — Audit P1: agency operability (same branch, NOT pushed)
+- **Governance engine** (`app/Governance`): autonomy levels + risk levels + one `PolicyDecision` path with recorded reason and policy version, replacing approval logic scattered across five modules. Readiness (9 real checks) caps configured autonomy on every decision.
+- **Approval centre** `/dashboard/approvals`: risk-sorted queue for content + campaign concepts, bulk approve limited to low/medium non-expired content, 72h expiry returns items to draft.
+- **Portfolio cockpit** `/admin/portfolio`: cross-client table + ranked attention inbox; flags clients that shipped nothing (the silent failure per-metric views miss).
+- **Weekly operating review**: `operating_reviews` + Monday 07:00 job + `/dashboard/reviews`, per client and a portfolio roll-up built from them, with operator annotation and sign-off.
+- **Caught in browser testing, not by tests**: "select all bulk-eligible" happily approved a 5-day-old "this week only" promo. Expiry now excludes items from bulk on both client and server. Lesson: the expiry *concept* existed but was only decorative until exercised by hand.
+- Tests 214 → 229. Still not pushed (push to `main` = production deploy).
 
 ### 2026-08-03 — Spine hardening against operators_tour.md (branch `claude/spine-hardening`, NOT pushed)
 - **Scope**: the audit's P0 ("establish truth and prevent cross-client mistakes") + the launch-ready criteria that depend on it. P1–P3 (portfolio cockpit, canonical campaign brief, outcome ledger, weekly reviews) are deliberately NOT done — they are product surface, not spine.

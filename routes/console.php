@@ -43,6 +43,11 @@ Schedule::job(new RefreshSocialTokens, 'low')->dailyAt('03:00');
 // Social: re-validate connected account tokens every hour (queue: low)
 Schedule::job(new CheckAllSocialAccountHealth, 'low')->hourly();
 
+// Reporting: weekly operating review per client + portfolio roll-up (queue: low).
+// Monday 07:00 so the review covers a complete Mon–Sun week and is on the
+// operator's desk before the working week starts.
+Schedule::job(new \App\Jobs\GenerateWeeklyReviews, 'low')->weeklyOn(1, '07:00');
+
 // Hiring: prune rejected candidates older than 30 days (queue: low)
 use App\Jobs\PruneRejectedCandidates;
 Schedule::job(new PruneRejectedCandidates, 'low')->dailyAt('02:30');

@@ -198,6 +198,20 @@ return [
         ],
     ],
 
+    'dashboard/reviews' => [
+        'title' => 'Weekly review',
+        'intro' => 'The Monday deliverable: what shipped last week, what failed, what it cost, and what to do next. Generated automatically at 07:00 each Monday for the week just ended.',
+        'steps' => [
+            'Read the <strong>headline</strong> and the four numbers first — published (with the change on the previous week), failures, AI cost and what is waiting on you.',
+            '<strong>Recommended next actions</strong> are derived from the actual figures, each with the reason attached. They are not generic advice; if the list is empty, nothing in the data warranted an action.',
+            'Add <strong>your notes</strong> — the strategic judgment the numbers cannot supply — then <strong>Sign off</strong>.',
+            'A signed-off review is never overwritten by regeneration, so it is safe to treat as the record of that week.',
+        ],
+        'tips' => [
+            'Operators also get a portfolio roll-up (purple border) built from the per-client reviews, so its totals always agree with them. It highlights clients that shipped nothing — the failure mode a per-client view misses.',
+        ],
+    ],
+
     'admin/portfolio' => [
         'title' => 'Portfolio',
         'intro' => 'Every client on one screen. Built to answer the five questions that open the working day without entering each client workspace.',

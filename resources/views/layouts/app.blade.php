@@ -296,6 +296,10 @@
             <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             Approvals
         </a>
+        <a href="/dashboard/reviews" class="sidebar-link {{ request()->is('dashboard/reviews') ? 'active' : '' }}">
+            <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            Weekly review
+        </a>
         <a href="/dashboard/campaigns" class="sidebar-link {{ request()->is('dashboard/campaigns') ? 'active' : '' }}">
             <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>
             Campaigns
