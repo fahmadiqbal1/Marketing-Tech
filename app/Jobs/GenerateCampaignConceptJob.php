@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Briefs\CampaignBrief;
 use App\Models\Business;
 use App\Models\Campaign;
 use App\Models\SystemEvent;
@@ -87,17 +88,20 @@ class GenerateCampaignConceptJob implements ShouldQueue
         }
 
         $system = <<<'SYS'
-You are a senior campaign strategist producing a complete, actionable campaign concept for a marketing operator to review.
+You are a senior campaign strategist producing a complete, actionable CAMPAIGN BRIEF for a marketing operator to review.
 
 CAMPAIGN PLANNING PROCEDURE (apply in order):
-1. Objective — pick ONE: awareness, leads, sales, or retention. State it plainly alongside a concrete target.
-2. Audience — who, their pain, where they already spend attention. Ground this ONLY in the business context provided; never invent details it doesn't support.
-3. Channel — choose channels by platform fit and audience presence; 1-3 channels, no more.
-4. Message — apply a copywriting framework (AIDA, PAS, or Hook-Value-Proof-CTA); every sample post needs a genuinely different hook, not a reworded duplicate.
-5. KPI + kill rule — state the metric, the check-in date, and the kill/scale threshold, all in one line.
+1. Objective — pick ONE type: awareness, leads, sales, or retention. State it plainly, and give ONE concrete countable target with a date (e.g. "40 booked consultations by 30 September").
+2. Audience — who they are, their pain, and the non-obvious INSIGHT that shapes the creative. Ground this ONLY in the business context provided; never invent details it doesn't support.
+3. Offer — the promise, the proof for it, and the constraints. Proof must come from the business context; if there is none, return an empty proof list rather than inventing evidence. Constraints are things this campaign must NOT claim or do.
+4. Channel — choose by platform fit and audience presence; 1-3 channels, no more. State the funnel stage.
+5. Message — apply a copywriting framework (AIDA, PAS, or Hook-Value-Proof-CTA); every deliverable needs a genuinely different hook, not a reworded duplicate.
+6. Creative hypothesis — what you believe will make this work, stated so it could be proved WRONG.
+7. Measurement — primary metric, guardrail metrics, where the number is actually read from, and the check-in.
+8. Stop conditions — concrete kill rules with numbers, e.g. "stop if cost per lead exceeds $40 after 200 clicks".
 
-SAMPLE POSTS — exactly 3, each:
-- platform-native, hook-first (a cold scroller must stop on line one)
+DELIVERABLES — exactly 3, each:
+- publish-ready copy, platform-native, hook-first (a cold scroller must stop on line one)
 - exactly ONE call-to-action
 - platform MUST be one of: tiktok, instagram, facebook, twitter, linkedin (no other platform is supported downstream — do not use youtube, email, or anything else)
 - hashtags sized per platform: tiktok 3-5, instagram 5-10, facebook 8-12, twitter 2-3, linkedin 3-5 — tag text only, no leading "#"
@@ -123,80 +127,53 @@ SYS;
             systemPrompt: $system,
             maxTokens: 3000,
             temperature: null,
-            jsonSchema: [
-                'name'   => 'campaign_concept',
-                'schema' => [
-                    'type'       => 'object',
-                    'properties' => [
-                        'objective'  => ['type' => 'string'],
-                        'kpi'        => ['type' => 'string'],
-                        'audience'   => ['type' => 'string'],
-                        'channels'   => ['type' => 'array', 'items' => ['type' => 'string']],
-                        'key_messages' => ['type' => 'array', 'items' => ['type' => 'string']],
-                        'sample_posts' => [
-                            'type'  => 'array',
-                            'items' => [
-                                'type'       => 'object',
-                                'properties' => [
-                                    'platform' => ['type' => 'string', 'enum' => self::ALLOWED_PLATFORMS],
-                                    'content'  => ['type' => 'string'],
-                                    'hashtags' => ['type' => 'array', 'items' => ['type' => 'string']],
-                                ],
-                                'required'             => ['platform', 'content', 'hashtags'],
-                                'additionalProperties' => false,
-                            ],
-                        ],
-                        'schedule_suggestion' => ['type' => 'string'],
-                        'rationale'            => ['type' => 'string'],
-                    ],
-                    'required' => [
-                        'objective', 'kpi', 'audience', 'channels', 'key_messages',
-                        'sample_posts', 'schedule_suggestion', 'rationale',
-                    ],
-                    'additionalProperties' => false,
-                ],
-            ],
+            jsonSchema: CampaignBrief::jsonSchema(),
         );
 
-        if (! is_array($resp) || empty($resp['objective'])) {
-            throw new \RuntimeException('AI returned an unusable campaign concept payload');
+        if (! is_array($resp) || empty($resp['objective']['statement'])) {
+            throw new \RuntimeException('AI returned an unusable campaign brief payload');
         }
 
-        // Defensive re-filter — belt-and-braces against the DB enum even though
-        // the schema already constrains platform via `enum`.
-        $resp['sample_posts'] = collect($resp['sample_posts'] ?? [])
-            ->filter(fn ($p) => in_array($p['platform'] ?? '', self::ALLOWED_PLATFORMS, true))
-            ->values()
-            ->all();
+        $brief = CampaignBrief::fromArray($resp)
+            ->withIdentity($campaign)
+            // Revision history is our bookkeeping, not the model's — carry it
+            // across regenerations.
+            ->withRevisions($revisions);
 
-        if (empty($resp['sample_posts'])) {
-            throw new \RuntimeException('AI returned no usable sample posts (all had unsupported platforms)');
+        if (empty($brief->publishableDeliverables())) {
+            throw new \RuntimeException('AI returned no usable deliverables (all had unsupported platforms or empty copy)');
         }
 
-        // Preserve revision history across regenerations — the AI only returns
-        // the plan fields, not our bookkeeping.
-        if (! empty($revisions)) {
-            $resp['revisions'] = $revisions;
-        }
-
+        // brief_data is the single source of truth; `concept` is derived from it
+        // so the legacy UI and accept flow cannot drift from the brief.
         $campaign->update([
-            'concept' => $resp,
-            'status'  => 'review',
+            'brief_data'    => $brief->toArray(),
+            'brief_version' => $brief->schemaVersion,
+            'concept'       => $brief->toConcept(),
+            'status'        => 'review',
         ]);
+
+        $gaps = $brief->gaps();
 
         SystemEvent::emit(
             'campaign.concept.generated',
-            "Campaign concept ready for \"{$campaign->name}\" — awaiting review.",
-            'info',
+            "Campaign brief ready for \"{$campaign->name}\" — awaiting review."
+                . ($gaps ? ' Incomplete: ' . implode(', ', $gaps) . '.' : ''),
+            $gaps ? 'warning' : 'info',
             'marketing',
             $campaign->id,
             Campaign::class,
-            ['channels' => $resp['channels'] ?? [], 'sample_posts' => count($resp['sample_posts'])],
+            [
+                'channels'     => $brief->plan['channels'] ?? [],
+                'deliverables' => count($brief->publishableDeliverables()),
+                'gaps'         => $gaps,
+            ],
         );
 
-        Log::info('[GenerateCampaignConcept] concept generated', [
+        Log::info('[GenerateCampaignConcept] brief generated', [
             'campaign_id' => $campaign->id,
             'is_revision' => ! empty($revisions),
+            'gaps'        => $gaps,
         ]);
     }
 

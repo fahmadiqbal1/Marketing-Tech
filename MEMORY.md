@@ -68,6 +68,9 @@
 | 58 | governance | Autonomy is per-CLIENT and capped by readiness: effective = min(`businesses.autonomy_level`, `ClientReadinessService::autonomyCeiling()`), re-applied on EVERY `AutonomyPolicy::decide()`. Never gate outbound work on the level alone. Unknown actions default to Medium risk, never Low. | 2026-08-03 | P1 |
 | 59 | governance | A bare `Business::factory()` row caps at Draft Only and therefore CANNOT publish. Publish-path tests must call `$this->makePublishReady($business)` (TestCase helper) — do not weaken the gate to make a test pass. | 2026-08-03 | P1 |
 | 60 | reporting | `OperatingReviewService` headlines/recommendations are DERIVED from the measured figures, not model-written — a client-facing report whose prose can drift from its own numbers is worse than none. Regeneration never overwrites `status = final`. | 2026-08-03 | P1 |
+| 61 | campaigns | THREE brief columns, do not confuse them: `brief` = operator's free-form ask, `brief_data` = canonical typed `CampaignBrief` (SOURCE OF TRUTH), `concept` = derived projection via `toConcept()`. Never author `concept` directly. `fromCampaign()` adapts legacy concept-only rows and flags them `schema_version='legacy-concept'`. | 2026-08-03 | P1.3 |
+| 62 | governance | Accepting a campaign creates PENDING drafts only — it is NOT an outbound action and must not be denied by the autonomy gate. `SocialPublisher` owns the publish gate. Gating accept as outbound broke the whole accept flow for any non-guarded_auto client. | 2026-08-03 | P1.3 |
+| 63 | artifacts | `ArtifactWriter` validates payloads against `ArtifactKind::requiredKeys()` and throws `DomainException` on violation — but `recordAgentConclusion()` swallows it, because bookkeeping must never fail an agent run that already succeeded. `artifacts.workflow_id` carries a real FK to `workflows`. | 2026-08-03 | P1.3 |
 | 51 | settings | Mail + payment-gateway creds are set in the dashboard (Settings → Email/Payments), stored platform-wide in DB via ApiCredentialService, and bridged onto config(mail.*/services.*) by `IntegrationCredentialServiceProvider` (config:cache-safe). `BILLING_GATEWAY`=manual\|pingpong\|stripe. 'manual' = collect via PingPong link then Grant plan in /admin. | 2026-06-30 | Phase2 |
 
 ---
@@ -86,6 +89,12 @@
 ---
 
 ## Session Log
+
+### 2026-08-03 — Audit P1.3: canonical campaign brief + artifact protocol (same branch, NOT pushed)
+- **`App\Briefs\CampaignBrief`**: the typed strategic contract the audit said was missing. `brief_data` is the source of truth; `concept` is derived from it so the legacy UI cannot drift. Legacy concept-only campaigns adapt on read and are flagged lossy rather than silently treated as complete.
+- **`App\Artifacts`**: `ArtifactKind` + `ArtifactWriter` with per-kind payload contracts; `artifacts` gains `kind`/`payload`/`schema_version`/`agent_job_id`. `BaseAgent` now records every completed run's answer as a typed artifact — the audit's "weakest wire" between agent output and durable business artifact.
+- **Design error I made and corrected**: I first gated `apiAcceptCampaign` on `ACTION_CAMPAIGN_LAUNCH` (outbound). Accepting only creates *pending* drafts, so that denied the whole flow for every non-guarded_auto client. The publish gate already lives in `SocialPublisher`; accept now only stamps per-item moderation decisions.
+- Tests 229 → 258. Still not pushed.
 
 ### 2026-08-03 — Audit P1: agency operability (same branch, NOT pushed)
 - **Governance engine** (`app/Governance`): autonomy levels + risk levels + one `PolicyDecision` path with recorded reason and policy version, replacing approval logic scattered across five modules. Readiness (9 real checks) caps configured autonomy on every decision.

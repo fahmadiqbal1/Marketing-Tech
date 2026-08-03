@@ -112,6 +112,75 @@
             </div>
         </div>
 
+        {{-- ── The strategic contract the concept above is derived from.
+             Only rendered for campaigns that actually have a typed brief;
+             pre-brief campaigns show the legacy concept alone. ── --}}
+        <div x-show="campaign.brief_data && campaign.brief_data.objective" class="border-t border-slate-800 pt-4 space-y-3">
+            <div class="flex items-center gap-2">
+                <p class="text-xs font-semibold text-white uppercase tracking-wider">Campaign brief</p>
+                <span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-700/60 text-slate-400"
+                      x-text="'v' + (campaign.brief_data?.schema_version ?? '?')"></span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div class="bg-slate-900/60 rounded-xl p-3">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Measurable target</p>
+                    <p class="text-sm text-slate-200" x-text="campaign.brief_data?.objective?.target || '—'"></p>
+                    <p class="text-[11px] text-slate-500 mt-1"
+                       x-text="'Objective type: ' + (campaign.brief_data?.objective?.type || 'unset')"></p>
+                </div>
+                <div class="bg-slate-900/60 rounded-xl p-3">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Measured from</p>
+                    <p class="text-sm text-slate-200" x-text="campaign.brief_data?.measurement?.source_of_truth || '—'"></p>
+                    <p class="text-[11px] text-slate-500 mt-1"
+                       x-text="'Check-in: ' + (campaign.brief_data?.measurement?.check_in || 'unset')"></p>
+                </div>
+                <div class="bg-slate-900/60 rounded-xl p-3">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Funnel stage</p>
+                    <p class="text-sm text-slate-200" x-text="campaign.brief_data?.plan?.funnel_stage || '—'"></p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="bg-slate-900/60 rounded-xl p-3">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Audience insight</p>
+                    <p class="text-sm text-slate-300" x-text="campaign.brief_data?.audience?.insight || '—'"></p>
+                </div>
+                <div class="bg-slate-900/60 rounded-xl p-3">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Creative hypothesis</p>
+                    <p class="text-sm text-slate-300" x-text="campaign.brief_data?.deliverables?.creative_hypothesis || '—'"></p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="bg-slate-900/60 rounded-xl p-3" x-show="(campaign.brief_data?.offer?.proof ?? []).length">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Proof</p>
+                    <ul class="space-y-1">
+                        <template x-for="(p, i) in (campaign.brief_data?.offer?.proof ?? [])" :key="i">
+                            <li class="text-sm text-slate-300" x-text="'• ' + p"></li>
+                        </template>
+                    </ul>
+                </div>
+                <div class="bg-slate-900/60 rounded-xl p-3" x-show="(campaign.brief_data?.commercials?.stop_conditions ?? []).length">
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Stop conditions</p>
+                    <ul class="space-y-1">
+                        <template x-for="(s, i) in (campaign.brief_data?.commercials?.stop_conditions ?? [])" :key="i">
+                            <li class="text-sm text-amber-300/90" x-text="'• ' + s"></li>
+                        </template>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="bg-slate-900/60 rounded-xl p-3" x-show="(campaign.brief_data?.offer?.constraints ?? []).length">
+                <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Must not claim</p>
+                <ul class="space-y-1">
+                    <template x-for="(c, i) in (campaign.brief_data?.offer?.constraints ?? [])" :key="i">
+                        <li class="text-sm text-red-300/90" x-text="'• ' + c"></li>
+                    </template>
+                </ul>
+            </div>
+        </div>
+
         {{-- Revision history --}}
         <div x-show="(campaign.concept?.revisions ?? []).length" x-data="{ open: false }">
             <button @click="open = !open" class="text-xs text-slate-500 hover:text-slate-300 transition flex items-center gap-1">

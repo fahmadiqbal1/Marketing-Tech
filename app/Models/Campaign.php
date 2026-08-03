@@ -12,7 +12,9 @@ class Campaign extends Model {
         'ab_variants','winning_variant','send_count','open_count','click_count',
         'conversion_count','unsubscribe_count','revenue_attributed','performance_data',
         'experiment_id','created_by_agent','agent_run_id','schedule_at','sent_at',
-        'brief','concept',
+        // brief = the operator's free-form ask; brief_data = the canonical typed
+        // CampaignBrief; concept = legacy projection DERIVED from brief_data.
+        'brief','concept','brief_data','brief_version',
     ];
     protected static function booted(): void {
         static::addGlobalScope(new BusinessScope());
@@ -22,8 +24,13 @@ class Campaign extends Model {
     }
     protected $casts = [
         'ab_variants'=>'array','performance_data'=>'array','created_by_agent'=>'boolean',
-        'schedule_at'=>'datetime','sent_at'=>'datetime','concept'=>'array',
+        'schedule_at'=>'datetime','sent_at'=>'datetime','concept'=>'array','brief_data'=>'array',
     ];
+
+    /** The canonical typed brief, adapting a legacy concept-only campaign. */
+    public function brief(): ?\App\Briefs\CampaignBrief {
+        return \App\Briefs\CampaignBrief::fromCampaign($this);
+    }
     public function getOpenRateAttribute(): float {
         return $this->send_count > 0 ? round($this->open_count / $this->send_count * 100, 2) : 0;
     }

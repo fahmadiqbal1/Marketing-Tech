@@ -21,6 +21,59 @@ class CampaignConceptLoopTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * What the model now returns: the canonical CampaignBrief shape
+     * (App\Briefs\CampaignBrief::jsonSchema()), not the old flat concept.
+     */
+    private function sampleBrief(): array
+    {
+        return [
+            'objective' => [
+                'type'      => 'leads',
+                'statement' => 'Generate 50 qualified leads by end of month',
+                'target'    => '50 booked consultations by 30 September',
+            ],
+            'audience' => [
+                'description' => 'Local families seeking primary care',
+                'insight'     => 'They delay booking because they assume the wait is weeks long.',
+            ],
+            'offer' => [
+                'promise'     => 'Same-week appointments',
+                'proof'       => ['Average wait time of 3 days over the last quarter'],
+                'constraints' => ['Never promise a specific clinical outcome'],
+            ],
+            'plan' => [
+                'channels'     => ['instagram', 'facebook'],
+                'funnel_stage' => 'middle',
+                'key_messages' => [
+                    'Same-week appointments available',
+                    'Full diagnostic services on-site',
+                    'Trusted by families across the city',
+                ],
+            ],
+            'deliverables' => [
+                'items' => [
+                    ['platform' => 'instagram', 'draft' => 'Post one content here.',   'hashtags' => ['health', 'clinic']],
+                    ['platform' => 'facebook',  'draft' => 'Post two content here.',   'hashtags' => ['healthcare']],
+                    ['platform' => 'twitter',   'draft' => 'Post three content here.', 'hashtags' => ['clinic']],
+                ],
+                'creative_hypothesis' => 'Naming the actual wait time will beat generic "quality care" messaging.',
+            ],
+            'commercials' => [
+                'schedule_note'   => 'Launch Monday, post 3x/week for 4 weeks',
+                'stop_conditions' => ['Stop if cost per lead exceeds $40 after 200 clicks'],
+            ],
+            'measurement' => [
+                'primary_metric'    => 'Booked consultations',
+                'guardrail_metrics' => ['Cost per lead', 'Negative comment rate'],
+                'source_of_truth'   => 'Clinic booking system',
+                'check_in'          => 'Every Monday',
+            ],
+            'rationale' => 'Leverages existing local trust and same-week availability as the differentiator.',
+        ];
+    }
+
+    /** The legacy flat concept, for the pre-brief adapter path. */
     private function sampleConcept(): array
     {
         return [
@@ -91,10 +144,10 @@ class CampaignConceptLoopTest extends TestCase
             'brief'       => 'Bring in new patients this quarter',
         ]);
 
-        $concept = $this->sampleConcept();
-        $this->mock(AiTierService::class, function ($mock) use ($concept) {
+        $brief = $this->sampleBrief();
+        $this->mock(AiTierService::class, function ($mock) use ($brief) {
             $mock->shouldReceive('forBusiness')->andReturnSelf();
-            $mock->shouldReceive('chat')->once()->andReturn($concept);
+            $mock->shouldReceive('chat')->once()->andReturn($brief);
         });
 
         (new GenerateCampaignConceptJob($campaign->id))->handle(
@@ -104,8 +157,18 @@ class CampaignConceptLoopTest extends TestCase
 
         $fresh = $campaign->fresh();
         $this->assertSame('review', $fresh->status);
-        $this->assertSame($concept['objective'], $fresh->concept['objective']);
+
+        // The canonical typed brief is the source of truth...
+        $this->assertSame($brief['objective']['statement'], $fresh->brief_data['objective']['statement']);
+        $this->assertSame('50 booked consultations by 30 September', $fresh->brief_data['objective']['target']);
+        $this->assertSame(\App\Briefs\CampaignBrief::SCHEMA_VERSION, $fresh->brief_version);
+
+        // ...and `concept` is DERIVED from it, so the legacy UI still works and
+        // cannot drift from the brief.
+        $this->assertSame($brief['objective']['statement'], $fresh->concept['objective']);
         $this->assertCount(3, $fresh->concept['sample_posts']);
+
+        $this->assertTrue($fresh->brief()->isComplete(), implode(', ', $fresh->brief()->gaps()));
     }
 
     public function test_job_filters_out_sample_posts_with_unsupported_platforms(): void
@@ -119,14 +182,14 @@ class CampaignConceptLoopTest extends TestCase
             'status'      => 'generating',
         ]);
 
-        $concept = $this->sampleConcept();
+        $brief = $this->sampleBrief();
         // AI hallucinates an unsupported platform — content_calendar's DB enum
         // has no 'youtube', so this must be dropped rather than crash on accept.
-        $concept['sample_posts'][] = ['platform' => 'youtube', 'content' => 'A youtube post.', 'hashtags' => []];
+        $brief['deliverables']['items'][] = ['platform' => 'youtube', 'draft' => 'A youtube post.', 'hashtags' => []];
 
-        $this->mock(AiTierService::class, function ($mock) use ($concept) {
+        $this->mock(AiTierService::class, function ($mock) use ($brief) {
             $mock->shouldReceive('forBusiness')->andReturnSelf();
-            $mock->shouldReceive('chat')->once()->andReturn($concept);
+            $mock->shouldReceive('chat')->once()->andReturn($brief);
         });
 
         (new GenerateCampaignConceptJob($campaign->id))->handle(
@@ -183,7 +246,7 @@ class CampaignConceptLoopTest extends TestCase
         foreach ($entries as $entry) {
             $this->assertSame($business->id, $entry->business_id);
             $this->assertSame('pending', $entry->moderation_status);
-            $this->assertSame('campaign_concept', $entry->metadata['source']);
+            $this->assertSame('campaign_brief', $entry->metadata['source']);
         }
     }
 

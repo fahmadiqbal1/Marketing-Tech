@@ -135,9 +135,29 @@ class OperatingReviewService
         $readiness = $this->readiness->assess($business, fresh: true);
         $settings  = $business->settings ?? [];
 
+        // Objective vs actual: prefer the live campaigns' typed briefs, which
+        // carry a real measurable target, over the client's standing settings.
+        $campaignObjectives = Campaign::withoutGlobalScope(BusinessScope::class)
+            ->where('business_id', $business->id)
+            ->whereIn('status', ['active', 'review'])
+            ->get()
+            ->map(fn (Campaign $c) => $c->brief())
+            ->filter()
+            ->map(fn ($b) => array_filter([
+                'campaign'       => $b->identity['name'] ?? null,
+                'statement'      => $b->objective['statement'] ?? null,
+                'target'         => $b->objective['target'] ?? null,
+                'primary_metric' => $b->measurement['primary_metric'] ?? null,
+                'source'         => $b->measurement['source_of_truth'] ?? null,
+            ]))
+            ->filter(fn ($o) => ! empty($o['statement']))
+            ->values()
+            ->all();
+
         return [
             'client'      => ['id' => $business->id, 'name' => $business->name],
             'objective'   => $settings['objectives'] ?? null,
+            'campaign_objectives' => $campaignObjectives,
 
             'shipped' => [
                 'published'        => $publishedCount,
@@ -264,10 +284,21 @@ class OperatingReviewService
             ];
         }
 
-        if (empty($d['objective'])) {
+        if (empty($d['objective']) && empty($d['campaign_objectives'])) {
             $out[] = [
                 'action'   => 'Set this client\'s objectives and KPIs.',
                 'why'      => 'Without a target metric there is no way to say whether this week\'s work helped.',
+                'severity' => 'info',
+            ];
+        }
+
+        // A campaign running without a stated measurable target is activity, not
+        // marketing — the distinction the audit's measurement section draws.
+        $untargeted = collect($d['campaign_objectives'] ?? [])->filter(fn ($o) => empty($o['target']))->pluck('campaign')->filter();
+        if ($untargeted->isNotEmpty()) {
+            $out[] = [
+                'action'   => 'Add a measurable target to: ' . $untargeted->implode(', ') . '.',
+                'why'      => 'These campaigns have an objective but no countable target, so success cannot be judged.',
                 'severity' => 'info',
             ];
         }

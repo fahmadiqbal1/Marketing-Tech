@@ -196,32 +196,49 @@ class DashboardController extends Controller
             return response()->json(['error' => 'Campaign is not awaiting review.'], 422);
         }
 
-        $samplePosts = (array) (($campaign->concept ?? [])['sample_posts'] ?? []);
-        $allowedPlatforms = ['tiktok', 'instagram', 'facebook', 'twitter', 'linkedin'];
+        // Read the canonical typed brief (adapts a legacy concept-only campaign).
+        // publishableDeliverables() already enforces the content_calendar
+        // platform enum and drops empty copy.
+        $brief = $campaign->brief();
+
+        if (! $brief) {
+            return response()->json(['error' => 'This campaign has no brief to accept.'], 422);
+        }
+
+        // Accepting only creates PENDING drafts — nothing reaches a platform, so
+        // this is not gated as an outbound action (SocialPublisher owns that).
+        // What the brief does drive is per-item risk: a campaign committing a
+        // budget or making a proof claim must not auto-approve its drafts just
+        // because the individual posts read calmly.
+        $policy  = app(\App\Governance\AutonomyPolicy::class);
+        $context = $brief->policyContext();
 
         $created = 0;
-        foreach ($samplePosts as $post) {
-            $platform = (string) ($post['platform'] ?? '');
-            $content  = trim((string) ($post['content'] ?? ''));
-            if ($content === '' || ! in_array($platform, $allowedPlatforms, true)) {
-                continue;
-            }
-
-            ContentCalendar::create([
-                'business_id'       => $campaign->business_id,
-                'title'             => Str::limit($campaign->name . ' — ' . ucfirst($platform), 120),
-                'platform'          => $platform,
-                'content_type'      => $platform === 'tiktok' ? 'reel' : 'post',
-                'status'            => 'draft',
-                'moderation_status' => 'pending',
-                'draft_content'     => $content,
-                'hashtags'          => array_values(array_filter((array) ($post['hashtags'] ?? []))),
-                'campaign_id'       => $campaign->id,
-                'metadata'          => [
-                    'source'      => 'campaign_concept',
-                    'campaign_id' => $campaign->id,
+        foreach ($brief->publishableDeliverables() as $deliverable) {
+            $entry = new ContentCalendar([
+                'business_id'   => $campaign->business_id,
+                'title'         => Str::limit($campaign->name . ' — ' . ucfirst($deliverable['platform']), 120),
+                'platform'      => $deliverable['platform'],
+                'content_type'  => $deliverable['content_type'],
+                'status'        => 'draft',
+                'draft_content' => $deliverable['draft'],
+                'hashtags'      => $deliverable['hashtags'],
+                'campaign_id'   => $campaign->id,
+                'metadata'      => [
+                    'source'         => 'campaign_brief',
+                    'campaign_id'    => $campaign->id,
+                    'brief_version'  => $brief->schemaVersion,
                 ],
             ]);
+
+            // Per-item decision so the approval queue can state the reason.
+            [$moderationStatus, $itemDecision] = $policy->moderationStatusFor($campaign->business, $context + [
+                'text' => $deliverable['draft'],
+            ]);
+            $entry->moderation_status = $moderationStatus;
+            $policy->stamp($entry, $itemDecision);
+            $entry->save();
+
             $created++;
         }
 
@@ -234,7 +251,7 @@ class DashboardController extends Controller
             'marketing',
             $campaign->id,
             Campaign::class,
-            ['created' => $created],
+            ['created' => $created, 'brief_version' => $brief->schemaVersion, 'gaps' => $brief->gaps()],
         );
 
         return response()->json($campaign->fresh());

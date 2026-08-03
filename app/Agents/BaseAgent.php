@@ -395,6 +395,14 @@ abstract class BaseAgent
                             'agent_type' => $this->agentType,
                         ]);
                     }
+
+                    // The audit's "weakest wire": marketing, growth, knowledge and
+                    // hiring conclusions used to end their life as a job-result
+                    // string, queryable by nothing. Every completed run now leaves
+                    // a typed, tenant-stamped artifact. Never throws — bookkeeping
+                    // must not fail a run that already succeeded.
+                    app(\App\Artifacts\ArtifactWriter::class)
+                        ->recordAgentConclusion($job, $result, $this->artifactKind());
                 } catch (\Throwable $e) {
                     Log::warning('Failed to store generated output', ['trace_id' => $traceId, 'error' => $e->getMessage()]);
                 }
@@ -636,6 +644,18 @@ abstract class BaseAgent
         $fallback = $this->toolResult(false, null, "Tool {$name} failed after {$maxRetries} retries: {$lastError}");
 
         return [$fallback, false, $lastError];
+    }
+
+    /**
+     * The artifact kind this agent's final answer represents.
+     *
+     * Subclasses override when they produce something more specific than a
+     * conclusion — e.g. ContentAgent a Draft, MediaAgent an Asset, GrowthAgent
+     * an Observation. The payload contract for each is in ArtifactKind.
+     */
+    protected function artifactKind(): \App\Artifacts\ArtifactKind
+    {
+        return \App\Artifacts\ArtifactKind::default();
     }
 
     /**
