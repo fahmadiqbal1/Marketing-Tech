@@ -6,6 +6,8 @@ use App\Models\AgentStep;
 use App\Models\ContentPerformance;
 use App\Models\ContentVariation;
 use App\Models\GeneratedOutput;
+use App\Services\Reliability\BreakerScope;
+use App\Services\Reliability\CircuitBreaker;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -602,45 +604,36 @@ class IterationEngineService
         }
     }
 
-    // ─── Circuit Breaker ──────────────────────────────────────────────
-
-    private const CIRCUIT_BREAKER_THRESHOLD = 5;    // consecutive failures to trip
-    private const CIRCUIT_BREAKER_BLOCK_TTL  = 120; // seconds to block after tripping
-    private const CIRCUIT_BREAKER_STREAK_TTL = 600; // streak resets after 10 min inactivity
+    // ─── Circuit Breaker (compatibility shim) ─────────────────────────
+    //
+    // The real implementation now lives in App\Services\Reliability\CircuitBreaker:
+    // scoped per tenant + target, with a proper closed/open/half-open state
+    // machine, transient-vs-permanent error classification and operator
+    // visibility. These two methods remain as the tool-only, tenant-less
+    // entry point for callers that have no envelope to hand.
+    //
+    // Prefer injecting CircuitBreaker and passing a BreakerScope with the tenant.
 
     /**
      * Check if a tool is currently blocked by the circuit breaker.
+     * Read-only — does NOT consume a half-open probe slot.
      */
     public function isToolBlocked(string $toolName): bool
     {
-        return (bool) Cache::get("tool:blocked:{$toolName}");
+        return app(CircuitBreaker::class)->isOpen(BreakerScope::tool($toolName));
     }
 
     /**
-     * Record a tool outcome and trip the circuit breaker if the threshold is exceeded.
-     * Call this after every tool execution (success or failure).
+     * Record a tool outcome against the tool-wide (tenant-less) breaker.
      */
-    public function recordToolOutcome(string $toolName, bool $success): void
+    public function recordToolOutcome(string $toolName, bool $success, ?string $error = null): void
     {
-        $streakKey = "tool:fail_streak:{$toolName}";
+        $breaker = app(CircuitBreaker::class);
+        $scope   = BreakerScope::tool($toolName);
 
-        if ($success) {
-            Cache::forget($streakKey);
-            return;
-        }
-
-        $streak = (int) Cache::get($streakKey, 0) + 1;
-        Cache::put($streakKey, $streak, self::CIRCUIT_BREAKER_STREAK_TTL);
-
-        if ($streak >= self::CIRCUIT_BREAKER_THRESHOLD) {
-            Cache::put("tool:blocked:{$toolName}", true, self::CIRCUIT_BREAKER_BLOCK_TTL);
-            Cache::forget($streakKey);
-            Log::warning('IterationEngineService: circuit breaker tripped', [
-                'tool'          => $toolName,
-                'streak'        => $streak,
-                'blocked_for_s' => self::CIRCUIT_BREAKER_BLOCK_TTL,
-            ]);
-        }
+        $success
+            ? $breaker->recordSuccess($scope)
+            : $breaker->recordFailure($scope, $error ?? 'tool failed');
     }
 
     // ─── Cache Management ─────────────────────────────────────────────

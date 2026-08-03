@@ -223,10 +223,11 @@ class AgentController extends Controller
 
         $orchestrator = app(AgentOrchestrator::class);
         $workflow = $orchestrator->dispatchWorkflow(
-            steps:  $validated['steps'],
-            userId: $request->user()?->id ?? 0,
-            chatId: 0,
-            name:   $validated['name'] ?? '',
+            steps:      $validated['steps'],
+            userId:     $request->user()?->id ?? 0,
+            chatId:     0,
+            name:       $validated['name'] ?? '',
+            businessId: $request->user()?->business_id,
         );
 
         return response()->json([

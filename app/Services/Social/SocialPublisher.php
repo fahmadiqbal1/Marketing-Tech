@@ -1,0 +1,254 @@
+<?php
+
+namespace App\Services\Social;
+
+use App\Models\ContentCalendar;
+use App\Models\ExecutionReceipt;
+use App\Models\Scopes\BusinessScope;
+use App\Models\SocialAccount;
+use App\Models\SystemEvent;
+use App\Workflows\ExecutionEnvelope;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * The single path from an approved calendar entry to a live post.
+ *
+ * Two defects this class exists to prevent:
+ *
+ * 1. CROSS-TENANT PUBLISHING. DispatchScheduledPosts resolved the target
+ *    account with `SocialAccount::connected()->forPlatform($p)->first()`.
+ *    BusinessScope is a deliberate no-op in queue workers (no auth), so that
+ *    query returned the first connected account of that platform belonging to
+ *    ANY client — one client's post could be published to another client's
+ *    account. The account is now resolved strictly within the entry's tenant.
+ *
+ * 2. DUPLICATE PUBLISHING. The publish call and the "mark it published" write
+ *    were not atomic, and the job has tries=3. A crash between them re-ran the
+ *    publish. Every attempt now claims a uniquely-keyed ExecutionReceipt first;
+ *    a second attempt cannot claim it and refuses to act.
+ */
+class SocialPublisher
+{
+    public const OUTCOME_PUBLISHED   = 'published';
+    public const OUTCOME_SIMULATED   = 'simulated';
+    public const OUTCOME_DUPLICATE   = 'duplicate_skipped';
+    public const OUTCOME_UNVERIFIED  = 'unverified';
+    public const OUTCOME_RATE_LIMIT  = 'rate_limited';
+    public const OUTCOME_QUOTA       = 'quota_exceeded';
+    public const OUTCOME_NO_ACCOUNT  = 'no_account';
+    public const OUTCOME_NO_TENANT   = 'no_tenant';
+    public const OUTCOME_DISABLED    = 'auto_post_disabled';
+    public const OUTCOME_FAILED      = 'failed';
+
+    public function __construct(
+        private readonly SocialPlatformService $social,
+    ) {}
+
+    /**
+     * Attempt to publish one calendar entry.
+     *
+     * @return array{outcome: string, reason?: string, retry_after?: int, result?: array, receipt_id?: string}
+     */
+    public function publishEntry(ContentCalendar $entry): array
+    {
+        if (empty($entry->business_id)) {
+            return $this->refuse(
+                $entry,
+                self::OUTCOME_NO_TENANT,
+                'Calendar entry has no business_id — refusing to publish on behalf of an unknown client.'
+            );
+        }
+
+        if (! $this->social->autoPostEnabled()) {
+            return ['outcome' => self::OUTCOME_DISABLED, 'reason' => 'auto-post disabled (SOCIAL_AUTO_POST_ENABLED=false)'];
+        }
+
+        $account = $this->resolveAccount($entry);
+
+        if (! $account) {
+            return [
+                'outcome' => self::OUTCOME_NO_ACCOUNT,
+                'reason'  => "no connected {$entry->platform} account for this client",
+            ];
+        }
+
+        $envelope = new ExecutionEnvelope(
+            businessId: $entry->business_id,
+            campaignId: $entry->campaign_id,
+            traceId:    $entry->id,
+        );
+
+        // Stable across retries of the SAME intended publication: a retry
+        // re-derives this exact key and therefore cannot claim it twice.
+        $key = $envelope->idempotencyKey('social.publish', [
+            $entry->id,
+            $account->id,
+            optional($entry->scheduled_at)->toIso8601String() ?? 'immediate',
+        ]);
+
+        [$receipt, $existing] = ExecutionReceipt::claimOrExisting(
+            idempotencyKey: $key,
+            kind:           ExecutionReceipt::KIND_SOCIAL_PUBLISH,
+            businessId:     $entry->business_id,
+            subjectType:    ContentCalendar::class,
+            subjectId:      $entry->id,
+            attributes:     [
+                'platform'   => $entry->platform,
+                'account_id' => $account->id,
+                'request'    => ['title' => $entry->title, 'scheduled_at' => optional($entry->scheduled_at)->toIso8601String()],
+            ],
+        );
+
+        if ($receipt === null) {
+            return $this->handleExistingClaim($entry, $existing);
+        }
+
+        try {
+            $result = $this->social->publishWithRateLimit($account, $entry);
+        } catch (\RuntimeException $e) {
+            return $this->handlePublishException($entry, $receipt, $e);
+        } catch (\Throwable $e) {
+            // The call may or may not have landed. Keep the key claimed —
+            // blocking a possibly-duplicate post is safer than sending one —
+            // and let ReconcileSocialPublishes check platform truth.
+            $receipt->fail($e->getMessage());
+            $this->markForReconciliation($entry, $e->getMessage());
+
+            return ['outcome' => self::OUTCOME_FAILED, 'reason' => $e->getMessage(), 'receipt_id' => $receipt->id];
+        }
+
+        $simulated = (bool) ($result['simulated'] ?? false);
+
+        if ($simulated) {
+            $receipt->simulate($result);
+        } else {
+            $receipt->succeed($result['post_id'] ?? null, $result['url'] ?? null, $result);
+        }
+
+        $entry->update([
+            'status'           => 'published',
+            'published_at'     => now(),
+            'external_post_id' => $result['post_id'] ?? null,
+            'last_error'       => null,
+        ]);
+
+        return [
+            'outcome'    => $simulated ? self::OUTCOME_SIMULATED : self::OUTCOME_PUBLISHED,
+            'result'     => $result,
+            'receipt_id' => $receipt->id,
+        ];
+    }
+
+    /**
+     * Resolve the publishing account WITHIN the entry's tenant. Never falls
+     * back to another client's account — a missing account is an operator
+     * problem, not something to paper over.
+     */
+    private function resolveAccount(ContentCalendar $entry): ?SocialAccount
+    {
+        return SocialAccount::withoutGlobalScope(BusinessScope::class)
+            ->where('business_id', $entry->business_id)
+            ->connected()
+            ->forPlatform($entry->platform)
+            ->orderByDesc('connection_healthy')
+            ->first();
+    }
+
+    /**
+     * Another attempt already owns this key.
+     */
+    private function handleExistingClaim(ContentCalendar $entry, ?ExecutionReceipt $existing): array
+    {
+        if (! $existing) {
+            // Claim lost to a racing worker that has since rolled back. Safe to
+            // leave scheduled — the next tick re-claims cleanly.
+            return ['outcome' => self::OUTCOME_DUPLICATE, 'reason' => 'claim raced'];
+        }
+
+        if ($existing->status === ExecutionReceipt::STATUS_SUCCEEDED
+            || $existing->status === ExecutionReceipt::STATUS_SIMULATED) {
+            // Already published; a previous attempt died before updating the row.
+            // Heal the calendar from the receipt instead of publishing again.
+            $entry->update([
+                'status'           => 'published',
+                'published_at'     => $existing->occurred_at ?? now(),
+                'external_post_id' => $existing->external_id,
+                'last_error'       => null,
+            ]);
+
+            Log::info('SocialPublisher: healed calendar entry from existing receipt', [
+                'entry_id'   => $entry->id,
+                'receipt_id' => $existing->id,
+            ]);
+
+            return ['outcome' => self::OUTCOME_DUPLICATE, 'reason' => 'already published', 'receipt_id' => $existing->id];
+        }
+
+        // in_flight or failed — we cannot know whether the platform received it.
+        $this->markForReconciliation($entry, "Publish attempt {$existing->status}; awaiting reconciliation.");
+
+        return ['outcome' => self::OUTCOME_UNVERIFIED, 'reason' => "prior attempt {$existing->status}", 'receipt_id' => $existing->id];
+    }
+
+    /**
+     * RATE_LIMITED / DAILY_QUOTA_EXCEEDED are raised BEFORE the API call, so the
+     * key is released and a later run may claim it again.
+     */
+    private function handlePublishException(ContentCalendar $entry, ExecutionReceipt $receipt, \RuntimeException $e): array
+    {
+        $message = $e->getMessage();
+
+        if (str_starts_with($message, 'RATE_LIMITED:')) {
+            $receipt->fail($message, releaseKey: true);
+
+            return [
+                'outcome'     => self::OUTCOME_RATE_LIMIT,
+                'reason'      => $message,
+                'retry_after' => (int) substr($message, strlen('RATE_LIMITED:')),
+            ];
+        }
+
+        if (str_starts_with($message, 'DAILY_QUOTA_EXCEEDED:')) {
+            $receipt->fail($message, releaseKey: true);
+
+            return ['outcome' => self::OUTCOME_QUOTA, 'reason' => $message];
+        }
+
+        $receipt->fail($message);
+        $this->markForReconciliation($entry, $message);
+
+        return ['outcome' => self::OUTCOME_FAILED, 'reason' => $message, 'receipt_id' => $receipt->id];
+    }
+
+    private function markForReconciliation(ContentCalendar $entry, string $reason): void
+    {
+        $meta = $entry->metadata ?? [];
+        $meta['needs_reconciliation'] = [
+            'reason' => substr($reason, 0, 500),
+            'at'     => now()->toIso8601String(),
+        ];
+        $entry->update(['metadata' => $meta]);
+    }
+
+    private function refuse(ContentCalendar $entry, string $outcome, string $reason): array
+    {
+        $entry->update(['status' => 'failed', 'last_error' => $reason]);
+
+        // NOTE: SystemEvent has no `level` column — it is `severity`, and it is
+        // not mass-assignable under that name. Callers using ['level' => 'error']
+        // were silently writing severity='info', so SupervisorService's
+        // error-severity alert sweep never saw failed posts. Always use emit().
+        SystemEvent::emit(
+            type:       'social.publish_refused',
+            message:    "Publish refused: {$reason}",
+            severity:   'error',
+            source:     'social',
+            entityId:   $entry->id,
+            entityType: 'ContentCalendar',
+        );
+
+        Log::error('SocialPublisher refused to publish', ['entry_id' => $entry->id, 'reason' => $reason]);
+
+        return ['outcome' => $outcome, 'reason' => $reason];
+    }
+}

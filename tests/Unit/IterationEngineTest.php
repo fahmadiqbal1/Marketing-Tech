@@ -95,7 +95,7 @@ class IterationEngineTest extends TestCase
         $this->assertTrue($this->engine->isToolBlocked('keyword_research'));
     }
 
-    public function test_circuit_breaker_block_is_released_after_ttl(): void
+    public function test_circuit_breaker_block_is_released_after_cooldown(): void
     {
         // Trip the breaker for a tool
         for ($i = 0; $i < 5; $i++) {
@@ -104,8 +104,10 @@ class IterationEngineTest extends TestCase
 
         $this->assertTrue($this->engine->isToolBlocked('publish_content'));
 
-        // Manually expire the blocked cache key (simulate TTL elapse)
-        Cache::forget('tool:blocked:publish_content');
+        // Operator override / cooldown elapse — state is now owned by
+        // CircuitBreaker, not a bare `tool:blocked:*` cache flag.
+        app(\App\Services\Reliability\CircuitBreaker::class)
+            ->reset(\App\Services\Reliability\BreakerScope::tool('publish_content'));
 
         $this->assertFalse($this->engine->isToolBlocked('publish_content'));
     }

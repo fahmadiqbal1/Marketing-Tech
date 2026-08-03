@@ -1,11 +1,10 @@
 <?php
 namespace App\Jobs;
 
-use App\Agents\AgentOrchestrator;
 use App\Exceptions\RateLimitException;
 use App\Models\AgentJob;
-use App\Models\Workflow;
 use App\Models\WorkflowTask;
+use App\Workflows\WorkflowTaskRunner;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -41,10 +40,22 @@ class RunAgentJob implements ShouldQueue
             $agent = app($agentClass);
             $agent->run($job);
 
-            // Workflow DAG: on success, unblock dependent steps
+            // Report the outcome back to the workflow either way. An agent can
+            // finish non-throwing but unsuccessful (max-steps exhaustion), and
+            // that must fail the task instead of leaving the workflow waiting.
             $job->refresh();
-            if ($job->status === 'completed' && $job->workflow_id) {
-                $this->advanceWorkflowDag($job);
+            if ($job->workflow_id) {
+                if ($job->status === 'completed') {
+                    $this->advanceWorkflowDag($job);
+                } elseif ($job->status === 'failed') {
+                    $task = $this->resolveTask($job);
+                    if ($task) {
+                        app(WorkflowTaskRunner::class)->recordAsyncFailure(
+                            $task,
+                            $job->error_message ?: 'Agent job did not complete successfully',
+                        );
+                    }
+                }
             }
         } catch (RateLimitException $e) {
             // Release back to queue after the provider's requested back-off window.
@@ -59,66 +70,54 @@ class RunAgentJob implements ShouldQueue
     }
 
     /**
-     * After a successful agent job, mark its WorkflowTask done and dispatch
-     * any tasks that were waiting on it.
+     * Report this agent job's outcome back to its WorkflowTask.
+     *
+     * This job no longer schedules dependent steps or declares the workflow
+     * complete — that was the second, competing completion path. It records the
+     * task outcome and re-queues ProcessWorkflowJob; the state machine decides
+     * what runs next and when the workflow is actually done.
      */
     private function advanceWorkflowDag(AgentJob $job): void
     {
-        $taskId = $job->metadata['workflow_task_id'] ?? null;
-        if (! $taskId) {
+        $task = $this->resolveTask($job);
+        if (! $task) {
             return;
         }
 
-        WorkflowTask::where('id', $taskId)->update([
-            'status'       => 'completed',
-            'completed_at' => now(),
-            'output'       => ['result' => $job->result],
+        app(WorkflowTaskRunner::class)->recordAsyncCompletion($task, [
+            'agent_job_id' => $job->id,
+            'result'       => $job->result,
         ]);
-
-        // Find tasks in the same workflow that depend on this task and are still pending
-        $unblocked = WorkflowTask::where('workflow_id', $job->workflow_id)
-            ->where('depends_on_task_id', $taskId)
-            ->where('status', 'pending')
-            ->get();
-
-        if ($unblocked->isEmpty()) {
-            $this->checkWorkflowCompletion($job->workflow_id);
-            return;
-        }
-
-        $workflow    = Workflow::find($job->workflow_id);
-        $orchestrator = app(AgentOrchestrator::class);
-
-        foreach ($unblocked as $task) {
-            $step = [
-                'agent_type'  => $task->agent_type,
-                'instruction' => $task->input['instruction'] ?? '',
-            ];
-            $orchestrator->dispatchWorkflowStep($workflow, $task->id, $step, $job->user_id, $job->chat_id);
-        }
     }
 
-    private function checkWorkflowCompletion(string $workflowId): void
+    private function resolveTask(AgentJob $job): ?WorkflowTask
     {
-        $pending = WorkflowTask::where('workflow_id', $workflowId)
-            ->whereNotIn('status', ['completed', 'failed'])
-            ->count();
+        $taskId = $job->metadata['workflow_task_id'] ?? null;
 
-        if ($pending === 0) {
-            Workflow::where('id', $workflowId)->update([
-                'status'       => Workflow::STATUS_COMPLETED,
-                'completed_at' => now(),
-            ]);
-            Log::info('Workflow DAG completed', ['workflow_id' => $workflowId]);
-        }
+        return $taskId ? WorkflowTask::find($taskId) : null;
     }
 
     public function failed(\Throwable $e): void
     {
         Log::error("RunAgentJob failed", ['job_id' => $this->agentJobId, 'error' => $e->getMessage()]);
+
+        $job = AgentJob::find($this->agentJobId);
+
         AgentJob::where('id', $this->agentJobId)->update([
             'status'        => 'failed',
             'error_message' => substr($e->getMessage(), 0, 1000),
         ]);
+
+        // Without this a workflow whose agent job died sat in task_execution
+        // until the supervisor's 30-minute stuck sweep noticed it.
+        if ($job && $job->workflow_id) {
+            $task = $this->resolveTask($job);
+            if ($task) {
+                app(WorkflowTaskRunner::class)->recordAsyncFailure(
+                    $task,
+                    'Agent job failed: ' . substr($e->getMessage(), 0, 500),
+                );
+            }
+        }
     }
 }

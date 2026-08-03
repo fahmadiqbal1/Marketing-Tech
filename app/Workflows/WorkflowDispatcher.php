@@ -20,16 +20,18 @@ class WorkflowDispatcher
      * Create and queue a new workflow from a Telegram instruction.
      */
     public function dispatch(
-        string $type,
-        string $name,
-        array  $inputPayload,
-        int    $chatId,
-        int    $userId,
-        int    $priority = 5,
-        bool   $requiresApproval = false,
+        string  $type,
+        string  $name,
+        array   $inputPayload,
+        int     $chatId,
+        int     $userId,
+        int     $priority = 5,
+        bool    $requiresApproval = false,
+        ?string $businessId = null,
     ): Workflow {
         $workflow = Workflow::create([
             'id'               => (string) Str::uuid(),
+            'business_id'      => $businessId,
             'name'             => $name,
             'type'             => $type,
             'status'           => Workflow::STATUS_INTAKE,
@@ -38,10 +40,17 @@ class WorkflowDispatcher
             'user_id'          => $userId,
             'priority'         => $priority,
             'requires_approval' => $requiresApproval,
-            'metadata'         => ['dispatched_at' => now()->toIso8601String()],
+            'metadata'         => [
+                'dispatched_at' => now()->toIso8601String(),
+                'trace_id'      => (string) Str::uuid(),
+            ],
         ]);
 
-        Log::info('Workflow dispatched', ['id' => $workflow->id, 'type' => $type]);
+        Log::info('Workflow dispatched', [
+            'id'          => $workflow->id,
+            'type'        => $type,
+            'business_id' => $businessId,
+        ]);
 
         $this->telegram->sendMessage(
             $chatId,

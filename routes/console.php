@@ -5,6 +5,7 @@ use App\Jobs\CheckAllSocialAccountHealth;
 use App\Jobs\DispatchScheduledPosts;
 use App\Jobs\FetchSocialMetrics;
 use App\Jobs\ProcessTrends;
+use App\Jobs\ReconcileSocialPublishes;
 use App\Jobs\RefreshSocialTokens;
 use App\Jobs\RepurposeContent;
 use Illuminate\Support\Facades\Schedule;
@@ -18,6 +19,11 @@ Schedule::command('memory:backfill-embeddings')->everySixHours();
 
 // Social: check for due scheduled posts every minute (queue: social)
 Schedule::job(new DispatchScheduledPosts, 'social')->everyMinute();
+
+// Social: reconcile ambiguous publish attempts against platform truth.
+// SocialPublisher refuses to retry an unverified publish (duplicate risk);
+// this is what unsticks those entries — never disable it while auto-post is on.
+Schedule::job(new ReconcileSocialPublishes, 'social')->everyFiveMinutes();
 
 // Social: auto-replenish content calendar when platforms run low (queue: low)
 Schedule::job(new AutoReplenishContent, 'low')->dailyAt('08:00');

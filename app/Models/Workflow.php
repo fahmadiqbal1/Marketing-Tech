@@ -11,6 +11,19 @@ class Workflow extends Model
 {
     use HasUuids, SoftDeletes;
 
+    protected static function booted(): void
+    {
+        // Tenant isolation for HTTP contexts. No-op in queue/console (no auth)
+        // and for superadmins — see BusinessScope.
+        static::addGlobalScope(new \App\Models\Scopes\BusinessScope());
+
+        static::creating(function (self $model) {
+            if (auth()->check() && auth()->user()->business_id) {
+                $model->business_id ??= auth()->user()->business_id;
+            }
+        });
+    }
+
     // ── Status constants ──────────────────────────────────────
     const STATUS_INTAKE            = 'intake';
     const STATUS_CONTEXT_RETRIEVAL = 'context_retrieval';
@@ -43,6 +56,7 @@ class Workflow extends Model
     const TERMINAL_STATES = ['completed', 'failed', 'cancelled'];
 
     protected $fillable = [
+        'business_id',
         'name', 'type', 'status', 'description',
         'input_payload', 'context', 'plan', 'output',
         'metadata', 'error_message',
@@ -141,7 +155,27 @@ class Workflow extends Model
             ?? $this->name;
     }
 
+    /**
+     * The immutable tenant/user/goal identity this workflow executes under.
+     * Everything the workflow creates must be stamped from this.
+     */
+    public function envelope(?WorkflowTask $task = null): \App\Workflows\ExecutionEnvelope
+    {
+        return \App\Workflows\ExecutionEnvelope::fromWorkflow($this, $task);
+    }
+
     // ── Relationships ─────────────────────────────────────────
+
+    public function business(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Business::class);
+    }
+
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(ExecutionReceipt::class, 'subject_id')
+            ->where('subject_type', self::class);
+    }
 
     public function tasks(): HasMany
     {

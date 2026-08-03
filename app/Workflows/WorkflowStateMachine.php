@@ -2,22 +2,25 @@
 
 namespace App\Workflows;
 
+use App\Models\ExecutionReceipt;
 use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\AI\AIRouter;
 use App\Services\Knowledge\ContextGraphService;
 use App\Services\Telegram\TelegramBotService;
 use App\Services\Supervisor\SupervisorService;
+use App\Workflows\Executors\WorkflowExecutorRegistry;
 use Illuminate\Support\Facades\Log;
 
 class WorkflowStateMachine
 {
     public function __construct(
-        private readonly AIRouter             $aiRouter,
-        private readonly ContextGraphService  $contextGraph,
-        private readonly WorkflowTaskRunner   $taskRunner,
-        private readonly TelegramBotService   $telegram,
-        private readonly SupervisorService    $supervisor,
+        private readonly AIRouter                 $aiRouter,
+        private readonly ContextGraphService      $contextGraph,
+        private readonly WorkflowTaskRunner       $taskRunner,
+        private readonly TelegramBotService       $telegram,
+        private readonly SupervisorService        $supervisor,
+        private readonly WorkflowExecutorRegistry $executors,
     ) {}
 
     /**
@@ -89,6 +92,7 @@ class WorkflowStateMachine
         // Create WorkflowTask records from plan
         foreach ($plan['tasks'] as $i => $taskDef) {
             WorkflowTask::create([
+                'business_id'  => $workflow->business_id,
                 'workflow_id'  => $workflow->id,
                 'name'         => $taskDef['name'],
                 'type'         => $taskDef['type'],
@@ -115,32 +119,106 @@ class WorkflowStateMachine
         }
     }
 
+    /**
+     * Schedule every task whose dependencies are met, then STOP.
+     *
+     * This is the single scheduler for both workflow paths (the planner's tasks
+     * and the fast agent DAG). It never waits: agent tasks are dispatched and
+     * report back through WorkflowTaskRunner::recordAsync*(), which re-queues
+     * ProcessWorkflowJob and lands us back here. Skill/media tasks complete
+     * inline, so the loop below also picks up whatever they unblocked.
+     */
     private function handleTaskExecution(Workflow $workflow): void
     {
-        $workflow->log('info', 'state.task_execution', 'Executing workflow tasks');
+        $this->reapTimedOutTasks($workflow);
 
-        $pendingTasks = $workflow->tasks()->where('status', 'pending')->get();
+        // A permanently failed task fails the workflow — do not keep scheduling.
+        $failed = $workflow->tasks()->where('status', 'failed')->get();
+        if ($failed->isNotEmpty()) {
+            throw new \RuntimeException('Tasks failed: ' . $failed->pluck('name')->implode(', '));
+        }
 
-        if ($pendingTasks->isEmpty()) {
+        // Keep scheduling while inline tasks unblock further work.
+        $dispatchedAny = false;
+
+        do {
+            $progressed = false;
+
+            foreach ($workflow->tasks()->where('status', 'pending')->get() as $task) {
+                if ($this->taskRunner->isBlockedForever($task)) {
+                    $task->update([
+                        'status'        => 'skipped',
+                        'error_message' => 'Dependency did not complete',
+                        'completed_at'  => now(),
+                    ]);
+                    $progressed = true;
+                    continue;
+                }
+
+                if (! $this->taskRunner->canExecute($task)) {
+                    continue;
+                }
+
+                $dispatchedAny = true;
+                // TRUE == finished inline, so another pass may unblock more.
+                $progressed = $this->taskRunner->execute($task, $workflow) || $progressed;
+            }
+        } while ($progressed);
+
+        $outstanding = $workflow->tasks()
+            ->whereIn('status', WorkflowTaskRunner::OUTSTANDING_STATES)
+            ->count();
+
+        if ($outstanding === 0) {
             $workflow->log('info', 'state.tasks_complete', 'All tasks completed');
             $workflow->transitionTo(Workflow::STATUS_REVIEW);
             $this->advance($workflow->fresh());
+
             return;
         }
 
-        // Find next executable task (dependencies met)
-        foreach ($pendingTasks as $task) {
-            if ($this->taskRunner->canExecute($task)) {
-                $this->taskRunner->execute($task, $workflow);
-                break; // One task at a time per cycle, re-queue for next
-            }
+        // Deadlock guard: work is left but nothing is running and nothing can
+        // start. Without this the workflow would sit in task_execution until the
+        // supervisor's 30-minute stuck sweep noticed.
+        $running = $workflow->tasks()->where('status', 'running')->count();
+        if (! $dispatchedAny && $running === 0) {
+            throw new \RuntimeException(
+                'Workflow deadlocked: ' . $outstanding . ' task(s) pending but none are executable '
+                . '(unsatisfiable or circular dependency).'
+            );
         }
 
-        // Re-check if all done
-        $remaining = $workflow->tasks()->whereNotIn('status', ['completed', 'skipped'])->count();
-        if ($remaining === 0) {
-            $workflow->transitionTo(Workflow::STATUS_REVIEW);
-            $this->advance($workflow->fresh());
+        // Touch the workflow so stuck-detection measures from last real progress.
+        $workflow->forceFill(['updated_at' => now()])->save();
+        $workflow->log('debug', 'state.tasks_waiting', "Waiting on {$outstanding} task(s)", [
+            'running' => $running,
+        ]);
+    }
+
+    /**
+     * Fail tasks that were dispatched but never reported back within their
+     * timeout — the replacement for the old in-worker sleep() timeout.
+     */
+    private function reapTimedOutTasks(Workflow $workflow): void
+    {
+        $running = $workflow->tasks()
+            ->where('status', 'running')
+            ->whereNotNull('started_at')
+            ->get();
+
+        foreach ($running as $task) {
+            $timeout = (int) ($task->timeout_seconds ?: 300);
+
+            if ($task->started_at->addSeconds($timeout)->isFuture()) {
+                continue;
+            }
+
+            $workflow->log('warning', 'task.timeout', "Task '{$task->name}' exceeded {$timeout}s", [
+                'task_id' => $task->id,
+            ]);
+
+            // advance=false — we are already inside the state machine.
+            $this->taskRunner->recordAsyncFailure($task, "Task timed out after {$timeout}s", false);
         }
     }
 
@@ -180,18 +258,47 @@ class WorkflowStateMachine
         $workflow->log('debug', 'state.awaiting_approval', 'Waiting for owner approval');
     }
 
+    /**
+     * Perform the promised external action and record a durable receipt.
+     *
+     * The workflow may NOT advance to observation without a settled receipt.
+     * Previously resolveExecutor() returned null for every type, so this state
+     * did nothing at all and the workflow still reported success — a workflow
+     * could claim "campaign executed" having sent nothing.
+     */
     private function handleExecution(Workflow $workflow): void
     {
         $workflow->log('info', 'state.execution', 'Executing approved output');
 
-        // This is where campaigns get sent, jobs get posted, etc.
-        $executor = $this->resolveExecutor($workflow->type);
-        if ($executor) {
-            $result = $executor->execute($workflow);
-            $output = $workflow->output;
-            $output['execution_result'] = $result;
-            $workflow->update(['output' => $output]);
+        $executor = $this->executors->resolve($workflow->type);
+        $receipt  = $executor->execute($workflow, $workflow->envelope());
+
+        if (! $receipt instanceof ExecutionReceipt || ! $receipt->isSettled()) {
+            throw new \RuntimeException(sprintf(
+                'Executor %s did not settle a receipt for workflow type "%s" (status: %s). '
+                . 'Refusing to report execution as complete.',
+                $executor::class,
+                $workflow->type,
+                $receipt instanceof ExecutionReceipt ? $receipt->status : 'none',
+            ));
         }
+
+        $output = $workflow->output ?? [];
+        $output['execution_receipt'] = [
+            'id'          => $receipt->id,
+            'kind'        => $receipt->kind,
+            'status'      => $receipt->status,
+            'external_id' => $receipt->external_id,
+            'url'         => $receipt->external_url,
+            'executor'    => $executor::class,
+            'at'          => optional($receipt->occurred_at)->toIso8601String(),
+        ];
+        $workflow->update(['output' => $output]);
+
+        $workflow->log('info', 'state.execution_receipt', "Execution settled: {$receipt->status}", [
+            'receipt_id' => $receipt->id,
+            'kind'       => $receipt->kind,
+        ]);
 
         $workflow->transitionTo(Workflow::STATUS_OBSERVATION);
         $this->advance($workflow->fresh());
@@ -353,9 +460,4 @@ PROMPT;
              . "Tasks: {$workflow->tasks()->where('status','completed')->count()} completed";
     }
 
-    private function resolveExecutor(string $type): ?object
-    {
-        // Future: resolve type-specific executors (CampaignExecutor, JobPostingExecutor)
-        return null;
-    }
 }

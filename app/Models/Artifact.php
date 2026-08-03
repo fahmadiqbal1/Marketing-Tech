@@ -14,6 +14,7 @@ class Artifact extends Model
     use HasUuids, SoftDeletes;
 
     protected $fillable = [
+        'business_id',
         'workflow_id', 'agent_run_id', 'parent_artifact_id',
         'type', 'name', 'content',
         'storage_key', 'storage_bucket', 'mime_type', 'file_size_bytes',

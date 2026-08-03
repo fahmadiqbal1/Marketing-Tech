@@ -11,6 +11,7 @@ class WorkflowTask extends Model
     use HasUuids;
 
     protected $fillable = [
+        'business_id',
         'workflow_id',
         'name',
         'type',              // agent_run | skill_exec | media_process

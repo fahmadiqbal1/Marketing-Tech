@@ -45,6 +45,13 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Workflows\WorkflowStateMachine::class);
         $this->app->singleton(\App\Workflows\WorkflowTaskRunner::class);
 
+        // Workflow executors — an unmapped type resolves to
+        // NoExternalActionExecutor, which records an explicit receipt rather
+        // than letting the execution state silently do nothing.
+        $this->app->singleton(\App\Workflows\Executors\WorkflowExecutorRegistry::class, function () {
+            return new \App\Workflows\Executors\WorkflowExecutorRegistry();
+        });
+
         // Skills
         $this->app->singleton(\App\Services\Skills\SkillExecutorService::class);
 

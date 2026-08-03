@@ -313,10 +313,16 @@ abstract class BaseAgent
                 ]);
             }
 
+            // ── Step exhaustion is a FAILURE, not a completion ─────────
+            // It used to be written to agent_dead_letters and then saved with
+            // status 'completed', so an agent that never reached an answer
+            // still unblocked dependent workflow steps and notified the user
+            // with a success tick. Nothing downstream could tell the difference.
             if ($stepCount >= $this->maxSteps && $result === null) {
-                $result = "Agent reached maximum steps ({$this->maxSteps}). Partial work may have been completed.";
+                $exhaustion = "Agent reached maximum steps ({$this->maxSteps}) without producing a final answer.";
                 Log::warning('Agent hit max steps', ['trace_id' => $traceId, 'agent' => $this->agentType]);
                 $this->fireHook('after_run', $job, 'EXHAUSTED');
+
                 \Illuminate\Support\Facades\DB::table('agent_dead_letters')->insert([
                     'agent_job_id' => $job->id,
                     'agent_type'   => $this->agentType,
@@ -324,6 +330,30 @@ abstract class BaseAgent
                     'last_step'    => $stepCount,
                     'created_at'   => now(),
                 ]);
+
+                $job->update([
+                    'status'        => 'failed',
+                    'error_message' => $exhaustion,
+                    'steps_taken'   => $stepCount,
+                    'total_tokens'  => $totalTokens,
+                    'completed_at'  => now(),
+                ]);
+
+                $this->notifyUser($job, "⚠️ *{$this->agentType}* stopped: " . $exhaustion);
+
+                // No throw: retrying an exhausted loop just burns the same budget
+                // again. RunAgentJob reads the failed status and fails the
+                // workflow task from there.
+                return;
+            }
+
+            // ── Verify BEFORE committing ───────────────────────────────
+            // Validation used to run ~50 lines below this point, after the job
+            // was marked completed, the output persisted and the workflow
+            // advanced — so a contract violation was detected only once the bad
+            // output had already been published downstream.
+            if ($result !== null) {
+                $result = $this->assertOutput($result);
             }
 
             $job->update([
@@ -381,10 +411,6 @@ abstract class BaseAgent
                 'steps'        => $stepCount,
                 'total_tokens' => $totalTokens,
             ]);
-
-            if ($result !== null) {
-                $result = $this->assertOutput($result);
-            }
 
             $this->fireHook('after_run', $job, $result);
             $this->notifyUser($job, "✅ *{$this->agentType}* completed:\n\n{$result}");
@@ -518,15 +544,31 @@ abstract class BaseAgent
      */
     private function executeToolWithReliability(string $name, array $args, AgentJob $job): array
     {
-        // Circuit breaker check — fail fast if tool is temporarily blocked
-        if ($this->iterationEngine->isToolBlocked($name)) {
+        $breaker = app(\App\Services\Reliability\CircuitBreaker::class);
+
+        // Scoped per tenant: a client with an expired credential no longer
+        // fail-fasts this tool for every other client on the platform.
+        $scope = new \App\Services\Reliability\BreakerScope(
+            tool:   $name,
+            tenant: $job->business_id,
+            target: $this->provider,
+        );
+
+        // Circuit breaker gate — also grants the bounded half-open probe.
+        if (! $breaker->allows($scope)) {
             Log::warning('BaseAgent: tool blocked by circuit breaker, skipping', [
                 'tool'       => $name,
+                'scope'      => $scope->key(),
                 'job_id'     => $job->id,
                 'agent_type' => $this->agentType,
             ]);
+
             return [$this->toolResult(false, null, "Tool {$name} is temporarily disabled due to repeated failures."), false, 'circuit_breaker'];
         }
+
+        // Never retry a tool whose effects are not reversible/idempotent —
+        // a retried publish is a duplicate post, not a recovered one.
+        $maxRetries = in_array($name, $this->nonIdempotentTools(), true) ? 0 : $this->toolMaxRetries;
 
         $attempt   = 0;
         $lastError = null;
@@ -543,7 +585,7 @@ abstract class BaseAgent
             ]);
         }
 
-        while ($attempt <= $this->toolMaxRetries) {
+        while ($attempt <= $maxRetries) {
             $attempt++;
             try {
                 $this->fireHook('before_tool', $name, $args);
@@ -558,20 +600,29 @@ abstract class BaseAgent
                 $this->validateToolResult($name, $result);
 
                 $this->fireHook('after_tool', $name, $result);
-                $this->iterationEngine->recordToolOutcome($name, true);
+                $breaker->recordSuccess($scope);
+
                 return [$result, true, null];
 
             } catch (\Throwable $e) {
                 $lastError = $e->getMessage();
-                $this->iterationEngine->recordToolOutcome($name, false);
-                Log::warning('Tool execution failed, retrying', [
-                    'tool'    => $name,
-                    'attempt' => $attempt,
-                    'error'   => $lastError,
-                    'job_id'  => $job->id,
+
+                // A malformed argument or a failed schema check says nothing
+                // about provider health — record it, but do not let it trip the
+                // breaker for every other caller.
+                $transient = ! $this->isPermanentToolError($e);
+                $breaker->recordFailure($scope, $lastError, $transient);
+
+                Log::warning('Tool execution failed', [
+                    'tool'      => $name,
+                    'attempt'   => $attempt,
+                    'max'       => $maxRetries + 1,
+                    'transient' => $transient,
+                    'error'     => $lastError,
+                    'job_id'    => $job->id,
                 ]);
 
-                if ($attempt <= $this->toolMaxRetries) {
+                if ($attempt <= $maxRetries) {
                     $backoffUs = 500_000 * $attempt; // 0.5s, 1s base backoff
                     if ($extraBackoff) {
                         $backoffUs *= 2; // Double for unreliable tools
@@ -582,8 +633,45 @@ abstract class BaseAgent
         }
 
         // All retries exhausted — return fallback
-        $fallback = $this->toolResult(false, null, "Tool {$name} failed after {$this->toolMaxRetries} retries: {$lastError}");
+        $fallback = $this->toolResult(false, null, "Tool {$name} failed after {$maxRetries} retries: {$lastError}");
+
         return [$fallback, false, $lastError];
+    }
+
+    /**
+     * Tools whose effects cannot be undone or safely repeated. These are never
+     * retried inside the agent loop.
+     *
+     * Subclasses should extend this list whenever they add a tool that writes to
+     * an external system.
+     */
+    protected function nonIdempotentTools(): array
+    {
+        return ['publish_content', 'send_campaign', 'send_outreach_email'];
+    }
+
+    /**
+     * Classify a tool failure as permanent (bad input / contract violation) or
+     * transient (provider or network). Only transient failures count toward the
+     * circuit breaker.
+     */
+    protected function isPermanentToolError(\Throwable $e): bool
+    {
+        if ($e instanceof \UnexpectedValueException      // schema validation
+            || $e instanceof \InvalidArgumentException   // bad arguments
+            || $e instanceof \DomainException) {         // policy/tenant violation
+            return true;
+        }
+
+        // HTTP 4xx (except 408 timeout / 429 rate limit) is a client-side error.
+        $message = $e->getMessage();
+        if (preg_match('/\b(4\d{2})\b/', $message, $m)) {
+            $code = (int) $m[1];
+
+            return $code !== 408 && $code !== 429;
+        }
+
+        return false;
     }
 
     /**
