@@ -95,7 +95,12 @@ class UnderstandBusinessJob implements ShouldQueue
             ],
         );
 
-        $data = json_decode($resp['content'] ?? '', true);
+        // AnthropicService::chat() with jsonSchema returns the decoded structured
+        // array DIRECTLY (see AnthropicService::chat()'s tool_use unwrap) — $resp
+        // has no 'content' key to re-decode. Every previous run of this job hit
+        // json_decode('', true) === null and silently no-opped: the automated
+        // website-understanding step has never populated a profile.
+        $data = $resp;
         if (! is_array($data) || empty($data['description'])) {
             Log::warning('[UnderstandBusiness] AI returned unusable payload', ['business' => $business->slug]);
             return;

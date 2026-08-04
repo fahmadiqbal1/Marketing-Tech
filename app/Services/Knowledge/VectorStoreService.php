@@ -71,15 +71,23 @@ class VectorStoreService
         $indexTree = $this->buildPageIndex($title, $content);
 
         // Chunk content — assign node IDs from the tree
-        $chunks   = $this->chunkText($content);
-        $parentId = (string) Str::uuid();
+        $chunks    = $this->chunkText($content);
+        $parentId  = null;
         $treeNodes = $indexTree['nodes'] ?? [];
 
         foreach ($chunks as $i => $chunk) {
             $nodeId = $treeNodes[$i]['node_id'] ?? sprintf('%04d', $i);
 
-            KnowledgeBase::create([
-                'id'           => $i === 0 ? $parentId : (string) Str::uuid(),
+            // `id` is deliberately NOT passed to create(): KnowledgeBase::$fillable
+            // does not include it, so an explicit 'id' key here is silently
+            // dropped by mass assignment and HasUuids::setUniqueIds() generates a
+            // DIFFERENT random id at insert time. Passing one in gave every
+            // multi-chunk document a parent_id that pointed at nothing, and
+            // store()'s return value (used by callers to re-locate the parent
+            // row, e.g. UnderstandBusinessJob's tenant-scoping update) never
+            // matched a real row. Read the genuine generated id back off the
+            // saved model instead of guessing it up front.
+            $row = KnowledgeBase::create([
                 'title'        => $title,
                 'content'      => $chunk,
                 'category'     => $category,
@@ -92,6 +100,10 @@ class VectorStoreService
                 'index_tree'   => $i === 0 ? $indexTree : null,
                 'node_id'      => $nodeId,
             ]);
+
+            if ($i === 0) {
+                $parentId = $row->id;
+            }
         }
 
         // Dual-write: also upload to RAGFlow when enabled
