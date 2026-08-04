@@ -155,7 +155,25 @@ abstract class BaseAgent
         $this->currentJobId      = $job->id;
         $this->currentWorkflowId = $job->workflow_id ?? null;
 
-        $job->update(['status' => 'running', 'started_at' => now()]);
+        // Record exactly what this run ran with, so a later quality change can
+        // be traced to what moved (model, prompt, tools, policy, schemas)
+        // instead of being an unexplained regression. See RunManifest.
+        $job->update([
+            'status'       => 'running',
+            'started_at'   => now(),
+            'run_manifest' => RunManifest::capture(
+                job:          $job,
+                agentType:    $this->agentType,
+                provider:     $this->provider,
+                model:        $this->model,
+                systemPrompt: $this->systemPrompt,
+                toolNames:    collect($this->getAllToolDefinitions())
+                                  ->map(fn ($t) => $t['function']['name'] ?? ($t['name'] ?? 'unknown'))
+                                  ->all(),
+                maxSteps:     $this->maxSteps,
+            ),
+        ]);
+
         $this->notifyUser($job, "⚡ *{$this->agentType}* agent started...");
 
         $this->fireHook('before_run', $job);
@@ -860,21 +878,19 @@ abstract class BaseAgent
             }
         }
 
-        // ── 2. Iteration engine: inject high-performing patterns (per-agent) ──
-        $patterns = $this->iterationEngine->getPromptContext($this->agentType);
+        // ── 2. Evidence-linked patterns for THIS client ───────────────────
+        // Scoped to the tenant (plus platform-wide) and expiring: the previous
+        // implementation derived patterns by agent_type across every client, so
+        // one client's winning hooks were taught to another client's agents.
+        // Each line now carries its sample size, effect and confidence so the
+        // model can weigh it instead of obeying it.
+        $patterns = app(\App\Services\Intelligence\PatternDistiller::class)
+            ->activeFor($this->agentType, $job->business_id);
+
         if (! empty($patterns)) {
             $trimmed = $this->addSection('patterns', $patterns);
             if (! empty($trimmed)) {
-                $contextSegments[] = "[PROVEN HIGH-PERFORMING PATTERNS — apply these]\n" . $trimmed;
-            }
-        }
-
-        // ── 3. Global cross-agent patterns ────────────────────────────────
-        $globalPatterns = $this->iterationEngine->getGlobalPatterns();
-        if (! empty($globalPatterns)) {
-            $trimmed = $this->addSection('global', $globalPatterns);
-            if (! empty($trimmed)) {
-                $contextSegments[] = "[GLOBAL PATTERNS — incorporate where relevant]\n" . $trimmed;
+                $contextSegments[] = $trimmed;
             }
         }
 

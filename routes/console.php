@@ -43,6 +43,21 @@ Schedule::job(new RefreshSocialTokens, 'low')->dailyAt('03:00');
 // Social: re-validate connected account tokens every hour (queue: low)
 Schedule::job(new CheckAllSocialAccountHealth, 'low')->hourly();
 
+// Intelligence: re-earn each client's learned patterns from measured
+// performance and retire the ones whose evidence aged out. Running this is what
+// makes expiry real — an unsupported pattern simply stops being renewed.
+Schedule::job(new \App\Jobs\DistilLearnedPatterns, 'low')->dailyAt('04:45');
+
+// Governance: quality-drift sweep. Only clients on Guarded Auto are checked —
+// anyone on Approval Required already has a human in the loop. One-way: this
+// only ever REDUCES autonomy; restoring it is an operator decision.
+Schedule::job(new \App\Jobs\DetectQualityDrift, 'low')->dailyAt('06:15');
+
+// Outcomes: pull activity + enquiries into the outcome ledger (queue: low).
+// Runs before the weekly review so Monday's report reads a fresh ledger.
+// Overlapping 7-day window; every ledger write is idempotent.
+Schedule::job(new \App\Jobs\IngestOutcomes, 'low')->dailyAt('05:30');
+
 // Reporting: weekly operating review per client + portfolio roll-up (queue: low).
 // Monday 07:00 so the review covers a complete Mon–Sun week and is on the
 // operator's desk before the working week starts.

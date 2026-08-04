@@ -71,6 +71,11 @@
 | 61 | campaigns | THREE brief columns, do not confuse them: `brief` = operator's free-form ask, `brief_data` = canonical typed `CampaignBrief` (SOURCE OF TRUTH), `concept` = derived projection via `toConcept()`. Never author `concept` directly. `fromCampaign()` adapts legacy concept-only rows and flags them `schema_version='legacy-concept'`. | 2026-08-03 | P1.3 |
 | 62 | governance | Accepting a campaign creates PENDING drafts only — it is NOT an outbound action and must not be denied by the autonomy gate. `SocialPublisher` owns the publish gate. Gating accept as outbound broke the whole accept flow for any non-guarded_auto client. | 2026-08-03 | P1.3 |
 | 63 | artifacts | `ArtifactWriter` validates payloads against `ArtifactKind::requiredKeys()` and throws `DomainException` on violation — but `recordAgentConclusion()` swallows it, because bookkeeping must never fail an agent run that already succeeded. `artifacts.workflow_id` carries a real FK to `workflows`. | 2026-08-03 | P1.3 |
+| 64 | outcomes | `OutcomeLedger::record()` NULLS `campaign_id` whenever attribution is `None` — that is deliberate, not a bug. Unattributed outcomes must count in business totals but never in a campaign's ROAS. Every write needs a deterministic `dedupe_key`; ingestion re-reads an overlapping 7-day window daily. | 2026-08-03 | P2 |
+| 65 | outcomes | Rollups return `caveats[]` and `attribution.coverage` alongside metrics. Never surface a metric from this ledger without them — the whole point is that a number it cannot support is declined rather than shown. Simulated `content_performance` rows (`source != 'real'`) are ledgered at confidence 0.10 and flagged, never treated as evidence. | 2026-08-03 | P2 |
+| 66 | intelligence | Learned patterns are TENANT-SCOPED (`LearnedPattern::forTenant()` = own + platform-wide). The old `IterationEngineService::getPromptContext()` derived them by `agent_type` with no tenant filter, teaching client A's winning hooks to client B. Patterns expire and must be re-earned by `DistilLearnedPatterns`; ≥5 samples, ≥15% uplift, real metrics only. | 2026-08-03 | P2 |
+| 67 | governance | `DriftDetector` only ever REDUCES autonomy, never below Approval Required, and only checks clients on Guarded Auto. A run-manifest change (new model/prompt/tools) is reported to explain a shift but never counts as drift by itself. | 2026-08-03 | P2 |
+| 68 | dates | `OutcomeLedger` type-hints `Carbon\CarbonInterface`, not `Illuminate\Support\Carbon` — `OperatingReviewService` passes `CarbonImmutable`, which is NOT a subclass of the mutable facade class. Widen to the interface when a service must accept both. | 2026-08-03 | P2 |
 | 51 | settings | Mail + payment-gateway creds are set in the dashboard (Settings → Email/Payments), stored platform-wide in DB via ApiCredentialService, and bridged onto config(mail.*/services.*) by `IntegrationCredentialServiceProvider` (config:cache-safe). `BILLING_GATEWAY`=manual\|pingpong\|stripe. 'manual' = collect via PingPong link then Grant plan in /admin. | 2026-06-30 | Phase2 |
 
 ---
@@ -89,6 +94,15 @@
 ---
 
 ## Session Log
+
+### 2026-08-03 — Audit P2: defensible intelligence loop (same branch, NOT pushed)
+- **Outcome ledger** (`outcome_events`): the normalized campaign→content→post→click→lead→conversion→revenue chain with attribution model + confidence on every event. Ingests from the sources that actually exist here — `content_performance`, `patient_enquiries`, `ai_usage` — plus manual entry for the offline last mile (a clinic knows a patient booked; no API will say so). Rollups report CPL/CAC/ROAS **with** attribution coverage and caveats, and decline claims they cannot support.
+- **Run manifest** on `agent_jobs`: model, prompt hash, tool-set hash, schema versions per run, so a quality change can be traced to what moved.
+- **Drift detection** → automatic one-way autonomy downgrade for clients running unattended.
+- **Evidence-linked patterns** with expiry, replacing timeless prompt text — and closing a real cross-tenant leak where one client's winning hooks were taught to another's agents.
+- **Also fixed**: `experiments` had no `business_id` (same class of gap as workflows), backfilled from `parent_campaign_id`.
+- Verified in a browser against seeded multi-client data: 14 leads business-wide but only 9 credited to the campaign, ROAS 5.44× → 7.0× after a manual $500 revenue entry, zero console errors.
+- Tests 258 → 298. Still not pushed.
 
 ### 2026-08-03 — Audit P1.3: canonical campaign brief + artifact protocol (same branch, NOT pushed)
 - **`App\Briefs\CampaignBrief`**: the typed strategic contract the audit said was missing. `brief_data` is the source of truth; `concept` is derived from it so the legacy UI cannot drift. Legacy concept-only campaigns adapt on read and are flagged lossy rather than silently treated as complete.

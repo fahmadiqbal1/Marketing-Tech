@@ -19,6 +19,8 @@ class AgentJob extends Model
         // chat_id / user_id are TELEGRAM ids (bigint). actor_user_id is the
         // authenticated application user (uuid) — never mix the two.
         'chat_id', 'user_id', 'actor_user_id', 'started_at', 'completed_at',
+        // What this run ran with (model, prompt hash, tools, schema versions).
+        'run_manifest',
     ];
 
     protected static function booted(): void
@@ -33,6 +35,7 @@ class AgentJob extends Model
 
     protected $casts = [
         'metadata'     => 'array',
+        'run_manifest' => 'array',
         'started_at'   => 'datetime',
         'completed_at' => 'datetime',
         'total_tokens' => 'integer',

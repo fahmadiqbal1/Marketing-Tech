@@ -31,6 +31,7 @@ class OperatingReviewService
 {
     public function __construct(
         private readonly ClientReadinessService $readiness,
+        private readonly \App\Outcomes\OutcomeLedger $ledger,
     ) {}
 
     /** The week that just ended (Mon–Sun) as of $asOf. */
@@ -191,6 +192,11 @@ class OperatingReviewService
                 'readiness_score'     => $readiness['score'],
                 'readiness_blocking'  => $readiness['blocking'],
             ],
+
+            // Business outcome, not activity: leads, conversions, revenue, CPL,
+            // CAC and ROAS — with attribution coverage and explicit caveats, so
+            // the report never presents a number it cannot support.
+            'outcomes' => $this->ledger->rollup($business, $from, $to),
         ];
     }
 
@@ -211,7 +217,20 @@ class OperatingReviewService
 
         $spend = number_format((float) $d['effort']['ai_spend_usd'], 2);
 
-        return "{$clientName} published {$published} post(s), {$direction}, at \${$spend} in AI cost.";
+        // Lead with the business outcome when there is one. Activity alone is
+        // the fallback, not the headline — that inversion is the audit's point.
+        $leads       = (int) ($d['outcomes']['metrics']['leads'] ?? 0);
+        $conversions = (int) ($d['outcomes']['metrics']['conversions'] ?? 0);
+
+        if ($conversions > 0) {
+            return "{$clientName}: {$conversions} conversion(s) from {$leads} lead(s) on {$published} post(s), {$direction}.";
+        }
+
+        if ($leads > 0) {
+            return "{$clientName}: {$leads} lead(s) from {$published} post(s), {$direction}, at \${$spend} in AI cost.";
+        }
+
+        return "{$clientName} published {$published} post(s), {$direction}, at \${$spend} in AI cost — no leads recorded yet.";
     }
 
     /**
@@ -262,6 +281,34 @@ class OperatingReviewService
                 'action'   => 'Find out why nothing shipped.',
                 'why'      => 'No posts were published this week — check the approval queue, the schedule and account health.',
                 'severity' => 'warning',
+            ];
+        }
+
+        // Outcome-driven actions. Each caveat the ledger raised is a real gap in
+        // the measurement chain, so it becomes an action rather than a footnote.
+        foreach ($d['outcomes']['caveats'] ?? [] as $caveat) {
+            $out[] = [
+                'action'   => 'Close a measurement gap.',
+                'why'      => $caveat,
+                'severity' => 'info',
+            ];
+        }
+
+        $outcomes = $d['outcomes']['metrics'] ?? [];
+
+        if (($outcomes['clicks'] ?? 0) > 50 && ($outcomes['leads'] ?? 0) === 0) {
+            $out[] = [
+                'action'   => 'Check the path from click to enquiry.',
+                'why'      => "{$outcomes['clicks']} click(s) produced no recorded leads — the traffic is arriving but not converting, or the enquiry source is not being captured.",
+                'severity' => 'warning',
+            ];
+        }
+
+        if (($outcomes['cpl_usd'] ?? null) !== null && $outcomes['cpl_usd'] > 0) {
+            $out[] = [
+                'action'   => 'Review cost per lead ($' . number_format((float) $outcomes['cpl_usd'], 2) . ').',
+                'why'      => 'Compare against the stop conditions in the campaign brief before spending more.',
+                'severity' => 'info',
             ];
         }
 

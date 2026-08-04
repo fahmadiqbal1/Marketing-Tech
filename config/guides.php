@@ -198,6 +198,20 @@ return [
         ],
     ],
 
+    'dashboard/outcomes' => [
+        'title' => 'Outcomes',
+        'intro' => 'What the marketing actually produced. Business outcome is shown first and activity second, on purpose — impressions and clicks are signal, but leads, conversions and revenue are what the client is paying for.',
+        'steps' => [
+            'Platform activity (impressions, clicks) and enquiries are pulled in automatically each morning. Every write is idempotent, so nothing is ever double-counted.',
+            '<strong>Record an outcome</strong> for anything the platform cannot see — a booking, a sale, its value, offline spend. Without revenue entered, ROAS simply cannot be calculated.',
+            'Attach a <strong>campaign</strong> when you record something and it becomes a declared attribution. Leave it blank and it still counts toward totals but is never credited to a campaign.',
+            '<strong>By campaign</strong> is ranked on conversions and leads, not clicks — so "winner" means the campaign that moved the business, not the one that got the most attention.',
+        ],
+        'tips' => [
+            'Read the amber caveats box before quoting any number. It says plainly what the data cannot support — how much of the outcome was attributable, whether spend is missing, and whether any of it came from simulated metrics.',
+        ],
+    ],
+
     'dashboard/reviews' => [
         'title' => 'Weekly review',
         'intro' => 'The Monday deliverable: what shipped last week, what failed, what it cost, and what to do next. Generated automatically at 07:00 each Monday for the week just ended.',
