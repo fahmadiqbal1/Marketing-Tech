@@ -76,6 +76,10 @@
 | 66 | intelligence | Learned patterns are TENANT-SCOPED (`LearnedPattern::forTenant()` = own + platform-wide). The old `IterationEngineService::getPromptContext()` derived them by `agent_type` with no tenant filter, teaching client A's winning hooks to client B. Patterns expire and must be re-earned by `DistilLearnedPatterns`; ≥5 samples, ≥15% uplift, real metrics only. | 2026-08-03 | P2 |
 | 67 | governance | `DriftDetector` only ever REDUCES autonomy, never below Approval Required, and only checks clients on Guarded Auto. A run-manifest change (new model/prompt/tools) is reported to explain a shift but never counts as drift by itself. | 2026-08-03 | P2 |
 | 68 | dates | `OutcomeLedger` type-hints `Carbon\CarbonInterface`, not `Illuminate\Support\Carbon` — `OperatingReviewService` passes `CarbonImmutable`, which is NOT a subclass of the mutable facade class. Widen to the interface when a service must accept both. | 2026-08-03 | P2 |
+| 69 | governance | Autonomy is asymmetric ON PURPOSE: `DriftDetector` lowers it automatically, `AutonomyPromoter` only RECOMMENDS raising it. Never make promotion automatic — raising autonomy means publishing to a client's audience unattended, which is the owner's call. | 2026-08-04 | P3 |
+| 70 | outcomes | `ExpectedValueRanker` emits a dollar figure ONLY when that client's ledger has ≥3 conversions and real revenue in 90 days; otherwise `basis: severity` and no number. Never fabricate an EV — it would silently reorder the operator's day around an unmeasured number. Risk still outranks value in `rank()`. | 2026-08-04 | P3 |
+| 71 | creative | `CreativeSupplyChain::fanOut()` variants get a FRESH policy decision, never the source's approval. Approving for one platform is not approval for another. Variants are flagged `pending_enrichment` so `EnrichCalendarEntryJob` does the platform-native rewrite — do not add a second rewriting path. | 2026-08-04 | P3 |
+| 72 | outcomes | `IncrementalityAssessor` is a REFUSAL tool first: <100 clicks/arm or <10 conversions total returns `insufficient_evidence`. Never report lift without it. `beforeAfter()` always carries a seasonality caveat even when significant; only a declared holdout (`metadata.arm`) avoids it. | 2026-08-04 | P3 |
 | 51 | settings | Mail + payment-gateway creds are set in the dashboard (Settings → Email/Payments), stored platform-wide in DB via ApiCredentialService, and bridged onto config(mail.*/services.*) by `IntegrationCredentialServiceProvider` (config:cache-safe). `BILLING_GATEWAY`=manual\|pingpong\|stripe. 'manual' = collect via PingPong link then Grant plan in /admin. | 2026-06-30 | Phase2 |
 
 ---
@@ -94,6 +98,15 @@
 ---
 
 ## Session Log
+
+### 2026-08-04 — Audit P3: differentiation, built only where honest (same branch, NOT pushed)
+- **Decision journal** joins what was already scattered (policy decision, approval, receipt, outcome) into one record per material decision, with the result attached a week later. Honest about gaps: "cannot be judged" when no metrics exist.
+- **Earned autonomy** (`AutonomyPromoter`) — recommends, never applies. Deliberate asymmetry with `DriftDetector`.
+- **Incrementality guard** — mostly a refusal tool; at this data volume `insufficient_evidence` is the correct answer and saying so is the feature.
+- **Expected-value attention ranking** — dollar figures only where the client's own ledger supports them.
+- **Creative supply chain** — one idea → governed variants, lineage on entry + artifact, component tags feeding `PatternDistiller`. Reuses `EnrichCalendarEntryJob` rather than adding a second rewriting path.
+- **NOT built: P3.2 digital marketing twin.** A simulator needs base rates this platform does not yet have; with ~0 historical conversions it would generate confident fiction. Revisit once the outcome ledger holds a few hundred real conversions. This is a deliberate omission, not an oversight.
+- Tests 327 → 352. Still not pushed.
 
 ### 2026-08-03 — Audit P2: defensible intelligence loop (same branch, NOT pushed)
 - **Outcome ledger** (`outcome_events`): the normalized campaign→content→post→click→lead→conversion→revenue chain with attribution model + confidence on every event. Ingests from the sources that actually exist here — `content_performance`, `patient_enquiries`, `ai_usage` — plus manual entry for the offline last mile (a clinic knows a patient booked; no API will say so). Rollups report CPL/CAC/ROAS **with** attribution coverage and caveats, and decline claims they cannot support.

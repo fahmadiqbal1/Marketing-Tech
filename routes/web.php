@@ -361,6 +361,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::delete('/content-calendar/{id}',             [DashboardController::class, 'apiDeleteCalendarEntry']);
             Route::post('/content-calendar/{id}/approve',       [DashboardController::class, 'apiApproveCalendarEntry']);
             Route::post('/content-calendar/{id}/reject',        [DashboardController::class, 'apiRejectCalendarEntry']);
+            // Creative supply chain: one approved idea → governed platform variants,
+            // each with its own policy decision and approval.
+            Route::post('/content-calendar/{id}/fan-out',       [DashboardController::class, 'apiFanOutCalendarEntry']);
             Route::post('/hashtag-sets',                        [DashboardController::class, 'apiCreateHashtagSet']);
             Route::delete('/hashtag-sets/{id}',                 [DashboardController::class, 'apiDeleteHashtagSet']);
             Route::post('/social-accounts',                     [DashboardController::class, 'apiUpsertSocialAccount']);

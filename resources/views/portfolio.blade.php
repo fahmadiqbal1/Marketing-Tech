@@ -40,6 +40,13 @@
                               x-text="a.severity"></span>
                         <span class="text-sm text-violet-300 font-medium" x-text="a.client"></span>
                         <span class="text-sm text-slate-300" x-text="a.reason"></span>
+
+                        {{-- Value at stake, only when this client's own ledger
+                             can support the figure. Never an invented number. --}}
+                        <span x-show="a.value_usd !== null"
+                              class="ml-auto text-xs font-medium text-emerald-300 whitespace-nowrap"
+                              :title="a.value_note"
+                              x-text="'~$' + (a.value_usd ?? 0).toFixed(0) + ' at stake'"></span>
                     </div>
                 </a>
             </template>

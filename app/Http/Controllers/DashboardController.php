@@ -1813,6 +1813,31 @@ class DashboardController extends Controller
         return response()->json(['approved' => true, 'entry' => $entry->fresh()]);
     }
 
+    /**
+     * Fan one approved idea out into platform-native variants.
+     *
+     * Each variant is a fresh policy decision with its own approval — approving
+     * a post for one platform is not approval to publish it everywhere.
+     */
+    public function apiFanOutCalendarEntry(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'platforms'   => 'required|array|min:1|max:5',
+            'platforms.*' => 'required|string|in:tiktok,instagram,facebook,twitter,linkedin',
+        ]);
+
+        $entry = ContentCalendar::findOrFail($id);
+
+        if (! in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
+            return response()->json(['error' => 'Only an approved idea can be fanned out.'], 422);
+        }
+
+        $result = app(\App\Services\Creative\CreativeSupplyChain::class)
+            ->fanOut($entry, $validated['platforms']);
+
+        return response()->json($result, 201);
+    }
+
     public function apiRejectCalendarEntry(Request $request, string $id): JsonResponse
     {
         $entry = ContentCalendar::findOrFail($id);

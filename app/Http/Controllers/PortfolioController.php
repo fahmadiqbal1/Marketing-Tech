@@ -38,7 +38,10 @@ class PortfolioController extends Controller
 {
     private const CACHE_TTL = 60;
 
-    public function __construct(private readonly ClientReadinessService $readiness) {}
+    public function __construct(
+        private readonly ClientReadinessService $readiness,
+        private readonly \App\Outcomes\ExpectedValueRanker $ev,
+    ) {}
 
     public function index()
     {
@@ -223,32 +226,39 @@ class PortfolioController extends Controller
             }
 
             if ($row['pending_approvals'] > 0) {
+                // What is actually at stake behind an approval queue: the value
+                // of the work that cannot ship while it waits.
                 $out[] = $this->flag($row, 'info',
-                    "{$row['pending_approvals']} item(s) waiting on you.", 50);
+                    "{$row['pending_approvals']} item(s) waiting on you.", 50,
+                    $this->ev->valueAtStake($b, 'pending_approvals', $row['pending_approvals']));
             }
 
             // A live client producing nothing is a silent failure — it looks
             // healthy on every individual metric.
             if ($row['published_7d'] === 0 && $row['scheduled_24h'] === 0 && $row['pending_approvals'] === 0) {
                 $out[] = $this->flag($row, 'warning',
-                    'Nothing published this week and nothing queued — this client has gone quiet.', 75);
+                    'Nothing published this week and nothing queued — this client has gone quiet.', 75,
+                    // Opportunity cost of a silent week, at this client's normal cadence.
+                    $this->ev->valueAtStake($b, 'quiet_client', 3));
             }
         }
 
-        usort($out, fn ($a, $b) => $b['priority'] <=> $a['priority']);
-
-        return array_slice($out, 0, 25);
+        // Risk first, then expected value where it is measured, then severity.
+        return array_slice($this->ev->rank($out), 0, 25);
     }
 
-    private function flag(array $row, string $severity, string $reason, int $priority): array
+    private function flag(array $row, string $severity, string $reason, int $priority, ?array $stake = null): array
     {
         return [
-            'client_id' => $row['id'],
-            'client'    => $row['name'],
-            'severity'  => $severity,
-            'reason'    => $reason,
-            'priority'  => $priority,
-            'url'       => "/admin/tenants/{$row['id']}",
+            'client_id'   => $row['id'],
+            'client'      => $row['name'],
+            'severity'    => $severity,
+            'reason'      => $reason,
+            'priority'    => $priority,
+            'url'         => "/admin/tenants/{$row['id']}",
+            'value_usd'   => $stake['value_usd'] ?? null,
+            'value_basis' => $stake['basis'] ?? 'severity',
+            'value_note'  => $stake['explanation'] ?? null,
         ];
     }
 
