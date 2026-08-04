@@ -181,8 +181,10 @@ class AdminController extends Controller
         ];
 
         $readiness = app(\App\Governance\ClientReadinessService::class)->assess($business, fresh: true);
+        $promotion = app(\App\Governance\AutonomyPromoter::class)->assess($business);
 
         return view('admin.tenant', [
+            'promotion'  => $promotion,
             'business'   => $business,
             'snapshot'   => $this->gate->snapshot($business),
             'plans'      => Plan::active()->get(),
@@ -231,6 +233,18 @@ class AdminController extends Controller
             ['from' => $previous->value, 'to' => $requested->value, 'ceiling' => $ceiling->value],
         );
 
+        app(\App\Governance\DecisionJournal::class)->recordAutonomyChange(
+            business:     $business,
+            from:         $previous,
+            to:           $requested,
+            decidedBy:    \App\Models\DecisionRecord::BY_OPERATOR,
+            decidedByRef: $request->user()?->email,
+            rationale:    $requested->isAtMost($ceiling)
+                ? 'Operator decision.'
+                : "Operator decision; policy will cap it at {$ceiling->label()} until readiness allows.",
+            evidence:     ['readiness_ceiling' => $ceiling->value],
+        );
+
         if (! $requested->isAtMost($ceiling)) {
             return back()->with('status',
                 "Saved {$requested->label()}, but this client is not ready for it yet — "
@@ -239,6 +253,37 @@ class AdminController extends Controller
         }
 
         return back()->with('status', "{$business->name} is now set to {$requested->label()}.");
+    }
+
+    /**
+     * Apply an earned-autonomy promotion.
+     *
+     * Deliberately operator-driven: AutonomyPromoter recommends, a person
+     * decides. Reducing autonomy is safe enough to automate (DriftDetector
+     * does); raising it means publishing to a client's audience unattended,
+     * which the agency owner should choose on purpose.
+     */
+    public function promoteAutonomy(Request $request, Business $business)
+    {
+        $result = app(\App\Governance\AutonomyPromoter::class)
+            ->promote($business, $request->user()?->email ?? 'operator');
+
+        if (! $result['promoted']) {
+            return back()->with('error', 'Not eligible yet: ' . $result['reason']);
+        }
+
+        $this->audit(
+            'admin.tenant.autonomy_promoted',
+            "Autonomy for {$business->name} promoted on observed reliability",
+            $business,
+            $result,
+        );
+
+        return back()->with('status', sprintf(
+            '%s promoted to %s on observed reliability.',
+            $business->name,
+            \App\Governance\AutonomyLevel::from($result['to'])->label(),
+        ));
     }
 
     public function suspend(Request $request, Business $business)

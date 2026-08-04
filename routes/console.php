@@ -48,6 +48,10 @@ Schedule::job(new CheckAllSocialAccountHealth, 'low')->hourly();
 // makes expiry real — an unsupported pattern simply stops being renewed.
 Schedule::job(new \App\Jobs\DistilLearnedPatterns, 'low')->dailyAt('04:45');
 
+// Governance: close the decision journal's loop — attach what actually happened
+// to decisions made a week ago, and state the lesson (queue: low).
+Schedule::job(new \App\Jobs\SettleDecisionOutcomes, 'low')->dailyAt('05:00');
+
 // Governance: quality-drift sweep. Only clients on Guarded Auto are checked —
 // anyone on Approval Required already has a human in the loop. One-way: this
 // only ever REDUCES autonomy; restoring it is an operator decision.

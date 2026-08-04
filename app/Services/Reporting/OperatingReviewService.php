@@ -32,6 +32,7 @@ class OperatingReviewService
     public function __construct(
         private readonly ClientReadinessService $readiness,
         private readonly \App\Outcomes\OutcomeLedger $ledger,
+        private readonly \App\Outcomes\IncrementalityAssessor $incrementality,
     ) {}
 
     /** The week that just ended (Mon–Sun) as of $asOf. */
@@ -197,6 +198,11 @@ class OperatingReviewService
             // CAC and ROAS — with attribution coverage and explicit caveats, so
             // the report never presents a number it cannot support.
             'outcomes' => $this->ledger->rollup($business, $from, $to),
+
+            // Correlation vs causation. Usually returns insufficient_evidence,
+            // which is the honest answer at this data volume and is precisely
+            // why it is reported rather than left to inference.
+            'incrementality' => $this->incrementality->beforeAfter($business, $from, $to),
         ];
     }
 
@@ -301,6 +307,15 @@ class OperatingReviewService
                 'action'   => 'Check the path from click to enquiry.',
                 'why'      => "{$outcomes['clicks']} click(s) produced no recorded leads — the traffic is arriving but not converting, or the enquiry source is not being captured.",
                 'severity' => 'warning',
+            ];
+        }
+
+        // Say plainly when a result cannot be claimed as caused by the work.
+        if (($d['incrementality']['verdict'] ?? null) === \App\Outcomes\IncrementalityAssessor::VERDICT_LIFT) {
+            $out[] = [
+                'action'   => 'Do more of what ran this period.',
+                'why'      => $d['incrementality']['statement'],
+                'severity' => 'info',
             ];
         }
 

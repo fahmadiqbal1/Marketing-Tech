@@ -1803,6 +1803,13 @@ class DashboardController extends Controller
         $entry = ContentCalendar::findOrFail($id);
         $entry->update(['moderation_status' => 'approved', 'status' => 'scheduled']);
 
+        app(\App\Governance\DecisionJournal::class)->recordApproval(
+            entry:         $entry,
+            decision:      'Approved for scheduling.',
+            operatorEmail: auth()->user()?->email ?? 'operator',
+            via:           'dashboard',
+        );
+
         return response()->json(['approved' => true, 'entry' => $entry->fresh()]);
     }
 
@@ -1814,6 +1821,15 @@ class DashboardController extends Controller
             'moderation_notes'  => $request->get('reason'),
             'status'            => 'draft',
         ]);
+
+        // A rejection is a decision too, and the more informative one: it is the
+        // clearest signal the platform gets that output quality slipped.
+        app(\App\Governance\DecisionJournal::class)->recordApproval(
+            entry:         $entry,
+            decision:      'Rejected: ' . ($request->get('reason') ?: 'no reason given'),
+            operatorEmail: auth()->user()?->email ?? 'operator',
+            via:           'dashboard',
+        );
 
         return response()->json(['rejected' => true, 'entry' => $entry->fresh()]);
     }

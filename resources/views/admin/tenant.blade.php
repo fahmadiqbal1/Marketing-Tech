@@ -93,6 +93,38 @@
                         Clear the blocking checks below to lift it.
                     </p>
                 @endif
+
+                {{-- Earned autonomy. Recommended, never applied silently: raising
+                     autonomy means publishing unattended, which is the operator's
+                     call. Lowering it is automatic (see DriftDetector). --}}
+                @if ($promotion['to'])
+                    @if ($promotion['eligible'])
+                        <div class="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+                            <p class="text-xs text-emerald-200">
+                                This client has earned <strong>{{ \App\Governance\AutonomyLevel::from($promotion['to'])->label() }}</strong>
+                                on observed reliability over the last three weeks.
+                            </p>
+                            <form method="POST" action="{{ route('admin.autonomy.promote', $business->id) }}" class="mt-2">@csrf
+                                <button class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg px-3 py-1.5 transition">
+                                    Promote to {{ \App\Governance\AutonomyLevel::from($promotion['to'])->label() }}
+                                </button>
+                            </form>
+                        </div>
+                    @else
+                        <div class="mt-3 rounded-lg border border-slate-700 bg-slate-800/40 px-3 py-2">
+                            <p class="text-[11px] text-slate-400 font-medium mb-1">
+                                Not yet earned {{ \App\Governance\AutonomyLevel::from($promotion['to'])->label() }}:
+                            </p>
+                            <ul class="space-y-0.5">
+                                @foreach ($promotion['checks'] as $check)
+                                    <li class="text-[11px] {{ $check['ok'] ? 'text-slate-500' : 'text-amber-300' }}">
+                                        {{ $check['ok'] ? '✓' : '•' }} {{ $check['label'] }} — {{ $check['detail'] }}
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
+                @endif
             </div>
 
             <div class="w-full sm:w-64">

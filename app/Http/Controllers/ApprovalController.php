@@ -222,6 +222,15 @@ class ApprovalController extends Controller
                 ]);
             });
 
+            // Journal the decision — goal, evidence, options, who decided.
+            // The result is attached later once the ledger knows what happened.
+            app(\App\Governance\DecisionJournal::class)->recordApproval(
+                entry:         $entry,
+                decision:      'Approved for scheduling.',
+                operatorEmail: auth()->user()?->email ?? 'operator',
+                via:           'approval_centre_bulk',
+            );
+
             $approved[] = $entry->id;
         }
 

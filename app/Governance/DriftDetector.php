@@ -219,6 +219,16 @@ class DriftDetector
         $reasons = collect($signals)->where('drifted', true)->pluck('detail')->implode(' ');
         $context = collect($signals)->where('signal', 'run_manifest_change')->pluck('detail')->implode(' ');
 
+        app(DecisionJournal::class)->recordAutonomyChange(
+            business:     $business,
+            from:         $current,
+            to:           $target,
+            decidedBy:    \App\Models\DecisionRecord::BY_SYSTEM,
+            decidedByRef: self::class,
+            rationale:    trim($reasons . ' ' . $context),
+            evidence:     ['signals' => $signals],
+        );
+
         SystemEvent::emit(
             type:       'governance.autonomy_downgraded',
             message:    "Autonomy for {$business->name} automatically reduced to {$target->label()}: {$reasons} {$context}",
