@@ -26,14 +26,50 @@ class OutcomeController extends Controller
 {
     public function __construct(private readonly OutcomeLedger $ledger) {}
 
-    public function index()
+    public function index(Request $request)
     {
-        return view('outcomes');
+        // The primary operator account is a superadmin with no home business —
+        // Outcomes is a single-client P&L view, so it needs to know WHICH
+        // client before it can show anything. Give it a picker rather than the
+        // page erroring out from under it.
+        $businesses = $this->pickerOptions($request);
+
+        return view('outcomes', ['clientPickerOptions' => $businesses]);
     }
 
+    /**
+     * Resolve the client this request is about.
+     *
+     * A tenant user's own business always wins. A superadmin with no home
+     * business (the normal shape of the primary operator account) has no
+     * implicit client — one must be chosen explicitly via `business_id`, never
+     * inferred, so a report never silently shows the wrong client's numbers.
+     */
     private function business(Request $request): ?Business
     {
-        return $request->user()?->business;
+        $user = $request->user();
+
+        if ($user?->business) {
+            return $user->business;
+        }
+
+        if ($user?->isSuperAdmin() && $request->filled('business_id')) {
+            return Business::find($request->input('business_id'));
+        }
+
+        return null;
+    }
+
+    /** Businesses a superadmin without a home business can pick from. Empty for everyone else. */
+    private function pickerOptions(Request $request): \Illuminate\Support\Collection
+    {
+        $user = $request->user();
+
+        if ($user?->isSuperAdmin() && ! $user->business) {
+            return Business::orderBy('name')->get(['id', 'name']);
+        }
+
+        return collect();
     }
 
     // ── Read ──────────────────────────────────────────────────────
@@ -43,6 +79,19 @@ class OutcomeController extends Controller
         $business = $this->business($request);
 
         if (! $business) {
+            $user = $request->user();
+
+            // Not an error — "no client chosen yet" for an operator who covers
+            // several clients. A real tenant user with no business at all is a
+            // genuine problem (BusinessScope should have prevented this login),
+            // so that case still 422s.
+            if ($user?->isSuperAdmin()) {
+                return response()->json([
+                    'needs_selection' => true,
+                    'businesses'      => $this->pickerOptions($request)->values(),
+                ]);
+            }
+
             return response()->json(['error' => 'No client context.'], 422);
         }
 
@@ -55,6 +104,7 @@ class OutcomeController extends Controller
         $from = isset($validated['from']) ? Carbon::parse($validated['from'])->startOfDay() : $to->copy()->subDays(29)->startOfDay();
 
         return response()->json([
+            'business'  => ['id' => $business->id, 'name' => $business->name],
             'summary'   => $this->ledger->rollup($business, $from, $to),
             'campaigns' => $this->ledger->byCampaign($business, $from, $to),
         ]);

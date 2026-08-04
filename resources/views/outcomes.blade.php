@@ -3,10 +3,34 @@
 @section('subtitle', 'What the marketing actually produced — leads, conversions, revenue and what it cost')
 
 @section('content')
-<div x-data="outcomesApp()" x-init="init()" x-cloak class="space-y-5">
+<div x-data="outcomesApp(@js($clientPickerOptions))" x-init="init()" x-cloak class="space-y-5">
 
     <div x-show="error" class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200" x-text="error"></div>
     <div x-show="notice" class="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200" x-text="notice"></div>
+
+    {{-- ── Client picker: operator accounts have no home business, so Outcomes
+         (a single-client P&L view) cannot show anything until one is chosen.
+         Only rendered when the server actually sent options — i.e. superadmin
+         with no business of their own. ── --}}
+    <div x-show="clients.length" class="flex items-center gap-2">
+        <label class="text-xs text-slate-500 uppercase tracking-wide">Client</label>
+        <select x-ref="clientSelect" x-model="businessId" @change="onClientChange()"
+                class="bg-slate-800 border border-slate-700 rounded-lg text-sm text-white px-3 py-1.5 min-w-[220px]">
+            <option value="">Select a client…</option>
+            <template x-for="c in clients" :key="c.id">
+                <option :value="c.id" x-text="c.name"></option>
+            </template>
+        </select>
+    </div>
+
+    {{-- Picked no client yet: an informative empty state, not an error. --}}
+    <div x-show="needsSelection && !businessId"
+         class="rounded-xl border border-slate-700/50 bg-slate-900/60 px-4 py-6 text-center">
+        <p class="text-sm text-slate-300 font-medium">Pick a client above to see its outcomes.</p>
+        <p class="text-xs text-slate-500 mt-1">This is a per-client view — your account is not attached to a single business.</p>
+    </div>
+
+    <div x-show="!needsSelection || businessId" class="space-y-5">
 
     {{-- ── Business outcome first, activity second ─────────────────── --}}
     <div>
@@ -127,17 +151,54 @@
             </table>
         </div>
     </section>
+
+    </div> {{-- /content wrapper gated on having a client --}}
 </div>
 
 <script>
-function outcomesApp() {
+function outcomesApp(clientPickerOptions) {
     return {
         data: {},
         error: '',
         notice: '',
+        clients: clientPickerOptions || [],
+        needsSelection: false,
+        businessId: localStorage.getItem('outcomes_business_id') || '',
         form: { stage: 'conversion', quantity: 1, value_usd: null, campaign_id: '' },
 
-        init() { this.load(); },
+        init() {
+            // Restore a saved client selection, but only if it is still one of
+            // the options the server actually offered — a business deleted or
+            // reassigned since the last visit must not silently query a stale id.
+            if (this.businessId && this.clients.length && !this.clients.some(c => c.id === this.businessId)) {
+                this.businessId = '';
+            }
+            this.load();
+
+            // x-model on a <select> can run before its x-for-rendered <option>s
+            // exist in the DOM: the browser finds no matching option, silently
+            // resets the visible selection to index 0, and — because Alpine
+            // skips writing a JS value back to itself — this.businessId stays
+            // "correct" while the dropdown shows the wrong client. Force the
+            // DOM element to the right value once Alpine has painted the options.
+            if (this.businessId) {
+                this.$nextTick(() => {
+                    if (this.$refs.clientSelect) this.$refs.clientSelect.value = this.businessId;
+                });
+            }
+        },
+
+        onClientChange() {
+            localStorage.setItem('outcomes_business_id', this.businessId);
+            this.load();
+        },
+
+        /** Append the selected client, when this account needs one, to a URL. */
+        withClient(url) {
+            if (!this.businessId) return url;
+            const sep = url.includes('?') ? '&' : '?';
+            return url + sep + 'business_id=' + encodeURIComponent(this.businessId);
+        },
 
         m() { return this.data.summary?.metrics ?? {}; },
 
@@ -167,9 +228,16 @@ function outcomesApp() {
         async load() {
             this.error = '';
             try {
-                const res = await fetch('/dashboard/api/outcomes', { headers: { 'Accept': 'application/json' } });
+                const res = await fetch(this.withClient('/dashboard/api/outcomes'), { headers: { 'Accept': 'application/json' } });
                 if (!res.ok) throw new Error('Request failed (' + res.status + ')');
                 this.data = await res.json();
+
+                // The server says "pick a client" — not the same as an error,
+                // so it gets its own state rather than the red banner.
+                this.needsSelection = !!this.data.needs_selection;
+                if (this.needsSelection && this.data.businesses) {
+                    this.clients = this.data.businesses;
+                }
             } catch (e) {
                 this.error = 'Could not load outcomes: ' + e.message;
             }
@@ -181,6 +249,7 @@ function outcomesApp() {
                 const body = { stage: this.form.stage, quantity: this.form.quantity || 1 };
                 if (this.form.value_usd) body.value_usd = this.form.value_usd;
                 if (this.form.campaign_id) body.campaign_id = this.form.campaign_id;
+                if (this.businessId) body.business_id = this.businessId;
 
                 const res = await fetch('/dashboard/api/outcomes', {
                     method: 'POST',
