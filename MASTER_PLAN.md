@@ -91,7 +91,8 @@ prompt caching, per-client brand voice injected into every content prompt, conte
 - **Approvals-first web queue**: a dedicated `/dashboard/approvals` page (today: overview bell +
   Social calendar + Telegram cards cover it).
 - **DashboardController extraction** into SocialController / ContentCalendarController /
-  KnowledgeController (mechanical, do with GitNexus rename/impact when touching those areas).
+  KnowledgeController (mechanical; see readiness register G7-5 — sequenced after Gates 1-3 of
+  the 2026-08-19 gate plan, once tenant isolation and orchestration correctness are locked in).
 - **Telegram in-chat business switch** (B2 from PHASE2): bots are per-tenant by design; an
   operator-level bot would need a chat→business map. Revisit if one-bot-for-all is wanted.
 - **Client-facing weekly report** (PDF/link) per business — agency deliverable.

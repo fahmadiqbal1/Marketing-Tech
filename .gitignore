@@ -48,3 +48,7 @@ i.status
 # Written by deploy.sh on the server (read by CI verify job)
 /public/version.txt
 .gstack/
+
+# Graphify's local index/cache — rebuilt on demand, not committed (same
+# treatment as the removed .gitnexus/ before it).
+graphify-out/
