@@ -125,6 +125,33 @@ class WorkflowLifecycleTest extends TestCase
         Queue::assertPushed(RunAgentJob::class, 1);
     }
 
+    public function test_losing_the_claim_race_does_not_double_dispatch(): void
+    {
+        Queue::fake();
+
+        $workflow = $this->makeWorkflow();
+        $task     = $this->makeTask($workflow); // status: pending in the DB and in-memory
+
+        // Simulate a second worker's ProcessWorkflowJob having already
+        // claimed this exact row between when THIS worker's query loaded it
+        // as 'pending' and when it reaches execute() — the race
+        // handleTaskExecution()'s query-then-execute loop makes possible
+        // when two sibling tasks complete within the same second. $task's
+        // in-memory copy is deliberately left stale at 'pending' to model
+        // exactly that: this worker doesn't know it lost.
+        WorkflowTask::where('id', $task->id)->update(['status' => 'running', 'started_at' => now()]);
+
+        $handled = app(WorkflowTaskRunner::class)->execute($task, $workflow);
+
+        // Before the atomic-claim fix, this unconditionally forceFill()'d
+        // status=running and dispatched a second RunAgentJob for the same
+        // task — doubling AI spend, or for a non-idempotent tool, a genuine
+        // duplicate side effect. The conditional claim now affects 0 rows
+        // (already 'running'), so this worker backs off instead.
+        $this->assertTrue($handled);
+        Queue::assertNotPushed(RunAgentJob::class);
+    }
+
     public function test_completing_a_task_requeues_the_state_machine(): void
     {
         Queue::fake();
