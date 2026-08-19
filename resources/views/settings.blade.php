@@ -568,6 +568,31 @@
             </button>
         </div>
 
+        {{-- Step 2: link your chat via pairing code (recommended over pasting a chat ID) --}}
+        <div x-show="status.has_token" class="bg-slate-900/60 rounded-lg p-3 mb-3">
+            <p class="text-xs text-slate-400 mb-2">
+                2. Easiest way to link your chat: generate a code here, then message your bot on Telegram:
+                <code class="bg-slate-900 px-1 rounded">/pair YOUR-CODE</code>. No need to look up a numeric chat ID.
+            </p>
+            <div class="flex items-center gap-3 flex-wrap">
+                <button @click="generatePairingCode()" :disabled="busy.pair"
+                        class="px-3 py-2 border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
+                    <span x-show="busy.pair" class="inline-block animate-spin text-sm">↻</span>
+                    <span x-text="pairingCode ? 'Generate new code' : 'Generate pairing code'"></span>
+                </button>
+                <template x-if="pairingCode">
+                    <div class="text-xs">
+                        <span class="text-slate-400">Send to your bot:</span>
+                        <code class="bg-slate-900 px-2 py-1 rounded text-emerald-400 font-mono ml-1">/pair <span x-text="pairingCode"></span></code>
+                        <span class="text-slate-500 ml-2" x-text="'expires in ' + pairingMinutesLeft() + ' min'"></span>
+                    </div>
+                </template>
+                <template x-if="!pairingCode && status.pairing_code_expires_at">
+                    <span class="text-xs text-amber-400" x-text="'A code is already active (expires in ' + pairingMinutesLeft() + ' min) — check your dashboard session or generate a new one.'"></span>
+                </template>
+            </div>
+        </div>
+
         {{-- Webhook URL — read-only, copy-to-clipboard --}}
         <div x-show="status.expected_webhook_url" class="bg-slate-900/60 rounded-lg p-3 mb-3">
             <div class="flex items-center justify-between mb-1">
@@ -1046,16 +1071,21 @@ function telegramBotPanel() {
         form: { bot_token: '' },
         allowedChatIdsRaw: '',
         showToken: false,
-        busy: { save: false, register: false, test: false, disconnect: false },
+        busy: { save: false, register: false, test: false, disconnect: false, pair: false },
         message: '',
         messageOk: false,
         copied: false,
+        pairingCode: null,
+        pairingCodeExpiresAt: null,
 
         async load() {
             this.loading = true;
             try {
                 this.status = await apiGet('/dashboard/api/telegram-bot');
                 this.allowedChatIdsRaw = (this.status.allowed_chat_ids || []).join(', ');
+                if (this.status.pairing_code_expires_at) {
+                    this.pairingCodeExpiresAt = this.status.pairing_code_expires_at;
+                }
             } catch (e) {
                 this._setMessage(false, 'Could not load bot status: ' + e.message);
             }
@@ -1134,11 +1164,32 @@ function telegramBotPanel() {
                 }
                 this._setMessage(true, 'Bot disconnected.');
                 this.allowedChatIdsRaw = '';
+                this.pairingCode = null;
+                this.pairingCodeExpiresAt = null;
                 await this.load();
             } catch (e) {
                 this._setMessage(false, e.message);
             }
             this.busy.disconnect = false;
+        },
+
+        async generatePairingCode() {
+            this.busy.pair = true;
+            try {
+                const r = await apiPost('/dashboard/api/telegram-bot/pairing-code');
+                this.pairingCode = r.code;
+                this.pairingCodeExpiresAt = r.expires_at;
+                this._setMessage(true, 'Pairing code generated — send it to your bot within 10 minutes.');
+            } catch (e) {
+                this._setMessage(false, e.message);
+            }
+            this.busy.pair = false;
+        },
+
+        pairingMinutesLeft() {
+            if (!this.pairingCodeExpiresAt) return 0;
+            const ms = new Date(this.pairingCodeExpiresAt).getTime() - Date.now();
+            return Math.max(0, Math.ceil(ms / 60000));
         },
 
         copyWebhookUrl() {

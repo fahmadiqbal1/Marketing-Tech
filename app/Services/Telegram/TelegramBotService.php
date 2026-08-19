@@ -121,9 +121,18 @@ class TelegramBotService
         $userId = $message['from']['id'];
         $text   = $message['text'] ?? '';
 
+        // /pair is the ONLY message an unauthorised chat may ever send — it's
+        // how a chat becomes authorised in the first place (see
+        // handlePairingAttempt()). Every other message from an unauthorised
+        // chat still hits the allowlist gate below exactly as before.
+        if (preg_match('/^\/pair(?:@\w+)?\b/i', trim($text))) {
+            $this->handlePairingAttempt($chatId, trim($text));
+            return;
+        }
+
         // Enforce allowlist
         if (! $this->isAuthorised($chatId)) {
-            $this->sendMessage($chatId, '⛔ Access denied. This chat is not authorised.');
+            $this->sendMessage($chatId, '⛔ Access denied. This chat is not authorised. If you\'re the owner, generate a pairing code from your dashboard (Settings → Telegram Bot) and send: /pair YOUR-CODE');
             Log::warning('Unauthorised Telegram access attempt', ['chat_id' => $chatId, 'user_id' => $userId]);
             return;
         }
@@ -1506,40 +1515,136 @@ SYS;
      *
      * Also fixes a real fail-open: empty($this->allowedUsers) used to mean
      * "no allowlist configured yet, so let anyone through" — permanently,
-     * for as long as the owner never touched that dashboard field. Now: the
-     * first chat that ever messages a tenant-bound bot with no allowlist
-     * configured is bootstrapped as the sole allowed chat (this is a
-     * single-operator product — there is one legitimate first sender, not
-     * an open door), and everyone after that is checked against it. The
-     * unbound/global singleton (no business context) has nowhere to persist
-     * a bootstrap to, so it now denies rather than allowing everyone.
+     * for as long as the owner never touched that dashboard field. An
+     * interim fix (2026-08-19) bootstrapped the first sender as the sole
+     * allowed chat — better than open, but still a race: whoever messages
+     * a leaked or guessed bot token first wins. Replaced (same day, Gate 1
+     * G1-4) with the pairing-code flow: an empty allowlist now fails
+     * closed, and the ONLY way in is generating a code from the
+     * authenticated dashboard and sending /pair CODE (see
+     * handlePairingAttempt()), which handleUpdate() lets through before
+     * this gate runs.
      */
     private function isAuthorised(int $chatId): bool
     {
-        if (! empty($this->allowedUsers)) {
-            return in_array($chatId, $this->allowedUsers, true);
+        return in_array($chatId, $this->allowedUsers, true);
+    }
+
+    /**
+     * Charset excludes 0/O/1/I/L — a non-technical owner reads this off a
+     * screen and types it on a phone keyboard; ambiguous characters are a
+     * real support-ticket generator, not a theoretical concern.
+     */
+    private const PAIRING_CODE_CHARSET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    private const PAIRING_CODE_LENGTH  = 8;
+    private const PAIRING_CODE_TTL_MIN = 10;
+    private const PAIRING_MAX_ATTEMPTS = 5;
+
+    /**
+     * Generate a fresh pairing code for a business, stored in settings
+     * (same place telegram_allowed_chat_ids already lives — no new table for
+     * one ephemeral value). Called from the dashboard (authenticated); wipes
+     * any prior unconsumed code and resets the attempt counter.
+     */
+    public static function generatePairingCode(\App\Models\Business $business): array
+    {
+        $code = '';
+        for ($i = 0; $i < self::PAIRING_CODE_LENGTH; $i++) {
+            $code .= self::PAIRING_CODE_CHARSET[random_int(0, strlen(self::PAIRING_CODE_CHARSET) - 1)];
         }
 
+        $expiresAt = now()->addMinutes(self::PAIRING_CODE_TTL_MIN);
+
+        $settings = $business->settings ?? [];
+        $settings['telegram_pairing_code']            = $code;
+        $settings['telegram_pairing_code_expires_at']  = $expiresAt->toIso8601String();
+        $business->update(['settings' => $settings]);
+
+        Cache::forget(self::pairingAttemptsKey($business->id));
+
+        return ['code' => $code, 'expires_at' => $expiresAt];
+    }
+
+    private static function pairingAttemptsKey(string $businessId): string
+    {
+        return "telegram_pair_attempts:{$businessId}";
+    }
+
+    /**
+     * Handle a `/pair CODE` message from ANY chat, authorised or not — this
+     * is the one message type handleUpdate() lets through before the
+     * allowlist gate. Every branch below either denies (no state change) or
+     * grants exactly the sending chat, never more.
+     */
+    private function handlePairingAttempt(int $chatId, string $text): void
+    {
+        $parts = preg_split('/\s+/', $text, 2);
+        $code  = isset($parts[1]) ? strtoupper(trim($parts[1])) : '';
+
         if (! $this->businessId) {
-            return false;
+            $this->sendMessage($chatId, '⛔ This bot is not linked to a business — contact your operator.');
+            return;
         }
 
         $business = \App\Models\Business::find($this->businessId);
         if (! $business) {
-            return false;
+            return;
         }
 
-        $settings = $business->settings ?? [];
-        $settings['telegram_allowed_chat_ids'] = [$chatId];
+        if ($code === '') {
+            $this->sendMessage($chatId, "To link this chat, generate a pairing code from your dashboard (Settings → Telegram Bot), then send:\n/pair YOUR-CODE");
+            return;
+        }
+
+        $attemptsKey = self::pairingAttemptsKey($this->businessId);
+        $attempts    = (int) Cache::get($attemptsKey, 0);
+
+        if ($attempts >= self::PAIRING_MAX_ATTEMPTS) {
+            $this->sendMessage($chatId, '⛔ Too many incorrect attempts. Generate a new pairing code from your dashboard.');
+            return;
+        }
+
+        $settings   = $business->settings ?? [];
+        $storedCode = $settings['telegram_pairing_code']           ?? null;
+        $expiresAt  = $settings['telegram_pairing_code_expires_at'] ?? null;
+
+        if (! $storedCode || ! $expiresAt || now()->greaterThan(\Carbon\Carbon::parse($expiresAt))) {
+            $this->sendMessage($chatId, '⛔ No active pairing code. Generate a new one from your dashboard.');
+            return;
+        }
+
+        if (! hash_equals($storedCode, $code)) {
+            Cache::put($attemptsKey, $attempts + 1, now()->addMinutes(self::PAIRING_CODE_TTL_MIN));
+            Log::warning('Telegram pairing attempt with incorrect code', [
+                'business_id' => $this->businessId,
+                'chat_id'     => $chatId,
+                'attempt'     => $attempts + 1,
+            ]);
+            $this->sendMessage($chatId, '⛔ Incorrect pairing code.');
+            return;
+        }
+
+        // Success — grant this chat, consume the code (single-use).
+        $allowed = (array) ($settings['telegram_allowed_chat_ids'] ?? []);
+        if (! in_array($chatId, $allowed, true)) {
+            $allowed[] = $chatId;
+        }
+        $settings['telegram_allowed_chat_ids'] = $allowed;
+        unset($settings['telegram_pairing_code'], $settings['telegram_pairing_code_expires_at']);
         $business->update(['settings' => $settings]);
-        $this->allowedUsers = [$chatId];
+        $this->allowedUsers = $allowed;
 
-        Log::info('TelegramBotService: bootstrapped telegram_allowed_chat_ids to first sender', [
-            'business_id' => $this->businessId,
-            'chat_id'     => $chatId,
-        ]);
+        Cache::forget($attemptsKey);
 
-        return true;
+        \App\Models\SystemEvent::emit(
+            type:       'telegram.chat_paired',
+            message:    "A new Telegram chat was linked to {$business->name} via pairing code.",
+            severity:   'info',
+            source:     'telegram',
+            businessId: $this->businessId,
+        );
+
+        $this->sendMessage($chatId, "✅ This chat is now linked to *{$business->name}*. You're all set!");
     }
 
     public function apiCall(string $method, array $payload): array

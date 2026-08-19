@@ -330,6 +330,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post  ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardSave']);
             Route::post  ('/telegram-bot/register-webhook',    [\App\Http\Controllers\TelegramController::class, 'dashboardRegister']);
             Route::post  ('/telegram-bot/test',                [\App\Http\Controllers\TelegramController::class, 'dashboardTest']);
+            Route::post  ('/telegram-bot/pairing-code',        [\App\Http\Controllers\TelegramController::class, 'dashboardGeneratePairingCode']);
             Route::delete('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardDisconnect']);
             Route::post('/platform',                            [DashboardController::class,      'savePlatform']);
             Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);

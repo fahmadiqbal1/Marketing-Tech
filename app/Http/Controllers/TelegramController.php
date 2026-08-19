@@ -105,6 +105,13 @@ class TelegramController extends Controller
             'expected_webhook_url' => $expectedWebhookUrl,
             'bot_username'         => $business->settings['telegram_bot_username'] ?? null,
             'allowed_chat_ids'     => $business->settings['telegram_allowed_chat_ids'] ?? [],
+            // Expiry only, never the code itself — that's returned once, from
+            // dashboardGeneratePairingCode()'s own response.
+            'pairing_code_expires_at' => (
+                isset($business->settings['telegram_pairing_code'])
+                && isset($business->settings['telegram_pairing_code_expires_at'])
+                && now()->lessThan(\Carbon\Carbon::parse($business->settings['telegram_pairing_code_expires_at']))
+            ) ? $business->settings['telegram_pairing_code_expires_at'] : null,
             'webhook_registered'   => false,
             'webhook_current_url'  => null,
             'webhook_last_error'   => null,
@@ -309,10 +316,45 @@ class TelegramController extends Controller
         $this->credentials->forget('TELEGRAM_WEBHOOK_SECRET', $business->id);
 
         $settings = $business->settings ?? [];
-        unset($settings['telegram_bot_username'], $settings['telegram_bot_id']);
+        // Also clear the allowlist + any pending pairing code — a disconnected
+        // bot that gets reconnected later (new token, maybe a different bot)
+        // must not silently inherit chat IDs authorised for the old one.
+        unset(
+            $settings['telegram_bot_username'],
+            $settings['telegram_bot_id'],
+            $settings['telegram_allowed_chat_ids'],
+            $settings['telegram_pairing_code'],
+            $settings['telegram_pairing_code_expires_at'],
+        );
         $business->settings = $settings;
         $business->save();
 
         return response()->json(['ok' => true]);
+    }
+
+    /**
+     * Generate a fresh Telegram pairing code (Gate 1, G1-4) — the owner sends
+     * `/pair CODE` to their bot to link a chat, replacing the old
+     * bootstrap-to-first-sender fallback. Requires the bot token to already
+     * be saved (no point pairing a chat to a bot that isn't configured yet).
+     */
+    public function dashboardGeneratePairingCode(): JsonResponse
+    {
+        $business = Auth::user()->business;
+        if (! $business) {
+            return response()->json(['error' => 'No business on user'], 422);
+        }
+
+        $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
+        if (empty($token)) {
+            return response()->json(['error' => 'Save a bot token first.'], 422);
+        }
+
+        $pairing = TelegramBotService::generatePairingCode($business);
+
+        return response()->json([
+            'code'       => $pairing['code'],
+            'expires_at' => $pairing['expires_at']->toIso8601String(),
+        ]);
     }
 }
