@@ -70,5 +70,8 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Static checks
+        run: php deploy/check-no-level-key.php
+
       - name: Run test suite
         run: vendor/bin/phpunit --colors=never

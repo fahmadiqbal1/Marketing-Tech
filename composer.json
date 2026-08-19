@@ -39,6 +39,11 @@
         ],
         "post-create-project-cmd": [
             "@php artisan key:generate --ansi"
+        ],
+        "test:preflight": "bash deploy/test-preflight.sh",
+        "test": [
+            "@test:preflight",
+            "DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit"
         ]
     },
     "extra": {

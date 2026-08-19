@@ -34,7 +34,8 @@
 
                DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit
 
-             (one-off setup: createdb marketing_tech_test + CREATE EXTENSION vector). -->
+             First time (or if that fails): bash deploy/test-preflight.sh provisions
+             the test database + extensions + a throwaway Redis container. -->
         <env name="APP_ENV"              value="testing"/>
         <env name="APP_KEY"              value="base64:U29tZVZlcnlTZWNyZXRLZXlGb3JUZXN0aW5nT25seSE="/>
         <env name="APP_DEBUG"            value="true"/>
