@@ -79,6 +79,20 @@ class TelegramBotService
     }
 
     /**
+     * The currently bound Business, resolved by primary key — not by scanning
+     * every business's telegram_allowed_chat_ids again. By the time any code
+     * inside this class runs, tenant identity was already established once,
+     * at the webhook boundary (forBusiness()); re-deriving it via a full-table
+     * chat-id scan downstream was exactly the redundant-resolution pattern
+     * ADR-0001 (tenant execution envelope) calls out — carry identity, don't
+     * re-resolve it.
+     */
+    public function getBusiness(): ?\App\Models\Business
+    {
+        return $this->businessId ? \App\Models\Business::find($this->businessId) : null;
+    }
+
+    /**
      * Whether this service currently has a usable bot token.
      */
     public function hasToken(): bool
@@ -223,7 +237,7 @@ class TelegramBotService
             return false;
         }
 
-        $business = $this->resolveBusinessForChat($chatId);
+        $business = $this->getBusiness();
         if (! $business) {
             return false;
         }
@@ -235,12 +249,6 @@ class TelegramBotService
         $n = min(count($urls), 5);
         $this->sendMessage($chatId, "🔎 Got {$n} link(s) — reading and learning from them now. I'll report what I find shortly.");
         return true;
-    }
-
-    /** Resolve which business a chat belongs to via allowed_chat_ids. */
-    private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
-    {
-        return \App\Models\Business::forTelegramChat($chatId);
     }
 
     /**
@@ -321,6 +329,11 @@ class TelegramBotService
      */
     private function handleFileUpload(array $message, int $chatId, int $userId): void
     {
+        if (! $this->businessId) {
+            $this->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+            return;
+        }
+
         $this->sendTypingIndicator($chatId);
 
         // Pick the file: document, video, or largest photo variant
@@ -445,6 +458,10 @@ class TelegramBotService
 
                 if ($this->isHiringIntent($instruction)) {
                     $this->dispatchHiringRequest($chatId, $instruction);
+                    return;
+                }
+                if (! $this->businessId) {
+                    $this->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
                     return;
                 }
                 $this->orchestrator->dispatchFromTelegram(

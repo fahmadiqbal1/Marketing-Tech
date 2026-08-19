@@ -29,34 +29,37 @@ class AgentOrchestrator
 
     /**
      * Dispatch a task to a specific agent type.
+     *
+     * $businessId is required, not optional — a tenant-less job is exactly
+     * the bug class the 2026-08-03 tenant-spine hardening, and the
+     * 2026-08-19 Gate 1 (tenant execution envelope) work, both exist to
+     * close. Every real call site resolves it from already-bound identity
+     * (the tenant established once at the webhook boundary — see
+     * TelegramBotService::getBusiness()) and refuses to call dispatch() at
+     * all when it's missing, rather than passing null through.
+     *
+     * @throws \InvalidArgumentException if $businessId is empty.
      */
     public function dispatch(
         string $agentType,
         string $instruction,
         int    $chatId,
         int    $userId,
-        ?string $businessId = null,
+        string $businessId,
     ): AgentJob {
+        if (empty($businessId)) {
+            throw new \InvalidArgumentException(
+                'AgentOrchestrator::dispatch() requires a non-empty businessId — dispatching a '
+                . 'client-facing agent job with no tenant is the exact bug class Gate 1 (tenant '
+                . 'execution envelope) exists to close. Resolve the business before calling dispatch(), '
+                . 'and handle "no business found" as a distinct user-facing case, not a null passthrough.'
+            );
+        }
+
         $agentClass = $this->agentMap[$agentType] ?? null;
 
         if (! $agentClass) {
             throw new \InvalidArgumentException("Unknown agent type: {$agentType}");
-        }
-
-        // $businessId stays optional (not required) because several existing
-        // unit tests call dispatch() without one and this codebase's local
-        // test environment isn't currently runnable to verify a signature
-        // change is safe (see the remediation plan's Phase 6). Every real
-        // production call site now passes it (fixed 2026-08-19 — see
-        // CommandHandler::dispatchToAgent/handleAgent/confirmAndRun). This
-        // loud warning is the guardrail against silently regressing that in
-        // a future change: a tenant-less job is exactly the bug class the
-        // 2026-08-03 tenant-spine hardening was meant to close everywhere.
-        if (! $businessId && ! app()->runningUnitTests()) {
-            Log::warning('AgentOrchestrator::dispatch() called without a businessId outside tests', [
-                'agent_type' => $agentType,
-                'chat_id'    => $chatId,
-            ]);
         }
 
         $job = AgentJob::create([
@@ -87,13 +90,15 @@ class AgentOrchestrator
 
     /**
      * Dispatch from a free-form Telegram message — auto-route to best agent.
+     *
+     * @throws \InvalidArgumentException if $businessId is empty (see dispatch()).
      */
     public function dispatchFromTelegram(
         string $instruction,
         int    $chatId,
         int    $userId,
         ?int   $messageId,
-        ?string $businessId = null,
+        string $businessId,
     ): AgentJob {
         $agentType = $this->classifyInstruction($instruction);
 
@@ -235,6 +240,8 @@ class AgentOrchestrator
 
     /**
      * Handle file upload from Telegram — route to media agent.
+     *
+     * @throws \InvalidArgumentException if $businessId is empty (see dispatch()).
      */
     public function handleFileUpload(
         int    $chatId,
@@ -243,7 +250,7 @@ class AgentOrchestrator
         string $fileName,
         string $mimeType,
         ?string $caption,
-        ?string $businessId = null,
+        string $businessId,
     ): AgentJob {
         $instruction = $caption
             ? "Process uploaded file: {$fileName} (MIME: {$mimeType}). Instruction: {$caption}"

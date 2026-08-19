@@ -93,7 +93,7 @@ MSG
         // AgentJob's BusinessScope is a deliberate no-op here (webhook context
         // has no authenticated session) — an unscoped query returns every
         // tenant's jobs, not just the chat's own business.
-        $businessId = $this->resolveBusinessForChat($chatId)?->id;
+        $businessId = $this->bot()->getBusinessId();
 
         $pendingCount  = AgentJob::where('business_id', $businessId)->where('status', 'pending')->count();
         $runningCount  = AgentJob::where('business_id', $businessId)->where('status', 'running')->count();
@@ -126,7 +126,7 @@ MSG
 
     private function handleJobs(int $chatId): void
     {
-        $jobs = AgentJob::where('business_id', $this->resolveBusinessForChat($chatId)?->id)
+        $jobs = AgentJob::where('business_id', $this->bot()->getBusinessId())
             ->whereIn('status', ['pending', 'running'])
             ->orderBy('created_at', 'desc')
             ->limit(10)
@@ -280,12 +280,18 @@ MSG
             return;
         }
 
+        $businessId = $this->bot()->getBusinessId();
+        if (! $businessId) {
+            $this->bot()->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+            return;
+        }
+
         $this->orchestrator->dispatchFromTelegram(
             instruction: $args,
             chatId:      $chatId,
             userId:      $userId,
             messageId:   null,
-            businessId:  $this->resolveBusinessForChat($chatId)?->id,
+            businessId:  $businessId,
         );
     }
 
@@ -309,7 +315,7 @@ MSG
 
         // Unscoped lookup above (BusinessScope no-ops here) — without this,
         // any authorised chat could cancel any OTHER business's job by id.
-        $businessId = $this->resolveBusinessForChat($chatId)?->id;
+        $businessId = $this->bot()->getBusinessId();
         if ($job->business_id !== null && $job->business_id !== $businessId) {
             $this->bot()->sendMessage($chatId, "❌ Job `{$jobId}` not found.");
             return;
@@ -326,12 +332,18 @@ MSG
 
     public function confirmAndRun(string $payload, int $chatId, int $userId): void
     {
+        $businessId = $this->bot()->getBusinessId();
+        if (! $businessId) {
+            $this->bot()->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+            return;
+        }
+
         $this->orchestrator->dispatchFromTelegram(
             instruction: base64_decode($payload),
             chatId:      $chatId,
             userId:      $userId,
             messageId:   null,
-            businessId:  $this->resolveBusinessForChat($chatId)?->id,
+            businessId:  $businessId,
         );
     }
 
@@ -348,7 +360,7 @@ MSG
 
     private function handleLogs(int $chatId): void
     {
-        $recentErrors = AgentJob::where('business_id', $this->resolveBusinessForChat($chatId)?->id)
+        $recentErrors = AgentJob::where('business_id', $this->bot()->getBusinessId())
             ->where('status', 'failed')
             ->orderBy('updated_at', 'desc')
             ->limit(5)
@@ -370,21 +382,29 @@ MSG
 
     private function dispatchToAgent(string $agentType, string $instruction, int $chatId, int $userId): void
     {
+        // These six slash commands (/campaign /content /media /hire /growth
+        // /knowledge) are the most-used entry points in the whole bot and
+        // used to never pass businessId at all — every job they created had
+        // business_id null, exactly the tenant-spine gap the 2026-08-03
+        // hardening work was meant to close everywhere. Now uses the
+        // already-bound tenant identity (getBusinessId(), no re-resolution)
+        // and refuses outright — rather than silently dispatching tenant-
+        // less — if that identity is somehow missing.
+        $businessId = $this->bot()->getBusinessId();
+        if (! $businessId) {
+            $this->bot()->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+            return;
+        }
+
         $this->bot()->sendTypingIndicator($chatId);
         $this->bot()->sendMessage($chatId, "⚡ Dispatching to {$agentType} agent...");
 
-        // These six slash commands (/campaign /content /media /hire /growth
-        // /knowledge) are the most-used entry points in the whole bot and
-        // never passed businessId — every job they created had business_id
-        // null, exactly the tenant-spine gap the 2026-08-03 hardening work
-        // was meant to close everywhere. TelegramBotService::handleFreeText()
-        // already resolves and passes it correctly; this matches that.
         $this->orchestrator->dispatch(
             agentType:   $agentType,
             instruction: $instruction,
             chatId:      $chatId,
             userId:      $userId,
-            businessId:  $this->resolveBusinessForChat($chatId)?->id,
+            businessId:  $businessId,
         );
     }
 
@@ -421,7 +441,7 @@ MSG
     // ── Business Awareness — /profile command ───────────────────────────
     private function handleProfile(int $chatId): void
     {
-        $business = $this->resolveBusinessForChat($chatId);
+        $business = $this->bot()->getBusiness();
         if (! $business) {
             $this->bot()->sendMessage($chatId, '⚠️ No business associated with this chat.');
             return;
@@ -483,11 +503,6 @@ MSG
         return '`[' . str_repeat('█', $filled) . str_repeat('░', 10 - $filled) . ']`';
     }
 
-    private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
-    {
-        return \App\Models\Business::forTelegramChat($chatId);
-    }
-
     /**
      * Detect if an incoming Telegram message is a reply to an open business
      * question and, if so, ingest it. Called from TelegramBotService before
@@ -498,7 +513,7 @@ MSG
      */
     public function tryIngestQuestionAnswer(array $message, int $chatId): bool
     {
-        $business = $this->resolveBusinessForChat($chatId);
+        $business = $this->bot()->getBusiness();
         if (! $business) return false;
 
         $replyTo  = $message['reply_to_message']['message_id'] ?? null;

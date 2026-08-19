@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Agents\AgentOrchestrator;
 use App\Jobs\RunAgentJob;
 use App\Models\AgentJob;
+use App\Models\Business;
 use App\Services\AI\OpenAIService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -19,6 +20,8 @@ use Tests\TestCase;
  *  - RunAgentJob is dispatched to the configured queue
  *  - Unknown agent type throws InvalidArgumentException
  *  - All six valid agent types are accepted
+ *  - An empty businessId throws InvalidArgumentException (Gate 1 — a
+ *    tenant-less client-facing job must never be silently created)
  *
  * dispatchFromTelegram() is NOT tested here because it calls OpenAI for
  * classification; those tests belong in a separate integration suite with
@@ -29,6 +32,7 @@ class AgentOrchestratorTest extends TestCase
     use RefreshDatabase;
 
     private AgentOrchestrator $orchestrator;
+    private string $businessId;
 
     protected function setUp(): void
     {
@@ -42,6 +46,7 @@ class AgentOrchestratorTest extends TestCase
         $openai = $this->createMock(OpenAIService::class);
 
         $this->orchestrator = new AgentOrchestrator($openai);
+        $this->businessId   = Business::factory()->create()->id;
     }
 
     // ─── dispatch() — happy paths ─────────────────────────────────────────────
@@ -56,6 +61,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Do something useful',
             chatId:      100,
             userId:      200,
+            businessId:  $this->businessId,
         );
 
         $this->assertInstanceOf(AgentJob::class, $job);
@@ -83,6 +89,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: $instruction,
             chatId:      42,
             userId:      99,
+            businessId:  $this->businessId,
         );
 
         $this->assertDatabaseHas('agent_jobs', [
@@ -91,6 +98,7 @@ class AgentOrchestratorTest extends TestCase
             'status'      => 'pending',
             'chat_id'     => 42,
             'user_id'     => 99,
+            'business_id' => $this->businessId,
         ]);
 
         // Instruction stored verbatim
@@ -104,6 +112,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Write a blog post',
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
         );
 
         $this->assertEquals('pending', $job->status);
@@ -118,6 +127,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: $longInstruction,
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
         );
 
         $this->assertLessThanOrEqual(83, mb_strlen($job->short_description));
@@ -140,6 +150,7 @@ class AgentOrchestratorTest extends TestCase
                 instruction: 'test',
                 chatId:      1,
                 userId:      1,
+                businessId:  $this->businessId,
             );
 
             $this->assertEquals(
@@ -159,6 +170,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Generate ad copy',
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
         );
 
         Queue::assertPushed(RunAgentJob::class);
@@ -166,8 +178,8 @@ class AgentOrchestratorTest extends TestCase
 
     public function test_dispatch_pushes_exactly_one_job_per_call(): void
     {
-        $this->orchestrator->dispatch('content', 'First task',  1, 1);
-        $this->orchestrator->dispatch('content', 'Second task', 1, 1);
+        $this->orchestrator->dispatch('content', 'First task',  1, 1, $this->businessId);
+        $this->orchestrator->dispatch('content', 'Second task', 1, 1, $this->businessId);
 
         Queue::assertPushed(RunAgentJob::class, 2);
     }
@@ -182,6 +194,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Write something',
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
         );
 
         $expectedQueue = config('agents.agents.content.queue', 'default');
@@ -201,6 +214,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Take over the world',
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
         );
     }
 
@@ -213,6 +227,25 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Do something',
             chatId:      1,
             userId:      1,
+            businessId:  $this->businessId,
+        );
+    }
+
+    public function test_dispatch_throws_for_empty_business_id(): void
+    {
+        // Gate 1 (tenant execution envelope): dispatch() must never silently
+        // create a tenant-less client-facing job — this used to be permitted
+        // (businessId was optional, defaulting to null) and was exactly how
+        // the six primary Telegram slash commands created ownerless AgentJobs
+        // before the 2026-08-19 fix.
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->orchestrator->dispatch(
+            agentType:   'content',
+            instruction: 'Do something',
+            chatId:      1,
+            userId:      1,
+            businessId:  '',
         );
     }
 
@@ -225,6 +258,7 @@ class AgentOrchestratorTest extends TestCase
             instruction: 'Analyse funnel',
             chatId:      7,
             userId:      7,
+            businessId:  $this->businessId,
         );
 
         $this->assertTrue(
