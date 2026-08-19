@@ -207,11 +207,18 @@ class ApprovalController extends Controller
                 continue;
             }
 
-            app(\App\Services\Content\CalendarApprovalService::class)->approve(
-                entry:         $entry,
-                operatorEmail: auth()->user()?->email ?? 'operator',
-                via:           'approval_centre_bulk',
-            );
+            try {
+                app(\App\Services\Content\CalendarApprovalService::class)->approve(
+                    entry:         $entry,
+                    operatorEmail: auth()->user()?->email ?? 'operator',
+                    via:           'approval_centre_bulk',
+                );
+            } catch (\DomainException $e) {
+                // Refuse, not crash — a bulk batch must not abort partway
+                // because one item raced with another action elsewhere.
+                $refused[] = ['id' => $entry->id, 'title' => $entry->title, 'reason' => $e->getMessage()];
+                continue;
+            }
 
             $approved[] = $entry->id;
         }

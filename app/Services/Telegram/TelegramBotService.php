@@ -983,9 +983,14 @@ SYS;
         $service       = app(\App\Services\Content\CalendarApprovalService::class);
         $operatorEmail = 'telegram:' . $chatId;
 
-        $entry = $intent === 'approve'
-            ? $service->approve($entry, $operatorEmail, 'telegram_freetext')
-            : $service->reject($entry, 'rejected via Telegram (free text)', $operatorEmail, 'telegram_freetext');
+        try {
+            $entry = $intent === 'approve'
+                ? $service->approve($entry, $operatorEmail, 'telegram_freetext')
+                : $service->reject($entry, 'rejected via Telegram (free text)', $operatorEmail, 'telegram_freetext');
+        } catch (\DomainException $e) {
+            $this->sendMessage($chatId, "⚠️ {$e->getMessage()}");
+            return;
+        }
 
         $verb = $intent === 'approve' ? '✅ Approved' : '🚫 Rejected';
         $when = $entry->scheduled_at?->format('D M j · H:i') ?? 'no schedule';
@@ -1143,9 +1148,14 @@ SYS;
 
         switch ($action) {
             case 'approve':
-                $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
-                    $entry, 'telegram:' . $chatId, 'telegram_button',
-                );
+                try {
+                    $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
+                        $entry, 'telegram:' . $chatId, 'telegram_button',
+                    );
+                } catch (\DomainException $e) {
+                    $this->editMessage($chatId, $messageId, "⚠️ {$e->getMessage()}");
+                    return;
+                }
                 $when = $entry->scheduled_at?->format('D M j · H:i T') ?? 'no schedule';
                 $this->editMessage(
                     $chatId, $messageId,
@@ -1154,9 +1164,14 @@ SYS;
                 return;
 
             case 'reject':
-                app(\App\Services\Content\CalendarApprovalService::class)->reject(
-                    $entry, 'rejected via Telegram (button)', 'telegram:' . $chatId, 'telegram_button',
-                );
+                try {
+                    app(\App\Services\Content\CalendarApprovalService::class)->reject(
+                        $entry, 'rejected via Telegram (button)', 'telegram:' . $chatId, 'telegram_button',
+                    );
+                } catch (\DomainException $e) {
+                    $this->editMessage($chatId, $messageId, "⚠️ {$e->getMessage()}");
+                    return;
+                }
                 $this->editMessage(
                     $chatId, $messageId,
                     "🚫 *Rejected* — `{$entry->platform}`\n_Will not be published._",

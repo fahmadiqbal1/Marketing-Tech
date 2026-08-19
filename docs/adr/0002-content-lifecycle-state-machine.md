@@ -1,7 +1,7 @@
 # ADR-0002: Content Lifecycle State Machine
 
-**Status:** Accepted (2026-08-19) — implementation in progress (Gate 2)
-**Related:** `App\Services\Content\CalendarApprovalService` (existing, partial); `App\Services\Social\SocialPublisher`; readiness register G2-1..G2-7
+**Status:** Accepted (2026-08-19) — implemented (2026-08-19, Gate 2). See "Implementation note" at the end for what was built as specified vs. adapted, and the one item deliberately deferred.
+**Related:** `App\Services\Content\CalendarApprovalService`; `App\Services\Social\SocialPublisher`; `App\Services\ComplianceFilterService`; `App\Models\ContentComplianceAssessment`; readiness register G2-1..G2-7
 
 ## Context
 
@@ -34,3 +34,14 @@ The 2026-08-19 fix introduced `CalendarApprovalService::approve()/reject()` as a
 - Optimistic versioning requires a schema change (`version` column) and touches every read-modify-write call site — sequenced carefully to avoid a flag day.
 - The compliance evidence trail requires new columns/a related table, not just a `metadata` blob — worth deciding now whether that's a `content_compliance_assessments` table (audit-friendly, queryable) versus a richer `metadata.compliance` shape (cheaper, less queryable). Recommendation: a real table, since the compliance history is exactly the kind of thing an operator or a regulator might need to query later.
 - Acceptance is behavioral, per the gate plan: publishing a draft/pending/rejected entry, a stale approval after an edit, duplicate approve/reject callbacks, `requires_approval` enforcement, a compliance-service outage, a high-severity explicit override, manual publish while auto-post is disabled, and duplicate publish requests — all as explicit tests, not just "the happy path works."
+
+## Implementation note (2026-08-19)
+
+Built via `CalendarApprovalService` as the single command surface (`approve()`, `reject()`, `applyInitialModeration()`, `invalidateApproval()`), matching decisions 1-6 and 8. Two deliberate adaptations from the literal spec, both noted at the point in the code where they're made:
+
+- **CAS via conditional UPDATE on `moderation_status`, not a `lock_version` column.** Decision 3 names a version column "or an equivalent compare-and-swap" — a conditional `UPDATE ... WHERE moderation_status IN (...)` checked for affected-row-count gives the identical guarantee (a stale writer's update silently affects zero rows and the caller gets a clear `\DomainException`) without a schema migration or requiring every read call site to thread a version number through. This matches the pattern already used for `WorkflowTaskRunner`'s task-claim race (Gate 1 era) — one CAS idiom across the codebase rather than two.
+- **`pending_review`/`approved` as separate named `status` values were not introduced.** The state diagram's `pending_review`/`approved` map onto the existing `(status, moderation_status)` *pair* — `(draft, pending)` and `(scheduled, approved)` respectively — rather than becoming new `status` enum values, since the two-column model was already load-bearing everywhere (`scopeScheduledNow()`, the dashboard UI, every dispatcher) and collapsing it into one column would have been a much larger, riskier migration than the actual bug (inconsistent *writes* to the pair) required. `publishing` **was** added as a real new `status` value, since it's a genuinely new transient state nothing previously represented.
+
+**A gap found beyond the ADR's own checklist while implementing this**: `SocialPublisher::publishEntry()` had *no* check anywhere that `moderation_status` was actually `approved`/`auto_approved` before publishing — it relied entirely on upstream callers (the scheduler's query, the dashboard's UI) never sending it an unapproved entry, which is a convention, not enforcement. Fixed with an explicit guard (`OUTCOME_NOT_APPROVED`) as the first check in `publishEntry()`, ahead of the auto-post-enabled/policy checks — the most direct realization of decision 4.
+
+**Deferred, not built**: RAGFlow-adjacent or cross-request idempotency for *duplicate publish requests* specifically (two independent `POST .../publish` calls arriving close together) relies entirely on `ExecutionReceipt`'s existing claim mechanism, which was already correct before this ADR — no new work was needed there, and it's covered by `PublishIdempotencyTest.php`, not `ContentLifecycleTest.php`.

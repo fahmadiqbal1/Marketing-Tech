@@ -46,6 +46,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
         AiCostTrackerService    $costs,
         MediaGenerationService  $media,
         BusinessProfileService  $profileSvc,
+        \App\Services\Content\CalendarApprovalService $calendarApproval,
     ): void {
         $entry = ContentCalendar::withoutGlobalScopes()->find($this->entryId);
         if (! $entry) {
@@ -192,7 +193,7 @@ SYS;
         $hashtags = $resp['hashtags']        ?? [];
 
         // Compliance evaluation
-        $complianceResult = $compliance->evaluate($refined, $business, $entry->platform);
+        $complianceResult = $compliance->evaluateAndRecord($refined, $business, $entry->platform, $entry);
 
         // Self-correction pass — a conservative editor reviews the draft against
         // brand voice, factual restraint, platform limits and the flagged issues,
@@ -201,7 +202,7 @@ SYS;
         // revision. This is the "no compromise on quality" gate before approval.
         try {
             [$refined, $complianceResult] = $this->selfCritique(
-                $ai, $compliance, $business, $entry->platform, $refined, $complianceResult, $directive, $costs
+                $ai, $compliance, $business, $entry->platform, $refined, $complianceResult, $directive, $costs, $entry
             );
         } catch (\Throwable $e) {
             Log::info('[EnrichCalendarEntry] self-critique skipped: ' . $e->getMessage());
@@ -310,28 +311,21 @@ SYS;
         // compliance pass flagged escalates and goes to a person.
         $complianceSeverity = $complianceResult['severity'] ?? 'none';
 
-        $policy = app(\App\Governance\AutonomyPolicy::class);
-        [$moderationStatus, $decision] = $policy->moderationStatusFor($entry->business, [
-            'text'             => $refined,
-            'platform'         => $entry->platform,
-            'compliance'       => $complianceSeverity,
-            'regulated_claim'  => in_array($complianceSeverity, ['high', 'critical'], true),
-            'new_creative'     => ! in_array($complianceSeverity, ['none', 'low'], true),
-        ]);
-
-        $entry->moderation_status = $moderationStatus;
-        $policy->stamp($entry, $decision);
-
-        // Approved-or-auto-approved must actually become schedulable, or the
-        // "auto" half of Guarded Auto never publishes anything — the status
-        // column was left at 'draft' here regardless of the moderation
-        // outcome, so even an auto-approved entry sat stranded forever.
-        // A pending outcome stays 'draft' until a human approves it through
-        // CalendarApprovalService, which performs the same transition.
-        if (in_array($moderationStatus, ['approved', 'auto_approved'], true)) {
-            $entry->status = 'scheduled';
-            $entry->scheduled_at ??= now();
-        }
+        // Indeterminate (regulated-domain LLM check unavailable) must never
+        // let a draft auto-approve — ADR-0002/G2-5. applyInitialModeration()
+        // also performs the approved/auto_approved -> status=scheduled
+        // transition that used to be duplicated inline here.
+        [$moderationStatus, $decision] = $calendarApproval->applyInitialModeration(
+            $entry,
+            [
+                'text'             => $refined,
+                'platform'         => $entry->platform,
+                'compliance'       => $complianceSeverity,
+                'regulated_claim'  => in_array($complianceSeverity, ['high', 'critical'], true),
+                'new_creative'     => ! in_array($complianceSeverity, ['none', 'low'], true),
+            ],
+            forcePending: (bool) ($complianceResult['indeterminate'] ?? false),
+        );
 
         $entry->save();
 
@@ -450,6 +444,7 @@ SYS;
         array                   $complianceResult,
         string                  $directive,
         AiCostTrackerService    $costs,
+        ?ContentCalendar        $entry = null,
     ): array {
         $selfCritiqueVerdict = $costs->canSpend($business, 0.03);
         $costs->notifyIfNeeded($business, $selfCritiqueVerdict, 'Self-critique pass');
@@ -510,7 +505,7 @@ SYS;
         $improved  = trim((string) ($resp['improved_caption'] ?? ''));
 
         if ($hasIssues && $improved !== '' && $improved !== trim($caption)) {
-            $newCompliance = $compliance->evaluate($improved, $business, $platform);
+            $newCompliance = $compliance->evaluateAndRecord($improved, $business, $platform, $entry);
             Log::info('[EnrichCalendarEntry] self-critique revised draft', [
                 'platform'        => $platform,
                 'before_severity' => $severity,

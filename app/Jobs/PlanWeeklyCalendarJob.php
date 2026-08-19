@@ -153,7 +153,14 @@ class PlanWeeklyCalendarJob implements ShouldQueue
                     'platform'             => $post['platform'],
                     'content_type'         => $post['content_type'] ?? 'post',
                     'draft_content'        => $caption,
-                    'status'               => 'scheduled',
+                    // 'draft', not 'scheduled' — moderation_status is
+                    // unconditionally 'pending' here (this job always wants a
+                    // human's eyes before a weekly-planned post fires), and
+                    // 'scheduled' is reserved for "moderation is settled and
+                    // this will actually publish" elsewhere in the state
+                    // machine (CalendarApprovalService::approve()). Approving
+                    // it via Telegram/dashboard performs the real transition.
+                    'status'               => 'draft',
                     'moderation_status'    => 'pending',  // DB enum: pending|approved|rejected|auto_approved
                     'scheduled_at'         => $when,
                     'hashtags'             => $post['hashtags'] ?? [],

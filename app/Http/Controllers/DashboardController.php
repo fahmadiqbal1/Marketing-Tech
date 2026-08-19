@@ -210,7 +210,6 @@ class DashboardController extends Controller
         // What the brief does drive is per-item risk: a campaign committing a
         // budget or making a proof claim must not auto-approve its drafts just
         // because the individual posts read calmly.
-        $policy  = app(\App\Governance\AutonomyPolicy::class);
         $context = $brief->policyContext();
 
         $created = 0;
@@ -232,20 +231,13 @@ class DashboardController extends Controller
             ]);
 
             // Per-item decision so the approval queue can state the reason.
-            [$moderationStatus, $itemDecision] = $policy->moderationStatusFor($campaign->business, $context + [
-                'text' => $deliverable['draft'],
-            ]);
-            $entry->moderation_status = $moderationStatus;
-            $policy->stamp($entry, $itemDecision);
-
-            // Approved/auto-approved must actually become schedulable — status
-            // was left at 'draft' regardless of the moderation outcome, which
-            // stranded auto-approved items (invisible to the approval queue
-            // AND never picked up by the scheduler).
-            if (in_array($moderationStatus, ['approved', 'auto_approved'], true)) {
-                $entry->status       = 'scheduled';
-                $entry->scheduled_at ??= now();
-            }
+            // applyInitialModeration() is the one place that decides whether
+            // approved/auto_approved also becomes schedulable — see
+            // CalendarApprovalService.
+            app(\App\Services\Content\CalendarApprovalService::class)->applyInitialModeration(
+                $entry,
+                $context + ['text' => $deliverable['draft']],
+            );
 
             $entry->save();
 
@@ -1777,11 +1769,14 @@ class DashboardController extends Controller
     public function apiUpdateCalendarEntry(Request $request, string $id): JsonResponse
     {
         $entry     = ContentCalendar::findOrFail($id);
+        // status/moderation_status are deliberately NOT accepted here (ADR-0002,
+        // G2-1) — generic edit can no longer set publication state directly.
+        // Approve/reject/publish are separate, named commands
+        // (CalendarApprovalService, SocialPublisher) that own their own
+        // transitions and guard the current state before changing it.
         $validated = $request->validate([
             'title'                => 'sometimes|string|max:255',
             'draft_content'        => 'nullable|string',
-            'status'               => 'sometimes|in:draft,scheduled,pending_approval,published,failed',
-            'moderation_status'    => 'sometimes|in:pending,approved,rejected,auto_approved',
             'scheduled_at'         => 'nullable|date',
             'hashtags'             => 'nullable|array',
             'metadata'             => 'nullable|array',
@@ -1811,6 +1806,19 @@ class DashboardController extends Controller
                     'error' => "Another {$entry->platform} post is already scheduled within 15 minutes of this time.",
                 ], 422);
             }
+        }
+
+        // Editing content invalidates a prior approval (ADR-0002, G2-3) —
+        // approving text and then silently swapping it before it ships is a
+        // policy violation, not a convenience. Only a real content change
+        // triggers this, not e.g. a metadata/hashtags-only edit.
+        $contentChanged = array_key_exists('draft_content', $validated)
+            && $validated['draft_content'] !== $entry->draft_content;
+
+        if ($contentChanged && in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
+            app(\App\Services\Content\CalendarApprovalService::class)
+                ->invalidateApproval($entry, 'draft_content edited after approval');
+            $entry->refresh();
         }
 
         $entry->update($validated);
@@ -1846,11 +1854,15 @@ class DashboardController extends Controller
     {
         $entry = ContentCalendar::findOrFail($id);
 
-        $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
-            entry:         $entry,
-            operatorEmail: auth()->user()?->email ?? 'operator',
-            via:           'dashboard',
-        );
+        try {
+            $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
+                entry:         $entry,
+                operatorEmail: auth()->user()?->email ?? 'operator',
+                via:           'dashboard',
+            );
+        } catch (\DomainException $e) {
+            return response()->json(['error' => $e->getMessage()], 409);
+        }
 
         return response()->json(['approved' => true, 'entry' => $entry]);
     }
@@ -1886,12 +1898,16 @@ class DashboardController extends Controller
 
         // A rejection is a decision too, and the more informative one: it is the
         // clearest signal the platform gets that output quality slipped.
-        $entry = app(\App\Services\Content\CalendarApprovalService::class)->reject(
-            entry:         $entry,
-            reason:        $request->get('reason'),
-            operatorEmail: auth()->user()?->email ?? 'operator',
-            via:           'dashboard',
-        );
+        try {
+            $entry = app(\App\Services\Content\CalendarApprovalService::class)->reject(
+                entry:         $entry,
+                reason:        $request->get('reason'),
+                operatorEmail: auth()->user()?->email ?? 'operator',
+                via:           'dashboard',
+            );
+        } catch (\DomainException $e) {
+            return response()->json(['error' => $e->getMessage()], 409);
+        }
 
         return response()->json(['rejected' => true, 'entry' => $entry]);
     }
@@ -1914,7 +1930,10 @@ class DashboardController extends Controller
             return response()->json(['error' => 'Already published'], 422);
         }
 
-        $publication = app(\App\Services\Social\SocialPublisher::class)->publishEntry($entry);
+        // manual: true — an operator clicking this button must be able to
+        // publish a fully-approved item even while SOCIAL_AUTO_POST_ENABLED
+        // is off (that flag governs the scheduler's unattended behavior).
+        $publication = app(\App\Services\Social\SocialPublisher::class)->publishEntry($entry, manual: true);
         $outcome     = $publication['outcome'];
 
         $succeeded = in_array($outcome, [

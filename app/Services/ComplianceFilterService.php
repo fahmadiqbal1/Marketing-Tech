@@ -58,16 +58,25 @@ class ComplianceFilterService
         ],
     ];
 
+    /**
+     * Bump whenever DOMAINS' regex/LLM-instruction content changes meaningfully —
+     * stamped onto every stored assessment (ADR-0002/G2-4) so a later review can
+     * tell whether a "passed" result was judged against the current rules or a
+     * since-changed rule pack.
+     */
+    private const RULE_PACK_VERSION = 1;
+
     public function __construct(private readonly AnthropicService $anthropic) {}
 
     /**
      * Evaluate one piece of content. Returns an array:
      *   [
-     *     'passed'    => bool,
-     *     'severity'  => 'none' | 'low' | 'medium' | 'high',
-     *     'issues'    => [['severity' => ..., 'rule' => ..., 'matched' => ...], ...],
-     *     'domain'    => string,
-     *     'used_llm'  => bool,
+     *     'passed'        => bool,
+     *     'severity'      => 'none' | 'low' | 'medium' | 'high',
+     *     'issues'        => [['severity' => ..., 'rule' => ..., 'matched' => ...], ...],
+     *     'domain'        => string,
+     *     'used_llm'      => bool,
+     *     'indeterminate' => bool,
      *   ]
      */
     public function evaluate(string $content, ?Business $business, string $platform = 'general'): array
@@ -90,7 +99,10 @@ class ComplianceFilterService
         }
 
         // ── Layer 2: LLM nuance check (optional, only for short content) ─
-        $usedLlm = false;
+        $usedLlm      = false;
+        $indeterminate = false;
+        $isRegulated   = $domain !== 'general';
+
         if (mb_strlen($content) <= 2000) {
             try {
                 // Bind tenant before LLM check so queue jobs use the right API key.
@@ -103,9 +115,21 @@ class ComplianceFilterService
                 }
                 $usedLlm = true;
             } catch (\Throwable $e) {
-                Log::warning('[ComplianceFilter] LLM check failed; falling back to regex-only', [
-                    'error' => $e->getMessage(),
+                Log::warning('[ComplianceFilter] LLM check failed', [
+                    'error'      => $e->getMessage(),
+                    'domain'     => $domain,
+                    'regulated'  => $isRegulated,
                 ]);
+                // A regulated domain (healthcare_pk etc.) declared its own
+                // rule pack because regex alone is known insufficient for it —
+                // the LLM layer exists specifically to catch what those
+                // patterns can't. Degrading to "regex passed, so it's fine"
+                // on an outage would silently treat "we couldn't check" as
+                // "we checked and it's clean". 'general' has no regulatory
+                // stakes riding on the LLM layer, so it can safely degrade.
+                if ($isRegulated) {
+                    $indeterminate = true;
+                }
             }
         }
 
@@ -118,12 +142,51 @@ class ComplianceFilterService
         }
 
         return [
-            'passed'   => $topSev !== 'high',
-            'severity' => $topSev,
-            'issues'   => $issues,
-            'domain'   => $domain,
-            'used_llm' => $usedLlm,
+            // Indeterminate blocks the same way a hard 'high' fail does —
+            // "we don't know" must never read as "it's fine".
+            'passed'        => $topSev !== 'high' && ! $indeterminate,
+            'severity'      => $topSev,
+            'issues'        => $issues,
+            'domain'        => $domain,
+            'used_llm'      => $usedLlm,
+            'indeterminate' => $indeterminate,
         ];
+    }
+
+    /**
+     * Same as evaluate(), but also stamps the result into
+     * content_compliance_assessments (ADR-0002/G2-4): content hash, rule-pack
+     * version, and the full result — a queryable evidence trail rather than
+     * just a severity string buried in metadata.compliance. Best-effort: a
+     * write failure here must never block the content pipeline that's
+     * already producing a real evaluate() result.
+     */
+    public function evaluateAndRecord(
+        string $content,
+        ?Business $business,
+        string $platform = 'general',
+        ?\App\Models\ContentCalendar $entry = null,
+    ): array {
+        $result = $this->evaluate($content, $business, $platform);
+
+        try {
+            \App\Models\ContentComplianceAssessment::create([
+                'business_id'         => $business?->id,
+                'content_calendar_id' => $entry?->id,
+                'content_hash'        => hash('sha256', $content),
+                'rule_pack_version'   => self::RULE_PACK_VERSION,
+                'domain'              => $result['domain'],
+                'severity'            => $result['severity'],
+                'passed'              => $result['passed'],
+                'indeterminate'       => $result['indeterminate'],
+                'used_llm'            => $result['used_llm'],
+                'issues'              => $result['issues'],
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('[ComplianceFilter] evidence-trail write failed (non-fatal)', ['error' => $e->getMessage()]);
+        }
+
+        return $result;
     }
 
     private function resolveDomain(?Business $business): string

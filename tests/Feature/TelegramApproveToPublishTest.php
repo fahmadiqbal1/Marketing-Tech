@@ -99,14 +99,17 @@ class TelegramApproveToPublishTest extends TestCase
 
     public function test_approving_a_planner_created_draft_makes_it_actually_publish(): void
     {
-        // Mirrors exactly what PlanWeeklyCalendarJob creates.
+        // Mirrors exactly what PlanWeeklyCalendarJob creates (status='draft'
+        // — moderation_status is unconditionally 'pending' here, and
+        // 'scheduled' is reserved for "moderation is settled", per
+        // ADR-0002/Gate 2; approve() is what performs that transition).
         $entry = ContentCalendar::create([
             'business_id'       => $this->business->id,
             'title'             => 'Weekly post',
             'platform'          => 'instagram',
             'content_type'      => 'post',
             'draft_content'     => 'Hello from the weekly planner',
-            'status'            => 'scheduled',
+            'status'            => 'draft',
             'moderation_status' => 'pending',
             'scheduled_at'      => now()->subMinute(), // due
         ]);

@@ -39,6 +39,7 @@ class SocialPublisher
     public const OUTCOME_NO_TENANT   = 'no_tenant';
     public const OUTCOME_DISABLED    = 'auto_post_disabled';
     public const OUTCOME_POLICY_BLOCKED = 'policy_blocked';
+    public const OUTCOME_NOT_APPROVED   = 'not_approved';
     public const OUTCOME_FAILED      = 'failed';
 
     public function __construct(
@@ -49,9 +50,17 @@ class SocialPublisher
     /**
      * Attempt to publish one calendar entry.
      *
+     * $manual distinguishes an operator's "Publish now" click from the
+     * scheduler's unattended dispatch (ADR-0002 point 8) — SOCIAL_AUTO_POST_ENABLED
+     * governs whether DispatchScheduledPosts may act *unattended*, not whether
+     * an operator can manually advance a fully-approved item they're looking
+     * at right now. Before this flag existed, the same check blocked both,
+     * so turning auto-post off for safety also silently broke the manual
+     * publish button.
+     *
      * @return array{outcome: string, reason?: string, retry_after?: int, result?: array, receipt_id?: string}
      */
-    public function publishEntry(ContentCalendar $entry): array
+    public function publishEntry(ContentCalendar $entry, bool $manual = false): array
     {
         if (empty($entry->business_id)) {
             return $this->refuse(
@@ -61,7 +70,25 @@ class SocialPublisher
             );
         }
 
-        if (! $this->social->autoPostEnabled()) {
+        // ADR-0002/G2-1: a valid, CURRENT approval must exist before anything
+        // reaches a platform — nothing upstream of this call was actually
+        // guaranteed to check that. DispatchScheduledPosts happens to only
+        // query already-approved rows (scopeScheduledNow()), and the
+        // dashboard happens to only show a Publish button on approved items,
+        // but neither of those UI/query-level conveniences is enforcement —
+        // this endpoint had no server-side check of its own until now.
+        // Deliberately NOT routed through refuse(): that marks the row
+        // status='failed', which is right for a genuinely broken row (no
+        // tenant) but wrong here — an unapproved draft isn't a failure, it's
+        // just not ready, and this guard should never fire in normal
+        // operation anyway (it's a backstop, not the primary gate).
+        if (! in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
+            $reason = "Cannot publish: moderation_status is '{$entry->moderation_status}', not approved.";
+            Log::warning('SocialPublisher refused an unapproved entry', ['entry_id' => $entry->id, 'reason' => $reason]);
+            return ['outcome' => self::OUTCOME_NOT_APPROVED, 'reason' => $reason];
+        }
+
+        if (! $manual && ! $this->social->autoPostEnabled()) {
             return ['outcome' => self::OUTCOME_DISABLED, 'reason' => 'auto-post disabled (SOCIAL_AUTO_POST_ENABLED=false)'];
         }
 
@@ -121,6 +148,13 @@ class SocialPublisher
         if ($receipt === null) {
             return $this->handleExistingClaim($entry, $existing);
         }
+
+        // We hold the ExecutionReceipt claim — the actual double-publish
+        // guard — so this is purely for visibility (ADR-0002's 'publishing'
+        // intermediate state): a crash mid-flight now leaves the row at a
+        // distinct, honest 'publishing' rather than a stale 'scheduled' that
+        // looks like nothing happened.
+        $entry->update(['status' => 'publishing']);
 
         try {
             $result = $this->social->publishWithRateLimit($account, $entry);

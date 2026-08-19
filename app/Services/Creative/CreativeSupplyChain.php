@@ -4,7 +4,6 @@ namespace App\Services\Creative;
 
 use App\Artifacts\ArtifactKind;
 use App\Artifacts\ArtifactWriter;
-use App\Governance\AutonomyPolicy;
 use App\Models\ContentCalendar;
 use App\Models\SystemEvent;
 use App\Workflows\ExecutionEnvelope;
@@ -49,8 +48,8 @@ class CreativeSupplyChain
     ];
 
     public function __construct(
-        private readonly AutonomyPolicy $policy,
         private readonly ArtifactWriter $artifacts,
+        private readonly \App\Services\Content\CalendarApprovalService $calendarApproval,
     ) {}
 
     /**
@@ -137,15 +136,6 @@ class CreativeSupplyChain
     {
         $contentType = $this->contentTypeFor($platform);
 
-        // A variant is a NEW policy decision. Inheriting the source's approval
-        // would mean one operator click silently authorised publishing to
-        // audiences they never saw.
-        [$moderationStatus, $decision] = $this->policy->moderationStatusFor($source->business, [
-            'text'         => $source->draft_content,
-            'platform'     => $platform,
-            'new_creative' => true,
-        ]);
-
         $variant = new ContentCalendar([
             'business_id'   => $source->business_id,
             'title'         => Str::limit($source->title . ' — ' . ucfirst($platform), 120, ''),
@@ -168,8 +158,16 @@ class CreativeSupplyChain
             ],
         ]);
 
-        $variant->moderation_status = $moderationStatus;
-        $this->policy->stamp($variant, $decision);
+        // A variant is a NEW policy decision. Inheriting the source's approval
+        // would mean one operator click silently authorised publishing to
+        // audiences they never saw. applyInitialModeration() is the one
+        // place that decides whether approved/auto_approved also becomes
+        // schedulable — see CalendarApprovalService.
+        $this->calendarApproval->applyInitialModeration($variant, [
+            'text'         => $source->draft_content,
+            'platform'     => $platform,
+            'new_creative' => true,
+        ]);
         $variant->save();
 
         // Lineage as a first-class artifact, parented to the idea it came from.
