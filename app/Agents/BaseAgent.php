@@ -828,11 +828,13 @@ abstract class BaseAgent
      */
     private function sectionLimits(): array
     {
+        // 'global' was allocated 12% of the budget here but no caller ever
+        // did addSection('global', ...) — a dead reservation that just sat
+        // unused rather than going to any real section.
         $budget = $this->contextBudgetChars - $this->contextReservedChars;
         return [
             'rag'      => (int) ($budget * 0.35),
             'patterns' => (int) ($budget * 0.20),
-            'global'   => (int) ($budget * 0.12),
             'campaign' => (int) ($budget * 0.20),
             'failures' => (int) ($budget * 0.13),
         ];
