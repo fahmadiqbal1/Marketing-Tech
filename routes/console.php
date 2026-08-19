@@ -107,6 +107,16 @@ Schedule::command('supervisor:tick')
         Log::error('supervisor:tick failed');
     });
 
+// Gate 3, G3-4 — Telegram outbox dispatcher: delivers/retries any Telegram
+// send that was recorded as intent but hasn't been confirmed sent yet.
+Schedule::command('telegram:dispatch-outbox')
+    ->everyMinute()
+    ->withoutOverlapping(5)
+    ->runInBackground()
+    ->onFailure(function () {
+        Log::error('telegram:dispatch-outbox failed');
+    });
+
 // Weekly content calendar planner — Sunday 04:00 UTC (= 09:00 Pakistan time).
 // Generates next 7 days of drafts per active business; each draft creates a
 // TG approval card via the SendCalendarApprovalCardJob saved-hook.

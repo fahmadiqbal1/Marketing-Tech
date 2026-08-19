@@ -1,6 +1,6 @@
 # ADR-0004: Workflow Delivery Semantics
 
-**Status:** Accepted (2026-08-19) — G3-1/G3-2/G3-3/G3-6 implemented (2026-08-19); G3-4 (transactional outbox) still open. See "Implementation note" at the end.
+**Status:** Accepted (2026-08-19) — fully implemented (2026-08-19). See "Implementation note" at the end for what was adapted vs. built to spec.
 **Related:** `App\Workflows\WorkflowTaskRunner`, `WorkflowStateMachine`; `App\Services\Supervisor\SupervisorService`; readiness register G3-1..G3-6
 
 ## Context
@@ -28,7 +28,7 @@ Separately: the Cache-based dead-letter queue was found to be completely non-fun
 
 ## Implementation note (2026-08-19)
 
-G3-1/G3-2/G3-3/G3-6 built; G3-4 (transactional outbox) deliberately deferred within this pass — see below.
+All six items built.
 
 **Deliberate adaptation — no `leased_until` column or in-loop heartbeat.** Decision 2 asks for `UPDATE ... WHERE status='pending' AND (leased_until IS NULL OR leased_until < now())` plus periodic heartbeats from long-running task handlers. Built instead: `started_at` + the existing `timeout_seconds` column already function as a lease (a task is "leased" until that window elapses), and `WorkflowStateMachine::reapTimedOutTasks()` already reclaims correctly on that basis. The actual gap wasn't the reclaim logic — it was that `reapTimedOutTasks()` only ran when `ProcessWorkflowJob` happened to be re-dispatched, which previously only happened when a *sibling* task completed. A workflow with a single hung task and nothing else in flight had no trigger short of the 30-minute whole-workflow sweep. `SupervisorService::nudgeInFlightWorkflows()` (new, runs every minute ahead of stuck-detection in `tick()`) closes that by re-dispatching `ProcessWorkflowJob` for every in-flight workflow — giving `reapTimedOutTasks()` a chance to run roughly every minute regardless of sibling activity. This gets to the same outcome (a single dead task is reclaimed within a bounded window, not the whole workflow restarted) without a schema change to every task type or requiring synchronous task handlers to learn to heartbeat mid-execution.
 
@@ -36,4 +36,4 @@ G3-1/G3-2/G3-3/G3-6 built; G3-4 (transactional outbox) deliberately deferred wit
 
 **Consequence of the adaptation, tracked honestly**: because there's no `leased_until` distinct from `started_at`+`timeout_seconds`, a task type that's expected to run *longer* than a reasonable global timeout has no way to extend its own lease mid-flight (the ADR's "heartbeat"). Today every real task type (`agent_run`, `skill_exec`, `media_process`) fits comfortably under the existing per-task `timeout_seconds` default (300s) with room to spare, so this hasn't bitten in practice — but a future task type with a genuinely long expected runtime would need the fuller model this ADR originally specified, not the adapted one.
 
-**G3-4 (transactional outbox) not built in this pass.** It's materially different work from G3-1/2/3/6 (new table, new dispatcher job, its own retry/backoff policy) rather than an extension of the CAS/reconciliation work above — tracked as the one open item in this gate, to be picked up next.
+**G3-4 (transactional outbox) — built, deliberately scoped to Telegram rather than a fully generic "any external side effect" outbox.** `ExecutionReceipt` already covers social-provider publishes (the ADR's own decision 5 excludes anything already covered by it), so the concrete remaining gap was specifically Telegram delivery — decision 7's own wording. `TelegramOutboxService` + `telegram_outbox` + `telegram:dispatch-outbox` (every minute) give it a real intent-then-deliver split with backoff (2/4/8/16 min, 5 attempts) and an alerting `SystemEvent` on exhaustion. Wired into the single highest-value call site — `SendCalendarApprovalCardJob`, since a silently-dropped approval card is the platform's core failure mode (the owner never even learns a draft exists to review) — as a fast-path-then-fallback: try an immediate send first (the common case succeeds with no added latency), enqueue to the outbox only on failure. `AiCostTrackerService::notifyIfNeeded()` and `SupervisorService`'s alert sweep remain direct-send-with-log-only; interactive command replies were deliberately left alone (a live webhook reply is self-healing when it fails — the owner sees nothing happened and retries — and outbox semantics would only add latency to a synchronous conversation, not fix a real gap).

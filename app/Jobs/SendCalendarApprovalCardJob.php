@@ -88,7 +88,23 @@ class SendCalendarApprovalCardJob implements ShouldQueue
         }
 
         foreach ($allowed as $chatId) {
-            $tenantBot->sendCalendarApprovalCard($entry, (int) $chatId);
+            // Fast path: try to deliver right now (the common case succeeds
+            // immediately, no reason to wait for the next outbox tick). On
+            // failure — this used to be silently discarded, the job never
+            // even looked at the return value — fall back to the durable
+            // outbox (Gate 3, G3-4) so a transient Telegram API failure
+            // doesn't mean the card just never arrives.
+            $result = $tenantBot->sendCalendarApprovalCard($entry, (int) $chatId);
+
+            if (! ($result['ok'] ?? false)) {
+                app(\App\Services\Telegram\TelegramOutboxService::class)->enqueue(
+                    businessId:     $business->id,
+                    chatId:         (int) $chatId,
+                    kind:           'approval_card',
+                    payload:        ['entry_id' => $entry->id],
+                    idempotencyKey: "approval_card:{$entry->id}:{$chatId}",
+                );
+            }
         }
     }
 }

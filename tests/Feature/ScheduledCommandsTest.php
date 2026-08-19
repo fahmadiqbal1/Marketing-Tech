@@ -47,6 +47,16 @@ class ScheduledCommandsTest extends TestCase
         );
     }
 
+    public function test_telegram_dispatch_outbox_is_actually_scheduled(): void
+    {
+        $names = $this->scheduledCommandNames();
+
+        $this->assertTrue(
+            collect($names)->contains(fn ($cmd) => str_contains($cmd, 'telegram:dispatch-outbox')),
+            'telegram:dispatch-outbox (Gate 3, G3-4) is not registered in the live Laravel schedule (routes/console.php).'
+        );
+    }
+
     public function test_dispatch_scheduled_posts_runs_every_minute(): void
     {
         $events = app(Schedule::class)->events();
