@@ -43,6 +43,22 @@ class AgentOrchestrator
             throw new \InvalidArgumentException("Unknown agent type: {$agentType}");
         }
 
+        // $businessId stays optional (not required) because several existing
+        // unit tests call dispatch() without one and this codebase's local
+        // test environment isn't currently runnable to verify a signature
+        // change is safe (see the remediation plan's Phase 6). Every real
+        // production call site now passes it (fixed 2026-08-19 — see
+        // CommandHandler::dispatchToAgent/handleAgent/confirmAndRun). This
+        // loud warning is the guardrail against silently regressing that in
+        // a future change: a tenant-less job is exactly the bug class the
+        // 2026-08-03 tenant-spine hardening was meant to close everywhere.
+        if (! $businessId && ! app()->runningUnitTests()) {
+            Log::warning('AgentOrchestrator::dispatch() called without a businessId outside tests', [
+                'agent_type' => $agentType,
+                'chat_id'    => $chatId,
+            ]);
+        }
+
         $job = AgentJob::create([
             'id'                => (string) Str::uuid(),
             'business_id'       => $businessId,

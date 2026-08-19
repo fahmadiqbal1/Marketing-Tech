@@ -1066,21 +1066,56 @@ abstract class BaseAgent
     {
         // Keep first N messages (initial context injections) + last pair in place.
         // Only compress middle history pairs.
-        $initialCount = 0;
-        foreach ($messages as $msg) {
-            if (isset($msg['role']) && in_array($msg['role'], ['user', 'assistant'])) {
-                // Count the initial context setup messages (before any tool calls)
+        //
+        // $initialCount used to be a COUNT of user/assistant-role messages,
+        // used directly as an array_slice/array_splice OFFSET. Once tool
+        // calls start appearing, the array also contains role='tool'
+        // messages (skipped by this count but still occupying array slots),
+        // so the count stops matching the true array position — the
+        // "preserved initial block" boundary landed at the wrong index and
+        // could fall strictly between an assistant tool-call message and
+        // the tool-result message answering it. Track the ACTUAL array
+        // index instead of the role-filtered count.
+        $initialCount  = 0;
+        $boundaryIndex = null;
+        foreach ($messages as $idx => $msg) {
+            if (isset($msg['role']) && in_array($msg['role'], ['user', 'assistant'], true)) {
                 $initialCount++;
             }
-            if ($initialCount >= 6) break; // stop after assumed initial block
+            if ($initialCount >= 6) {
+                $boundaryIndex = $idx + 1;
+                break;
+            }
         }
 
-        $compressible = array_slice($messages, $initialCount, -2); // preserve last pair
+        if ($boundaryIndex === null) {
+            return; // never reached 6 qualifying messages — nothing safe to compress yet
+        }
+
+        $compressible = array_slice($messages, $boundaryIndex, -2); // preserve last pair
         if (count($compressible) < 4) {
             return; // not enough history to compress
         }
 
         $pairsToCompress = array_slice($compressible, 0, 4);
+
+        // Belt-and-braces: even with the correct boundary, refuse to compress
+        // this cycle rather than risk splitting a tool call from its result —
+        // a message with role='tool', or an assistant message carrying
+        // tool_calls, must never end up on either edge of the compressed
+        // slice or immediately after it.
+        $touchesToolBoundary = fn (array $m): bool =>
+            ($m['role'] ?? null) === 'tool' || ! empty($m['tool_calls']) || ! empty($m['tool_call_id']);
+
+        $afterSlice = $messages[$boundaryIndex + 4] ?? null;
+        if ($touchesToolBoundary($pairsToCompress[0])
+            || $touchesToolBoundary(end($pairsToCompress))
+            || ($afterSlice && $touchesToolBoundary($afterSlice))
+        ) {
+            Log::debug('BaseAgent: skipping history compression — would split a tool call/result pair', ['trace_id' => $traceId]);
+            return;
+        }
+
         $summaryText = '';
         foreach ($pairsToCompress as $m) {
             $content = is_array($m['content'])
@@ -1099,7 +1134,7 @@ abstract class BaseAgent
             $ackMessage     = ['role' => 'assistant', 'content' => 'Understood — I have the prior context summary.'];
 
             // Replace the first 4 compressible messages with the summary pair
-            array_splice($messages, $initialCount, 4, [$summaryMessage, $ackMessage]);
+            array_splice($messages, $boundaryIndex, 4, [$summaryMessage, $ackMessage]);
 
             Log::debug('BaseAgent: history compressed', [
                 'trace_id'       => $traceId,

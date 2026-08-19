@@ -73,12 +73,31 @@ class WorkflowTaskRunner
      */
     public function execute(WorkflowTask $task, Workflow $workflow): bool
     {
-        // Stamp tenant identity from the workflow before anything runs.
-        $task->forceFill([
-            'business_id' => $task->business_id ?? $workflow->business_id,
-            'status'      => 'running',
-            'started_at'  => now(),
-        ])->save();
+        // Atomic claim: only proceed if the row is still 'pending'. Without
+        // this conditional, two near-simultaneous ProcessWorkflowJob runs
+        // (e.g. triggered by two sibling tasks' recordAsyncCompletion()
+        // within the same second) can both load the same pending task
+        // before either claims it, both pass canExecute(), and both
+        // dispatch a second agent run / skill exec / media job for the
+        // exact same task — doubling AI spend, or for a non-idempotent
+        // external action, a genuine duplicate side effect.
+        $claimed = WorkflowTask::where('id', $task->id)
+            ->where('status', 'pending')
+            ->update([
+                'business_id' => $task->business_id ?? $workflow->business_id,
+                'status'      => 'running',
+                'started_at'  => now(),
+            ]);
+
+        if ($claimed === 0) {
+            // Lost the claim race to another worker — it already owns this
+            // task. Nothing to do here; the state machine will see it as
+            // 'running' (or later 'completed') on its next pass.
+            Log::info('WorkflowTaskRunner: lost claim race for task', ['task_id' => $task->id]);
+            return true;
+        }
+
+        $task->refresh();
 
         try {
             if ($task->type === 'agent_run') {
