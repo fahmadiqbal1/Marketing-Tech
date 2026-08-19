@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Business;
+use App\Services\Telegram\TelegramBotService;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -166,6 +168,54 @@ class AiCostTrackerService
         if ($after > $cap)                       return 'capped';
         if ($after > ($cap * $warn / 100))       return 'warn';
         return 'ok';
+    }
+
+    /**
+     * Tell the owner about a 'warn'/'capped' canSpend() verdict on Telegram.
+     *
+     * canSpend()'s docblock always said "the calling op should skip
+     * gracefully and surface a TG warning instead of silently failing" — but
+     * 8 of its 9 real callers only did Log::warning()/Log::info() and
+     * returned. 'warn' was dead code everywhere (nothing branched on it),
+     * and for the owner — Telegram-only, no dashboard habit — a 'capped'
+     * job just stopped producing output with zero explanation: the weekly
+     * calendar simply stopped appearing, images/videos silently vanished
+     * from cards. Debounced to once per business per verdict per day so a
+     * capped month doesn't spam every subsequent job run.
+     */
+    public function notifyIfNeeded(?Business $business, string $verdict, string $context): void
+    {
+        if ($verdict === 'ok' || ! $business) {
+            return;
+        }
+
+        $debounceKey = "ai_cost_alert:{$business->id}:{$verdict}:" . now()->format('Y-m-d');
+        if (Cache::has($debounceKey)) {
+            return;
+        }
+
+        $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+        if (empty($allowed)) {
+            return;
+        }
+
+        Cache::put($debounceKey, true, now()->endOfDay());
+
+        $spent = round($this->currentMonthSpend($business->id), 2);
+        $cap   = round($this->monthlyCap($business), 2);
+
+        $message = $verdict === 'capped'
+            ? "🚫 *AI budget reached* — \${$spent} of \${$cap} spent this month. {$context} is paused until next month, or raise the cap in Settings."
+            : "⚠️ *Approaching AI budget* — \${$spent} of \${$cap} spent this month. {$context} may pause soon.";
+
+        try {
+            $bot = app(TelegramBotService::class)->forBusiness($business, app(ApiCredentialService::class));
+            foreach ($allowed as $chatId) {
+                $bot->sendMessage((int) $chatId, $message);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('AiCostTrackerService: failed to notify cost-cap event', ['error' => $e->getMessage()]);
+        }
     }
 
     /**

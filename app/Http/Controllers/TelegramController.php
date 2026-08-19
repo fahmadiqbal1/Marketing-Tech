@@ -60,6 +60,19 @@ class TelegramController extends Controller
                 'update_id' => $update['update_id'],
                 'error'     => $e->getMessage(),
             ]);
+
+            // Log-only meant the owner's message vanished with zero feedback —
+            // this webhook request's own response can't be trusted to reach
+            // them (the failure may be in the send path itself), but emitting
+            // here lets the next supervisor:tick alert sweep deliver it via a
+            // fresh, independent Telegram call.
+            \App\Models\SystemEvent::emit(
+                type:       'telegram.webhook_dispatch_failed',
+                message:    "Your last message couldn't be processed: {$e->getMessage()}",
+                severity:   'error',
+                source:     'telegram',
+                businessId: $business->id,
+            );
         }
 
         return response()->json(['ok' => true]);

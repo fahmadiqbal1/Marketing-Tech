@@ -97,6 +97,7 @@ Route::prefix('admin')->name('admin.')
         Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
         Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
         Route::post('/tenants/{business}/brand-voice', [\App\Http\Controllers\AdminController::class, 'setBrandVoice'])->name('brand-voice');
+        Route::post('/tenants/{business}/compliance-domain', [\App\Http\Controllers\AdminController::class, 'setComplianceDomain'])->name('compliance-domain');
         Route::post('/tenants/{business}/autonomy',    [\App\Http\Controllers\AdminController::class, 'setAutonomy'])->name('autonomy');
         Route::post('/tenants/{business}/autonomy/promote', [\App\Http\Controllers\AdminController::class, 'promoteAutonomy'])->name('autonomy.promote');
         Route::post('/tenants/{business}/careers-domain', [\App\Http\Controllers\AdminController::class, 'setCareersDomain'])->name('careers-domain');

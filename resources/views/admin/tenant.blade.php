@@ -221,6 +221,20 @@
         </form>
     </div>
 
+    {{-- Compliance domain (industry rule pack checked before every draft is approved) --}}
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <p class="text-sm font-semibold text-white mb-1">Compliance domain</p>
+        <p class="text-xs text-slate-500 mb-3">Industry-specific ad rules checked against every draft before approval (e.g. no cure guarantees for healthcare). Defaults to the light "General" ruleset until set here — for a regulated industry, set this before the first campaign runs.</p>
+        <form method="POST" action="{{ route('admin.compliance-domain', $business->id) }}" class="flex flex-wrap gap-2">@csrf
+            <select name="compliance_domain" class="flex-1 min-w-[220px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm">
+                @foreach (\App\Services\ComplianceFilterService::availableDomains() as $code => $label)
+                    <option value="{{ $code }}" @selected(($business->settings['compliance_domain'] ?? 'general') === $code)>{{ $label }}</option>
+                @endforeach
+            </select>
+            <button class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-xl">Save</button>
+        </form>
+    </div>
+
     {{-- Careers domain (custom CNAME for the client's careers page) --}}
     @php $platformHost = parse_url(config('app.url'), PHP_URL_HOST) ?: 'marketing.avivahealthcare.org'; @endphp
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">

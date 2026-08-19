@@ -383,6 +383,30 @@ class AdminController extends Controller
     }
 
     /**
+     * ComplianceFilterService::resolveDomain() reads settings.compliance_domain
+     * but nothing ever wrote it — no seeder, no onboarding step, no UI field
+     * existed anywhere, so resolveDomain() fell back to 'general' for every
+     * tenant. 'general's regex arrays are empty, so the entire deterministic
+     * compliance layer was a silent no-op for every business, including a
+     * healthcare clinic whose 'healthcare_pk' ruleset was fully built and
+     * unreachable. This is the field that turns it on.
+     */
+    public function setComplianceDomain(Request $request, Business $business)
+    {
+        $validated = $request->validate([
+            'compliance_domain' => 'required|string|in:' . implode(',', array_keys(\App\Services\ComplianceFilterService::availableDomains())),
+        ]);
+
+        $settings = $business->settings ?? [];
+        $settings['compliance_domain'] = $validated['compliance_domain'];
+        $business->update(['settings' => $settings]);
+
+        $this->audit('admin.tenant.compliance_domain', "Set compliance domain to {$validated['compliance_domain']} for {$business->name}", $business);
+
+        return back()->with('status', "Compliance domain updated for {$business->name}.");
+    }
+
+    /**
      * Operator sets (or clears) a client's custom careers domain. The value is
      * normalised to a bare hostname (scheme/path/port/www stripped) so it matches
      * what ResolveCareersDomain compares the incoming Host against. Enforces the

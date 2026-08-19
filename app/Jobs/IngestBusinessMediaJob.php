@@ -84,7 +84,9 @@ class IngestBusinessMediaJob implements ShouldQueue
         }
 
         // ── Claude Vision: describe + classify ───────────────────────────
-        if ($imageKeyForVision && $costs->canSpend($business, 0.03) !== 'capped') {
+        $visionVerdict = $imageKeyForVision ? $costs->canSpend($business, 0.03) : 'ok';
+        $costs->notifyIfNeeded($business, $visionVerdict, 'Media description');
+        if ($imageKeyForVision && $visionVerdict !== 'capped') {
             try {
                 $bytes  = $this->readBytes($imageKeyForVision);
                 $b64    = base64_encode($bytes);

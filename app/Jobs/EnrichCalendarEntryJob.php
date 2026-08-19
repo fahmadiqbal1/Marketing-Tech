@@ -55,7 +55,9 @@ class EnrichCalendarEntryJob implements ShouldQueue
         $business = $entry->business_id ? Business::find($entry->business_id) : null;
 
         // Cost gate — ~$0.10 per enrichment with Opus (was 0.01 with Haiku).
-        if ($costs->canSpend($business, 0.10) === 'capped') {
+        $verdict = $costs->canSpend($business, 0.10);
+        $costs->notifyIfNeeded($business, $verdict, 'Content enrichment');
+        if ($verdict === 'capped') {
             Log::warning('[EnrichCalendarEntry] skipped — AI cap reached', ['entry' => $entry->id]);
             return;
         }
@@ -212,7 +214,9 @@ SYS;
         // approval card both surface it.
         $imageMetadata = null;
         $imageFriendly = in_array($platform, ['instagram', 'facebook', 'linkedin', 'twitter'], true);
-        if ($imageFriendly && $costs->canSpend($business, 0.05) !== 'capped') {
+        $imageVerdict  = $imageFriendly ? $costs->canSpend($business, 0.05) : 'ok';
+        $costs->notifyIfNeeded($business, $imageVerdict, 'Image generation');
+        if ($imageFriendly && $imageVerdict !== 'capped') {
             try {
                 // PREFER the business's OWN photos over AI generation — real
                 // clinic visuals beat generic AI for a local healthcare brand.
@@ -258,7 +262,9 @@ SYS;
             || ($platform === 'instagram' && in_array($entry->content_type, ['reel', 'video'], true))
             || ($platform === 'youtube'   && in_array($entry->content_type, ['short', 'video'], true));
 
-        if ($isVideoFirst && empty($videoMetadata['storage_key']) && $costs->canSpend($business, 0.10) !== 'capped') {
+        $videoVerdict = ($isVideoFirst && empty($videoMetadata['storage_key'])) ? $costs->canSpend($business, 0.10) : 'ok';
+        $costs->notifyIfNeeded($business, $videoVerdict, 'Video generation');
+        if ($isVideoFirst && empty($videoMetadata['storage_key']) && $videoVerdict !== 'capped') {
             try {
                 $videoPrompt = "Vertical 9:16 social video for {$businessName} in {$location}. "
                              . "Topic: " . mb_substr($refined, 0, 240) . " "
@@ -445,7 +451,9 @@ SYS;
         string                  $directive,
         AiCostTrackerService    $costs,
     ): array {
-        if ($costs->canSpend($business, 0.03) === 'capped') {
+        $selfCritiqueVerdict = $costs->canSpend($business, 0.03);
+        $costs->notifyIfNeeded($business, $selfCritiqueVerdict, 'Self-critique pass');
+        if ($selfCritiqueVerdict === 'capped') {
             return [$caption, $complianceResult];
         }
 

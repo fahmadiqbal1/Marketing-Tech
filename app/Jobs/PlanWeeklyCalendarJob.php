@@ -88,6 +88,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
 
         // Pre-flight cost gate — estimate $0.05 per planning run (Sonnet @ 6k out)
         $verdict = $costs->canSpend($business, 0.05);
+        $costs->notifyIfNeeded($business, $verdict, 'This week\'s content planning');
         if ($verdict === 'capped') {
             Log::warning('[PlanWeeklyCalendar] skipping — monthly AI cap reached', [
                 'business' => $business->slug,

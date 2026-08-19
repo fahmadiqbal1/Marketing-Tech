@@ -48,10 +48,23 @@ class SendCalendarApprovalCardJob implements ShouldQueue
 
         $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
         if (empty($allowed)) {
+            // There's no chat to Telegram-notify by definition here — but this
+            // used to be silent even to the operator. Drafts accumulated in
+            // 'pending' forever with nothing anywhere surfacing why. Emit a
+            // SystemEvent so it's at least visible via the dashboard/API.
             Log::info('[SendCalendarApprovalCard] no allowed chat ids — skipping', [
                 'business' => $business->slug,
                 'entry'    => $entry->id,
             ]);
+            \App\Models\SystemEvent::emit(
+                type:       'calendar_approval_card.no_recipient',
+                message:    "Draft \"{$entry->title}\" is waiting for approval, but {$business->name} has no Telegram chat configured to send it to.",
+                severity:   'warning',
+                source:     'social',
+                entityId:   $entry->id,
+                entityType: 'ContentCalendar',
+                businessId: $business->id,
+            );
             return;
         }
 
@@ -62,6 +75,15 @@ class SendCalendarApprovalCardJob implements ShouldQueue
                 'business' => $business->slug,
                 'error'    => $e->getMessage(),
             ]);
+            \App\Models\SystemEvent::emit(
+                type:       'calendar_approval_card.no_bot',
+                message:    "Draft \"{$entry->title}\" is waiting for approval, but {$business->name} has no Telegram bot token configured: {$e->getMessage()}",
+                severity:   'warning',
+                source:     'social',
+                entityId:   $entry->id,
+                entityType: 'ContentCalendar',
+                businessId: $business->id,
+            );
             return;
         }
 

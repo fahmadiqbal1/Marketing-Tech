@@ -54,7 +54,9 @@ class AssessBusinessProfileJob implements ShouldQueue
         }
 
         // Cost gate — Opus call ~$0.04 per assessment, capped per tenant.
-        if ($costs->canSpend($business, 0.05) === 'capped') {
+        $verdict = $costs->canSpend($business, 0.05);
+        $costs->notifyIfNeeded($business, $verdict, 'Business profile assessment');
+        if ($verdict === 'capped') {
             Log::info('[AssessBusinessProfile] skipped — AI cap reached', ['business' => $business->slug]);
             return;
         }
