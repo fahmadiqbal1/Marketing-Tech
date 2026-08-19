@@ -32,9 +32,15 @@ class ContextAssembler
         $results = [];
         $seen    = [];
 
-        // 1. Vector recall (tenant + shared), cheap, no LLM.
+        // 1. Vector recall (tenant + shared), cheap, no LLM. $categories was
+        // previously silently dropped here — MemoryEmbeddingService::search()
+        // had no category column or parameter to apply it to, so once ≥3
+        // vector hits came back (the common case once memory warms up), an
+        // agent's retrieval was never actually scoped to its own category
+        // (skill manifest, brand voice, ...) — just whatever ranked highest
+        // on raw textual similarity against the whole tenant's memory.
         try {
-            foreach ($this->memory->search($businessId, $query, $topK) as $hit) {
+            foreach ($this->memory->search($businessId, $query, $topK, $categories) as $hit) {
                 $key = md5(mb_substr((string) $hit['content'], 0, 200, 'UTF-8'));
                 if (isset($seen[$key])) {
                     continue;
@@ -42,9 +48,9 @@ class ContextAssembler
                 $seen[$key] = true;
                 $results[]  = [
                     'id'         => $hit['id'],
-                    'title'      => ucfirst($hit['source_type']) . ' memory',
+                    'title'      => ucfirst($hit['category'] ?? $hit['source_type']) . ' memory',
                     'content'    => $hit['content'],
-                    'category'   => $hit['source_type'],
+                    'category'   => $hit['category'] ?? $hit['source_type'],
                     'similarity' => round((float) $hit['similarity'], 4),
                 ];
             }

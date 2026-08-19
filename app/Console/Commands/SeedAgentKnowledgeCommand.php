@@ -95,7 +95,12 @@ class SeedAgentKnowledgeCommand extends Command
                 ]);
                 $isTenant ? $createdTenant++ : $createdShared++;
 
-                if ($memory->remember($rowBusinessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, $importance)) {
+                // source_type stays the coarse knowledge|lesson bucket (what
+                // ContentAssembler falls back to displaying), but $category
+                // now carries the real value (e.g. 'agent-skills') so the
+                // MemoryEmbeddingService::search() category filter has
+                // something to actually match against.
+                if ($memory->remember($rowBusinessId, $category === 'lesson' ? 'lesson' : 'knowledge', $id, $title . "\n" . $content, $importance, category: $category)) {
                     $embedded++;
                 }
 

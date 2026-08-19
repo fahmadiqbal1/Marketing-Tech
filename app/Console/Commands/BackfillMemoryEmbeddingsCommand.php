@@ -48,6 +48,12 @@ class BackfillMemoryEmbeddingsCommand extends Command
                     sourceId:   $row->id,
                     content:    $content,
                     importance: $type === 'lesson' ? 0.7 : 0.5,
+                    // The real category (e.g. 'agent-skills', 'brand',
+                    // 'content') — source_type above only ever collapsed
+                    // this to a coarse knowledge|lesson bucket, which is
+                    // what left ContextAssembler's $categories filter with
+                    // nothing to match against.
+                    category: $row->category,
                 );
                 $ok ? $done++ : $skipped++;
             });

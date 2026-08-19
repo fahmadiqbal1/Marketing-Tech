@@ -74,6 +74,7 @@ class MemoryEmbeddingService
         ?string $sourceId,
         string  $content,
         float   $importance = 0.5,
+        ?string $category   = null,
     ): bool {
         $content = trim($content);
         if ($content === '' || ! $this->available()) {
@@ -85,7 +86,15 @@ class MemoryEmbeddingService
 
         try {
             if (DB::table('memory_embeddings')->where('content_hash', $hash)->exists()) {
-                return true; // already embedded
+                // Row already embedded from an earlier run that didn't carry
+                // a category — backfill it now rather than skipping forever.
+                if ($category !== null) {
+                    DB::table('memory_embeddings')
+                        ->where('content_hash', $hash)
+                        ->whereNull('category')
+                        ->update(['category' => $category]);
+                }
+                return true;
             }
 
             $vec = $this->embed($content);
@@ -95,12 +104,13 @@ class MemoryEmbeddingService
 
             DB::insert(
                 'INSERT INTO memory_embeddings
-                    (id, business_id, source_type, source_id, content, content_hash, importance, embedding, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?::vector, now())',
+                    (id, business_id, source_type, category, source_id, content, content_hash, importance, embedding, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::vector, now())',
                 [
                     (string) Str::uuid(),
                     $businessId,
                     $sourceType,
+                    $category,
                     $sourceId,
                     mb_substr($content, 0, 8000, 'UTF-8'),
                     $hash,
@@ -116,11 +126,16 @@ class MemoryEmbeddingService
     }
 
     /**
-     * Cosine ANN search scoped to the tenant + shared rows.
+     * Cosine ANN search scoped to the tenant + shared rows, optionally
+     * narrowed to a set of categories (see ContextAssembler::retrieve()'s
+     * $categories — an agent's own type plus 'agent-skills'/'brand'/etc).
+     * A row with no category (older data embedded before this existed, or a
+     * source with no meaningful category) is never excluded by a category
+     * filter — it competes on similarity alone rather than being hidden.
      *
-     * @return array<int, array{id: string, content: string, source_type: string, similarity: float}>
+     * @return array<int, array{id: string, content: string, source_type: string, category: ?string, similarity: float}>
      */
-    public function search(?string $businessId, string $query, int $topK = 5): array
+    public function search(?string $businessId, string $query, int $topK = 5, array $categories = []): array
     {
         if (trim($query) === '' || ! $this->available()) {
             return [];
@@ -133,13 +148,26 @@ class MemoryEmbeddingService
         $literal = $this->literal($vec);
 
         try {
+            // Binding order must match the SQL text left-to-right exactly:
+            // literal (SELECT), businessId (WHERE), [categories (WHERE)],
+            // literal (ORDER BY), topK (LIMIT).
+            $categoryClause = '';
+            $categoryBindings = [];
+            if (! empty($categories)) {
+                $placeholders     = implode(',', array_fill(0, count($categories), '?'));
+                $categoryClause   = " AND (category IS NULL OR category IN ({$placeholders}))";
+                $categoryBindings = $categories;
+            }
+            $bindings = [$literal, $businessId, ...$categoryBindings, $literal, $topK];
+
             $rows = DB::select(
-                'SELECT id, content, source_type, 1 - (embedding <=> ?::vector) AS similarity
+                "SELECT id, content, source_type, category, 1 - (embedding <=> ?::vector) AS similarity
                  FROM memory_embeddings
                  WHERE embedding IS NOT NULL AND (business_id = ? OR business_id IS NULL)
+                 {$categoryClause}
                  ORDER BY embedding <=> ?::vector
-                 LIMIT ?',
-                [$literal, $businessId, $literal, $topK]
+                 LIMIT ?",
+                $bindings
             );
 
             $ids = array_map(fn ($r) => $r->id, $rows);
@@ -155,6 +183,7 @@ class MemoryEmbeddingService
                 'id'          => $r->id,
                 'content'     => $r->content,
                 'source_type' => $r->source_type,
+                'category'    => $r->category,
                 'similarity'  => (float) $r->similarity,
             ], $rows);
         } catch (\Throwable $e) {

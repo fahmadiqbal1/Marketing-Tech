@@ -4,6 +4,7 @@ namespace App\Agents;
 
 use App\Models\AgentJob;
 use App\Models\AgentStep;
+use App\Services\AiCostTrackerService;
 use App\Services\AI\AIRouter;
 use App\Services\AI\OpenAIService;
 use App\Services\AI\SwarmOrchestratorService;
@@ -193,6 +194,44 @@ abstract class BaseAgent
                         'status'   => $job->status,
                         'agent'    => $this->agentType,
                     ]);
+                    return;
+                }
+
+                // ── Economic guardrail ─────────────────────────────────
+                // canSpend() was previously only checked by the JOBS that
+                // dispatch an agent (calendar planning, enrichment, ...) —
+                // once inside this loop, a run was economically unbounded
+                // regardless of the monthly cap for up to maxSteps (25 for
+                // growth/knowledge). Checked every step: canSpend() is one
+                // cheap indexed sum query, and this correctly reflects the
+                // run's own already-recorded spend from earlier steps too.
+                // Fails the job explicitly (mirroring step-exhaustion below)
+                // rather than breaking into the normal completion path —
+                // $result would be a plain string here, not a real answer,
+                // and letting it flow through assertOutput()/status=completed
+                // would report success the run never actually reached.
+                $costTracker = app(AiCostTrackerService::class);
+                $costVerdict = $costTracker->canSpend($job->business, 0.02);
+                $costTracker->notifyIfNeeded($job->business, $costVerdict, ucfirst($this->agentType) . ' agent');
+                if ($costVerdict === 'capped') {
+                    $capMessage = "Stopped at step {$stepCount}: this month's AI budget cap was reached.";
+                    Log::warning('BaseAgent: stopping mid-run — AI budget cap reached', [
+                        'trace_id' => $traceId,
+                        'agent'    => $this->agentType,
+                        'step'     => $stepCount,
+                    ]);
+                    $this->fireHook('after_run', $job, 'BUDGET_CAPPED');
+
+                    $job->update([
+                        'status'        => 'failed',
+                        'error_message' => $capMessage,
+                        'steps_taken'   => $stepCount,
+                        'total_tokens'  => $totalTokens,
+                        'completed_at'  => now(),
+                    ]);
+
+                    $this->notifyUser($job, "⚠️ *{$this->agentType}* stopped: " . $capMessage);
+
                     return;
                 }
 
