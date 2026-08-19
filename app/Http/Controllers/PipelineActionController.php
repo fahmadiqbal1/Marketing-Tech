@@ -239,6 +239,7 @@ class PipelineActionController extends Controller
         $sourceVariationId = $winnerVariation?->id;
 
         $newJob = AgentJob::create([
+            'business_id' => $job->business_id,
             'agent_type'  => $job->agent_type,
             'ai_provider' => $job->ai_provider,
             'model'       => $job->model,

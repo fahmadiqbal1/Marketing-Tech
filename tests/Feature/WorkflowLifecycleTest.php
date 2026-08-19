@@ -76,21 +76,6 @@ class WorkflowLifecycleTest extends TestCase
         $this->assertSame('do the thing', $workflow->fresh()->instruction);
     }
 
-    public function test_create_workflow_endpoint_returns_201(): void
-    {
-        Queue::fake();
-
-        $user = User::factory()->create(['business_id' => $this->business->id]);
-
-        $this->actingAs($user)
-            ->postJson('/agent/workflows', [
-                'name'  => 'API workflow',
-                'steps' => [['agent_type' => 'content', 'instruction' => 'Write a post']],
-            ])
-            ->assertCreated()
-            ->assertJsonStructure(['workflow_id', 'status', 'steps']);
-    }
-
     // ── The DAG no longer completes workflows on its own ──────────
 
     public function test_dag_dispatch_hands_off_to_the_state_machine_not_direct_steps(): void

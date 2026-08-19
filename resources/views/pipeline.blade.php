@@ -390,7 +390,7 @@
                         </template>
                         <tr x-show="allSteps.length === 0">
                             <td colspan="10" class="py-8 text-center text-slate-500 text-sm">
-                                No agent steps yet. Run a task from the <a href="/agent" class="text-brand-400 hover:text-brand-300">Agent page</a> to see live activity here.
+                                No agent steps yet. Steps appear here once an agent job runs.
                             </td>
                         </tr>
                     </tbody>

@@ -127,15 +127,30 @@ class AgentOrchestrator
      * which owns scheduling, review, execution, observation, learning and
      * completion for every workflow path. Concurrency is unchanged — the state
      * machine dispatches all unblocked tasks in one pass.
+     *
+     * $businessId is required for the same reason as dispatch() — see its
+     * docblock. This is the last of the four orchestrator entrypoints to gain
+     * the guard (Gate 1); the former caller (the retired /agent Studio API,
+     * which had no session/tenant to resolve one from) is the reason the
+     * previous nullable default existed at all.
+     *
+     * @throws \InvalidArgumentException if $businessId is empty.
      */
     public function dispatchWorkflow(
         array   $steps,
         int     $userId,
+        string  $businessId,
         int     $chatId = 0,
         string  $name = '',
-        ?string $businessId = null,
         ?string $actorUserId = null,
     ): Workflow {
+        if (empty($businessId)) {
+            throw new \InvalidArgumentException(
+                'AgentOrchestrator::dispatchWorkflow() requires a non-empty businessId — a tenant-less '
+                . 'workflow is the same bug class dispatch() guards against.'
+            );
+        }
+
         $workflow = Workflow::create([
             'id'            => (string) Str::uuid(),
             'business_id'   => $businessId,

@@ -128,13 +128,19 @@ class ArtifactProtocolTest extends TestCase
     public function test_recording_a_conclusion_never_throws(): void
     {
         // A job with no tenant would fail the write; the agent run already
-        // succeeded, so bookkeeping must degrade rather than blow up.
-        $job = AgentJob::create([
+        // succeeded, so bookkeeping must degrade rather than blow up. Built
+        // unsaved (never persisted) rather than via AgentJob::create() —
+        // agent_jobs.business_id is NOT NULL at the DB level (Gate 1, G1-5),
+        // so a real insert with no tenant can no longer happen; this
+        // exercises ArtifactWriter's own defensive handling of an in-memory
+        // job that happens to carry no business_id, not a DB write path.
+        $job = new AgentJob([
             'agent_type'  => 'knowledge',
             'agent_class' => \App\Agents\KnowledgeAgent::class,
             'instruction' => 'Summarise',
             'status'      => 'completed',
         ]);
+        $job->forceFill(['id' => (string) \Illuminate\Support\Str::uuid()]);
 
         $result = $this->writer->recordAgentConclusion($job, '');
 
