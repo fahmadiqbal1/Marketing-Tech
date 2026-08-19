@@ -69,7 +69,9 @@ class PublishIdempotencyTest extends TestCase
         $outcome = app(SocialPublisher::class)->publishEntry($entry);
 
         $this->assertSame(SocialPublisher::OUTCOME_SIMULATED, $outcome['outcome']);
-        $this->assertSame('published', $entry->fresh()->status);
+        // A dry-run publish is recorded as 'simulated', never collapsed into
+        // 'published' — see the 2026-08-19 fix to SocialPublisher::publishEntry().
+        $this->assertSame('simulated', $entry->fresh()->status);
 
         $receipt = ExecutionReceipt::where('subject_id', $entry->id)->firstOrFail();
         $this->assertTrue($receipt->isSettled());
@@ -105,7 +107,10 @@ class PublishIdempotencyTest extends TestCase
         $outcome = app(SocialPublisher::class)->publishEntry($entry->fresh());
 
         $this->assertSame(SocialPublisher::OUTCOME_DUPLICATE, $outcome['outcome']);
-        $this->assertSame('published', $entry->fresh()->status);
+        // Healed from a simulated receipt — see handleExistingClaim()'s
+        // 2026-08-19 fix, which previously healed every settled receipt
+        // (real or simulated) to 'published'.
+        $this->assertSame('simulated', $entry->fresh()->status);
         $this->assertSame(1, ExecutionReceipt::where('subject_id', $entry->id)->count());
     }
 

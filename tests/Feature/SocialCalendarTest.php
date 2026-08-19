@@ -373,34 +373,81 @@ class SocialCalendarTest extends TestCase
 
     // ─── Publish endpoint — moderation gate at HTTP level ────────────────────
 
-    public function test_publish_marks_entry_as_published_in_database(): void
+    public function test_publish_delegates_to_social_publisher_and_records_simulated_status(): void
     {
-        // SOCIAL_AUTO_POST_ENABLED=false (phpunit.xml) → simulated publish branch.
-        //
-        // The controller calls $entry->update(['status' => 'published']) BEFORE
-        // the SystemEvent::create() audit log.  The SystemEvent::create() in the
-        // controller uses incorrect field names ('level' vs 'severity', missing
-        // 'event_type'/'source') which will throw in strict DBs — that exception
-        // is caught and results in a 500 response.  However, because the status
-        // update is committed before the exception, the DB row ends up as
-        // 'published'.  We verify this DB invariant rather than the HTTP status.
-
-        $entry = $this->makeEntry([
-            'status'           => 'scheduled',
-            'moderation_status'=> 'auto_approved',
+        // apiPublishCalendarEntry used to call SocialPlatformService directly:
+        // an unscoped SocialAccount lookup (the cross-tenant bug SocialPublisher
+        // exists to prevent), fabricated rand() impressions/clicks/conversions
+        // recorded as a real publish, and the broken
+        // SystemEvent::create(['level' => ...]) pattern (silently threw in a
+        // strict DB, producing a 500 even though the status update had already
+        // committed). Fixed 2026-08-19 to delegate entirely to SocialPublisher —
+        // the same path DispatchScheduledPosts uses — and to record a dry-run
+        // outcome as 'simulated', never collapsed into 'published'.
+        $business = $this->makePublishReady($this->dashboardUser()->business);
+        config([
+            'services.social.auto_post_enabled' => true,
+            'services.social.dry_run'           => true,
+        ]);
+        \App\Models\SocialAccount::create([
+            'business_id'  => $business->id,
+            'platform'     => 'instagram',
+            'handle'       => 'client',
+            'access_token' => 'token',
+            'is_connected' => true,
         ]);
 
-        $this->dashboardPost("/dashboard/api/content-calendar/{$entry->id}/publish");
+        $entry = $this->makeEntry([
+            'status'            => 'scheduled',
+            'moderation_status' => 'auto_approved',
+        ]);
+
+        $response = $this->dashboardPost("/dashboard/api/content-calendar/{$entry->id}/publish");
+
+        $response->assertSuccessful()
+            ->assertJson(['published' => true, 'simulated' => true]);
 
         $this->assertDatabaseHas('content_calendar', [
             'id'     => $entry->id,
-            'status' => 'published',
+            'status' => 'simulated',
+        ]);
+        $this->assertSame(1, \App\Models\ExecutionReceipt::where('subject_id', $entry->id)->count());
+    }
+
+    public function test_publish_refuses_without_a_connected_account_and_never_fakes_success(): void
+    {
+        $this->makePublishReady($this->dashboardUser()->business);
+        config(['services.social.auto_post_enabled' => true]);
+        // Deliberately no SocialAccount — this is the "nothing to publish to" case.
+
+        $entry = $this->makeEntry([
+            'status'            => 'scheduled',
+            'moderation_status' => 'auto_approved',
+        ]);
+
+        $response = $this->dashboardPost("/dashboard/api/content-calendar/{$entry->id}/publish");
+
+        $response->assertStatus(422);
+        // Never flipped to published/simulated by a refused attempt.
+        $this->assertDatabaseHas('content_calendar', [
+            'id'     => $entry->id,
+            'status' => 'scheduled',
         ]);
     }
 
     public function test_publish_returns_error_when_already_published(): void
     {
         $entry = $this->makeEntry(['status' => 'published']);
+
+        $response = $this->dashboardPost("/dashboard/api/content-calendar/{$entry->id}/publish");
+
+        $response->assertStatus(422)
+            ->assertJsonFragment(['error' => 'Already published']);
+    }
+
+    public function test_publish_returns_error_when_already_simulated(): void
+    {
+        $entry = $this->makeEntry(['status' => 'simulated']);
 
         $response = $this->dashboardPost("/dashboard/api/content-calendar/{$entry->id}/publish");
 
