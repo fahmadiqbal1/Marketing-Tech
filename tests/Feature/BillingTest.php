@@ -66,9 +66,22 @@ class BillingTest extends TestCase
 
     public function test_authenticated_user_can_view_pricing(): void
     {
+        config(['billing.enabled' => true]);
         $business = Business::factory()->create();
         $user = User::factory()->create(['business_id' => $business->id]);
 
         $this->actingAs($user)->get('/billing')->assertOk();
+    }
+
+    public function test_billing_routes_404_when_billing_disabled(): void
+    {
+        config(['billing.enabled' => false]);
+        $business = Business::factory()->create();
+        $user = User::factory()->create(['business_id' => $business->id]);
+        $plan = Plan::where('slug', 'pro')->firstOrFail(); // seeded in setUp()
+
+        $this->actingAs($user)->get('/billing')->assertNotFound();
+        $this->actingAs($user)->get("/billing/checkout/{$plan->slug}")->assertNotFound();
+        $this->actingAs($user)->get('/billing/portal')->assertNotFound();
     }
 }

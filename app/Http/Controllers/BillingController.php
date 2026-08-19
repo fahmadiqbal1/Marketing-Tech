@@ -38,6 +38,11 @@ class BillingController extends Controller
     /** Public-facing pricing / plan-selection page. */
     public function pricing(Request $request)
     {
+        // Nav-hidden but was reachable behind auth alone (no BILLING_ENABLED
+        // check) — the full checkout/webhook surface was live attack/
+        // maintenance surface with no active use in agency mode.
+        abort_unless((bool) config('billing.enabled'), 404);
+
         $business = $request->user()?->business;
 
         return view('billing.pricing', [
@@ -51,6 +56,8 @@ class BillingController extends Controller
     /** Start a Stripe Checkout session for the chosen plan. */
     public function checkout(Request $request, Plan $plan)
     {
+        abort_unless((bool) config('billing.enabled'), 404);
+
         $business = $request->user()->business;
 
         if (! $business) {
@@ -94,6 +101,8 @@ class BillingController extends Controller
     /** Redirect to the Stripe Billing Portal for self-service management. */
     public function portal(Request $request)
     {
+        abort_unless((bool) config('billing.enabled'), 404);
+
         $business = $request->user()->business;
 
         if (! $business || ! $this->stripe->isConfigured() || empty($business->stripe_customer_id)) {

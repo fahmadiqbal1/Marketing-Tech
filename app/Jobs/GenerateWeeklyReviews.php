@@ -57,11 +57,19 @@ class GenerateWeeklyReviews implements ShouldQueue
         }
 
         // Built from the per-client rows above, so it always agrees with them.
-        $portfolio = $reviews->generatePortfolio($start, $end);
+        // Skipped at a single active business — a cross-client roll-up is a
+        // near-duplicate of that one client's own review with nothing
+        // meaningful added, and the portfolio cockpit view has nothing to
+        // roll up until there's a second tenant.
+        $message = "Weekly operating reviews generated for {$generated} client(s).";
+        if ($businesses->count() > 1) {
+            $portfolio = $reviews->generatePortfolio($start, $end);
+            $message   = "Weekly operating reviews generated for {$generated} client(s) — {$portfolio->headline}";
+        }
 
         SystemEvent::emit(
             type:     'reporting.weekly_reviews',
-            message:  "Weekly operating reviews generated for {$generated} client(s) — {$portfolio->headline}",
+            message:  $message,
             severity: 'info',
             source:   'reporting',
             payload:  ['period_start' => $start->toDateString(), 'clients' => $generated],
