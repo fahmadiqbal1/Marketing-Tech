@@ -47,7 +47,7 @@ class KnowledgeAgent extends BaseAgent
     {
         return match ($name) {
             'store_knowledge'      => $this->toolStoreKnowledge($args),
-            'search_knowledge'     => $this->toolSearchKnowledge($args),
+            'search_knowledge'     => $this->toolSearchKnowledge($args, $job),
             'create_graph_node'    => $this->toolCreateGraphNode($args),
             'create_graph_edge'    => $this->toolCreateGraphEdge($args),
             'traverse_graph'       => $this->toolTraverseGraph($args),
@@ -218,13 +218,14 @@ class KnowledgeAgent extends BaseAgent
         }
     }
 
-    private function toolSearchKnowledge(array $args): string
+    private function toolSearchKnowledge(array $args, AgentJob $job): string
     {
         try {
             $results = $this->knowledge->search(
-                query:    $args['query'],
-                topK:     $args['limit']    ?? 5,
-                category: $args['category'] ?? null,
+                query:      $args['query'],
+                topK:       $args['limit']    ?? 5,
+                category:   $args['category'] ?? null,
+                businessId: $job->business_id,
             );
             return $this->toolResult(true, $results);
         } catch (\Throwable $e) {

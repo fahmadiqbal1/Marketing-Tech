@@ -22,11 +22,17 @@ class McpToolService
     /**
      * Execute a tool on a named MCP server.
      *
+     * $businessId scopes resolution to that tenant's own servers plus
+     * platform-wide (business_id IS NULL) ones — never another tenant's. Pass
+     * the calling AgentJob's business_id; this is a queue-worker code path,
+     * so there is no authenticated session to infer it from (see McpServer's
+     * own docblock on why BusinessScope can't be used here).
+     *
      * @throws \RuntimeException if the server is not found, inactive, or the call fails
      */
-    public function execute(string $serverName, string $toolName, array $params = []): mixed
+    public function execute(string $serverName, string $toolName, array $params = [], ?string $businessId = null): mixed
     {
-        $server = $this->resolveServer($serverName);
+        $server = $this->resolveServer($serverName, $businessId);
 
         return match ($server->transport) {
             'stdio'       => $this->callStdio($server, $toolName, $params),
@@ -36,21 +42,32 @@ class McpToolService
     }
 
     /**
-     * List available tools for a server (cached).
+     * List available tools for a server (cached, tenant-scoped — see execute()).
      */
-    public function listTools(string $serverName): array
+    public function listTools(string $serverName, ?string $businessId = null): array
     {
-        return Cache::remember("mcp:tools:{$serverName}", self::CACHE_TTL, function () use ($serverName) {
-            $server = $this->resolveServer($serverName);
+        return Cache::remember("mcp:tools:{$businessId}:{$serverName}", self::CACHE_TTL, function () use ($serverName, $businessId) {
+            $server = $this->resolveServer($serverName, $businessId);
             return $this->fetchCapabilities($server);
         });
     }
 
     // ── Private ───────────────────────────────────────────────────────────────
 
-    private function resolveServer(string $name): McpServer
+    /**
+     * A tenant-owned server named the same as a platform-wide one wins for
+     * that tenant — resolved as two explicit lookups (not a single OR query)
+     * so the precedence is deterministic rather than left to whatever
+     * Postgres happens to return first.
+     */
+    private function resolveServer(string $name, ?string $businessId = null): McpServer
     {
-        $server = McpServer::where('name', $name)->where('is_active', true)->first();
+        $base = McpServer::where('name', $name)->where('is_active', true);
+
+        $server = $businessId
+            ? (clone $base)->where('business_id', $businessId)->first()
+                ?? (clone $base)->whereNull('business_id')->first()
+            : (clone $base)->whereNull('business_id')->first();
 
         if (! $server) {
             throw new \RuntimeException("MCP server '{$name}' not found or inactive.");

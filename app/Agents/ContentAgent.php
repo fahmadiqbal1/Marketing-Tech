@@ -74,7 +74,7 @@ class ContentAgent extends BaseAgent
             'generate_content' => $this->toolGenerateContent($args, $job),
             'check_seo' => $this->toolCheckSEO($args),
             'save_to_knowledge' => $this->toolSaveToKnowledge($args),
-            'search_knowledge' => $this->toolSearchKnowledge($args),
+            'search_knowledge' => $this->toolSearchKnowledge($args, $job),
             'publish_content' => $this->toolPublishContent($args),
             'repurpose_content' => $this->toolRepurposeContent($args, $job),
             'analyse_content' => $this->toolAnalyseContent($args),
@@ -85,7 +85,7 @@ class ContentAgent extends BaseAgent
             'create_content_calendar' => $this->toolCreateContentCalendar($args, $job),
             'select_hashtags'           => $this->toolSelectHashtags($args),
             'generate_platform_variants'=> $this->toolGeneratePlatformVariants($args, $job),
-            'find_trending_audio'       => $this->toolFindTrendingAudio($args),
+            'find_trending_audio'       => $this->toolFindTrendingAudio($args, $job),
             default => $this->toolResult(false, null, "Unknown tool: {$name}"),
         };
     }
@@ -573,13 +573,14 @@ PROMPT;
         }
     }
 
-    private function toolSearchKnowledge(array $args): string
+    private function toolSearchKnowledge(array $args, AgentJob $job): string
     {
         try {
             $results = $this->knowledge->search(
                 query: $args['query'],
                 topK: $args['limit'] ?? 5,
                 category: $args['category'] ?? null,
+                businessId: $job->business_id,
             );
 
             return $this->toolResult(true, $results);
@@ -1097,7 +1098,7 @@ PROMPT;
         }
     }
 
-    private function toolFindTrendingAudio(array $args): string
+    private function toolFindTrendingAudio(array $args, AgentJob $job): string
     {
         $platform    = $args['platform'];
         $contentType = $args['content_type'] ?? '';
@@ -1108,7 +1109,7 @@ PROMPT;
         if ($mood)        $query .= " {$mood} mood";
 
         try {
-            $results = $this->knowledge->search($query, topK: 8, categories: ['content', 'general']);
+            $results = $this->knowledge->search($query, topK: 8, categories: ['content', 'general'], businessId: $job->business_id);
 
             $audioResults = array_filter($results, fn ($r) =>
                 str_contains(strtolower($r['content'] ?? ''), 'audio') ||

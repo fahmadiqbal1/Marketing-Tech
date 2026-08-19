@@ -143,11 +143,23 @@ class VectorStoreService
      *
      * Legacy entries (no index_tree) fall back to ILIKE text search.
      */
+    /**
+     * $businessId scopes PageIndex/ILIKE results to that tenant's own rows
+     * plus shared platform ones (business_id IS NULL). KnowledgeBase's
+     * TenantOrSharedScope global scope already does this — but only in an
+     * authenticated HTTP request; it's a deliberate no-op in queue/worker
+     * context (see its own docblock), which is exactly where
+     * ContextAssembler calls this during a live agent run. Passing
+     * $businessId here applies the same filter explicitly so that path is
+     * correct too, without changing behaviour for existing HTTP callers that
+     * don't pass it (the global scope already covers them).
+     */
     public function search(
         string  $query,
         int     $topK       = 5,
         ?string $category   = null,
         array   $categories = [],
+        ?string $businessId = null,
     ): array {
         // RAGFlow-first: semantic search when enabled
         if ($this->ragflow->isEnabled()) {
@@ -167,12 +179,12 @@ class VectorStoreService
         }
 
         try {
-            return $this->pageIndexSearch($query, $topK, $category, $categories);
+            return $this->pageIndexSearch($query, $topK, $category, $categories, $businessId);
         } catch (\Throwable $e) {
             Log::warning('PageIndex search failed, falling back to text search', [
                 'error' => $e->getMessage(),
             ]);
-            return $this->textFallbackSearch($query, $topK, $category, $categories);
+            return $this->textFallbackSearch($query, $topK, $category, $categories, $businessId);
         }
     }
 
@@ -296,6 +308,7 @@ PROMPT;
         int     $topK,
         ?string $category,
         array   $categories,
+        ?string $businessId = null,
     ): array {
         // ── Step 1: load compact index catalog ──────────────────────────────
         $parentsQuery = KnowledgeBase::whereNull('parent_id')
@@ -305,6 +318,12 @@ PROMPT;
             $parentsQuery->whereIn('category', $categories);
         } elseif ($category) {
             $parentsQuery->where('category', $category);
+        }
+
+        if ($businessId) {
+            $parentsQuery->where(function ($q) use ($businessId) {
+                $q->where('business_id', $businessId)->orWhereNull('business_id');
+            });
         }
 
         $parents = $parentsQuery->limit(200)->get(['id', 'title', 'category', 'index_tree']);
@@ -384,7 +403,7 @@ PROMPT;
 
         // ── Step 4: supplement with legacy text search if results are thin ───
         if (count($results) < $topK) {
-            $legacy = $this->textFallbackSearch($query, $topK - count($results), $category, $categories);
+            $legacy = $this->textFallbackSearch($query, $topK - count($results), $category, $categories, $businessId);
             $seenIds = array_column($results, 'id');
             foreach ($legacy as $item) {
                 if (! in_array($item['id'], $seenIds)) {
@@ -405,10 +424,14 @@ PROMPT;
         int     $topK,
         ?string $category,
         array   $categories,
+        ?string $businessId = null,
     ): array {
         $q = KnowledgeBase::query()
             ->when(! empty($categories), fn ($q) => $q->whereIn('category', $categories))
             ->when(empty($categories) && $category, fn ($q) => $q->where('category', $category))
+            ->when($businessId, fn ($q) => $q->where(
+                fn ($q) => $q->where('business_id', $businessId)->orWhereNull('business_id')
+            ))
             ->where(function ($q) use ($query) {
                 $safe = addcslashes($query, '%_\\');
                 $q->where('title', 'ilike', "%{$safe}%")

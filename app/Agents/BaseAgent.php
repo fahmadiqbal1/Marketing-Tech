@@ -237,7 +237,7 @@ abstract class BaseAgent
 
                 // ── Rate limiting ──────────────────────────────────────
                 if ($this->rateLimitPerMinute > 0) {
-                    $this->enforceRateLimit($traceId);
+                    $this->enforceRateLimit($traceId, $job->business_id);
                 }
 
                 // ── History compression — prevent unbounded token growth ──
@@ -302,7 +302,13 @@ abstract class BaseAgent
                         && ! $this->isTimeSensitiveTool($toolCall['name']);
 
                     if ($isCacheable) {
-                        $cacheKey   = 'agent_tool:' . md5($toolCall['name'] . json_encode($toolCall['arguments']));
+                        // Tenant-scoped: several tools (search_knowledge, keyword_research,
+                        // check_seo, ...) return business-specific data even when their
+                        // arguments look generic across tenants. Without business_id in the
+                        // key, one client's tool result could be served to another within
+                        // the TTL window (up to 600s for the growth agent).
+                        $cacheKey   = 'agent_tool:' . $job->business_id . ':'
+                            . md5($toolCall['name'] . json_encode($toolCall['arguments']));
                         $toolResult = Cache::get($cacheKey);
                         if ($toolResult !== null) {
                             $fromCache = true;
@@ -563,6 +569,7 @@ abstract class BaseAgent
                 $args['server_name'] ?? '',
                 $args['tool_name']   ?? '',
                 $args['params']      ?? [],
+                $job->business_id,
             );
         }
 
@@ -1303,9 +1310,13 @@ PROMPT;
         return $response['usage']['total_tokens'] ?? 0;
     }
 
-    private function enforceRateLimit(string $traceId): void
+    private function enforceRateLimit(string $traceId, ?string $businessId): void
     {
-        $key     = "agent_rate:{$this->agentType}:" . date('YmdHi');
+        // Tenant-scoped so one client's volume can never throttle another's —
+        // AGENT_*_RATE_LIMIT exists to cap a single runaway job/tenant, not to
+        // create a shared budget that turns into a noisy-neighbor problem the
+        // moment a second tenant is added.
+        $key     = "agent_rate:{$this->agentType}:{$businessId}:" . date('YmdHi');
         $current = (int) Cache::get($key, 0);
 
         if ($current >= $this->rateLimitPerMinute) {

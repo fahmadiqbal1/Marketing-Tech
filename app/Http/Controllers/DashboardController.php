@@ -727,6 +727,7 @@ class DashboardController extends Controller
             extensions:   ['md', 'txt', 'php', 'js', 'ts', 'py', 'json', 'yaml', 'yml'],
             githubToken:  $token,
             branch:       $validated['branch'] ?? 'main',
+            businessId:   \Illuminate\Support\Facades\Auth::user()->business_id,
         )->onQueue('low');
 
         return response()->json([
@@ -1039,7 +1040,20 @@ class DashboardController extends Controller
 
     public function apiMcpServers(): JsonResponse
     {
-        return response()->json(McpServer::orderBy('name')->get());
+        // Own servers + platform-wide ones (business_id IS NULL, e.g. the
+        // OmniVoice server media:register-mcp installs) — never another
+        // tenant's. See McpServer's docblock for why this is filtered here
+        // rather than via a global scope.
+        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+
+        $servers = McpServer::where(function ($q) use ($businessId) {
+            $q->whereNull('business_id');
+            if ($businessId) {
+                $q->orWhere('business_id', $businessId);
+            }
+        })->orderBy('name')->get();
+
+        return response()->json($servers);
     }
 
     public function apiMcpServerCreate(Request $request): JsonResponse
@@ -1053,6 +1067,11 @@ class DashboardController extends Controller
             'env_vars'  => 'nullable|array',
         ]);
 
+        // A server created from a tenant's own dashboard is theirs alone —
+        // platform-wide (business_id null) servers are operator-provisioned
+        // only (e.g. media:register-mcp), never created through this endpoint.
+        $validated['business_id'] = \Illuminate\Support\Facades\Auth::user()->business_id;
+
         $server = McpServer::create($validated);
         IngestMcpServerCapabilities::dispatch($server->id);
 
@@ -1061,7 +1080,11 @@ class DashboardController extends Controller
 
     public function apiMcpServerDelete(string $id): JsonResponse
     {
-        McpServer::findOrFail($id)->delete();
+        // Only a server this tenant owns — never a platform-wide (null) one,
+        // never another tenant's.
+        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+
+        McpServer::where('id', $id)->where('business_id', $businessId)->firstOrFail()->delete();
 
         return response()->json(['deleted' => true]);
     }
@@ -1919,8 +1942,14 @@ class DashboardController extends Controller
 
     public function apiHashtagSets(Request $request): JsonResponse
     {
-        $platform = $request->get('platform');
-        $cacheKey = 'hashtag-sets:' . ($platform ?? 'all');
+        $platform   = $request->get('platform');
+        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        // HashtagSet is BusinessScope-guarded, so the query below is already
+        // tenant-correct — but Cache::remember() doesn't know that. Without
+        // business_id in the key, the first tenant to hit this endpoint after
+        // an hour's TTL expiry would have their hashtag sets served to every
+        // other tenant for the next hour.
+        $cacheKey = "hashtag-sets:{$businessId}:" . ($platform ?? 'all');
 
         $sets = Cache::remember($cacheKey, 3600, function () use ($platform) {
             $query = HashtagSet::orderByDesc('usage_count');
@@ -1946,9 +1975,10 @@ class DashboardController extends Controller
 
         $set = HashtagSet::create($validated);
 
-        // Bust cache
-        Cache::forget('hashtag-sets:' . $validated['platform']);
-        Cache::forget('hashtag-sets:all');
+        // Bust cache (tenant-scoped — see apiHashtagSets())
+        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        Cache::forget("hashtag-sets:{$businessId}:" . $validated['platform']);
+        Cache::forget("hashtag-sets:{$businessId}:all");
 
         return response()->json($set, 201);
     }
@@ -1956,11 +1986,12 @@ class DashboardController extends Controller
     public function apiDeleteHashtagSet(string $id): JsonResponse
     {
         $set = HashtagSet::findOrFail($id);
-        $platform = $set->platform;
+        $platform   = $set->platform;
+        $businessId = $set->business_id;
         $set->delete();
 
-        Cache::forget('hashtag-sets:' . $platform);
-        Cache::forget('hashtag-sets:all');
+        Cache::forget("hashtag-sets:{$businessId}:" . $platform);
+        Cache::forget("hashtag-sets:{$businessId}:all");
 
         return response()->json(['deleted' => true]);
     }

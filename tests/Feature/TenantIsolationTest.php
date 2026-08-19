@@ -7,13 +7,19 @@ use App\Models\AgentJob;
 use App\Models\Business;
 use App\Models\Campaign;
 use App\Models\ContentCalendar;
+use App\Models\KnowledgeBase;
+use App\Models\McpServer;
 use App\Models\User;
 use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\AI\OpenAIService;
+use App\Services\Knowledge\VectorStoreService;
+use App\Services\McpToolService;
+use App\Services\Memory\ContextAssembler;
 use App\Services\Social\SocialPublisher;
 use App\Workflows\ExecutionEnvelope;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -206,7 +212,13 @@ class TenantIsolationTest extends TestCase
     {
         config(['services.social.auto_post_enabled' => true, 'services.social.dry_run' => true]);
 
-        // Bypass the model guard to simulate a legacy ownerless row.
+        // content_calendar.business_id is NOT NULL at the DB level now (Gate 1,
+        // G1-5) — a real "legacy orphan" row can no longer be persisted, so this
+        // mutates an in-memory instance instead of writing/re-fetching one.
+        // publishEntry()'s null check reads $entry->business_id directly and
+        // never re-queries, so this still exercises the same defense-in-depth
+        // guard (kept deliberately, in case a pre-migration production row or a
+        // future raw-SQL bypass ever produces one).
         $entry = ContentCalendar::create([
             'business_id'   => $this->clientA->id,
             'title'         => 'Legacy orphan',
@@ -217,9 +229,9 @@ class TenantIsolationTest extends TestCase
             'moderation_status' => 'approved',
             'scheduled_at'  => now()->subMinute(),
         ]);
-        $entry->forceFill(['business_id' => null])->saveQuietly();
+        $entry->business_id = null;
 
-        $outcome = app(SocialPublisher::class)->publishEntry($entry->fresh());
+        $outcome = app(SocialPublisher::class)->publishEntry($entry);
 
         $this->assertSame(SocialPublisher::OUTCOME_NO_TENANT, $outcome['outcome']);
     }
@@ -252,5 +264,182 @@ class TenantIsolationTest extends TestCase
             $a->idempotencyKey('social.publish', ['entry-1']),
             $a->idempotencyKey('social.publish', ['entry-1']),
         );
+    }
+
+    // ── MCP servers ──────────────────────────────────────────────
+
+    public function test_mcp_tool_execution_never_resolves_another_tenants_server(): void
+    {
+        // Before the fix, resolveServer() matched on `name` alone with no
+        // tenant filter — any agent job could execute against any other
+        // tenant's registered MCP server (stdio command + env_vars, or an
+        // HTTP endpoint + arbitrary params).
+        McpServer::create([
+            'business_id' => $this->clientB->id,
+            'name'        => 'shared-name',
+            'transport'   => 'http',
+            'url'         => 'https://client-b.example.com/mcp',
+            'is_active'   => true,
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage("MCP server 'shared-name' not found or inactive.");
+
+        app(McpToolService::class)->execute('shared-name', 'some_tool', [], $this->clientA->id);
+    }
+
+    public function test_mcp_tool_execution_prefers_own_server_over_a_platform_wide_one_of_the_same_name(): void
+    {
+        Http::fake([
+            'client-a.example.com/*' => Http::response(['result' => ['from' => 'client-a']]),
+            'platform.example.com/*' => Http::response(['result' => ['from' => 'platform']]),
+        ]);
+
+        McpServer::create([
+            'business_id' => null,
+            'name'        => 'shared-name',
+            'transport'   => 'http',
+            'url'         => 'https://platform.example.com/mcp',
+            'is_active'   => true,
+        ]);
+        McpServer::create([
+            'business_id' => $this->clientA->id,
+            'name'        => 'shared-name',
+            'transport'   => 'http',
+            'url'         => 'https://client-a.example.com/mcp',
+            'is_active'   => true,
+        ]);
+
+        $result = app(McpToolService::class)->execute('shared-name', 'some_tool', [], $this->clientA->id);
+
+        $this->assertSame(['from' => 'client-a'], $result);
+    }
+
+    public function test_mcp_tool_execution_falls_back_to_a_platform_wide_server(): void
+    {
+        Http::fake(['platform.example.com/*' => Http::response(['result' => ['from' => 'platform']])]);
+
+        McpServer::create([
+            'business_id' => null,
+            'name'        => 'omnivoice',
+            'transport'   => 'http',
+            'url'         => 'https://platform.example.com/mcp',
+            'is_active'   => true,
+        ]);
+
+        $result = app(McpToolService::class)->execute('omnivoice', 'generate_speech', [], $this->clientA->id);
+
+        $this->assertSame(['from' => 'platform'], $result);
+    }
+
+    public function test_dashboard_mcp_server_list_excludes_another_tenants_servers(): void
+    {
+        $userA = User::factory()->create(['business_id' => $this->clientA->id]);
+
+        McpServer::create([
+            'business_id' => $this->clientA->id, 'name' => 'client-a-server',
+            'transport' => 'http', 'url' => 'https://a.example.com', 'is_active' => true,
+        ]);
+        McpServer::create([
+            'business_id' => $this->clientB->id, 'name' => 'client-b-server',
+            'transport' => 'http', 'url' => 'https://b.example.com', 'is_active' => true,
+        ]);
+        McpServer::create([
+            'business_id' => null, 'name' => 'platform-server',
+            'transport' => 'http', 'url' => 'https://platform.example.com', 'is_active' => true,
+        ]);
+
+        $body = $this->actingAs($userA)
+            ->getJson('/dashboard/api/mcp-servers')
+            ->assertSuccessful()
+            ->getContent();
+
+        $this->assertStringContainsString('client-a-server', $body);
+        $this->assertStringContainsString('platform-server', $body);
+        $this->assertStringNotContainsString('client-b-server', $body);
+    }
+
+    public function test_dashboard_cannot_delete_another_tenants_mcp_server(): void
+    {
+        $userA = User::factory()->create(['business_id' => $this->clientA->id]);
+
+        $server = McpServer::create([
+            'business_id' => $this->clientB->id, 'name' => 'client-b-server',
+            'transport' => 'http', 'url' => 'https://b.example.com', 'is_active' => true,
+        ]);
+
+        $this->actingAs($userA)
+            ->deleteJson("/dashboard/api/mcp-servers/{$server->id}")
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('mcp_servers', ['id' => $server->id]);
+    }
+
+    // ── Knowledge base fallback retrieval ───────────────────────────
+
+    /**
+     * Rows with no index_tree (inserted directly, bypassing VectorStoreService's
+     * PageIndex build — same shape as "legacy" data the class already handles)
+     * skip pageIndexSearch()'s catalog entirely and fall straight through to
+     * textFallbackSearch()'s plain ILIKE query, with no AI call involved. That
+     * keeps this test deterministic while still exercising the exact query
+     * this fix changed.
+     */
+    public function test_vector_store_search_excludes_another_tenants_knowledge(): void
+    {
+        KnowledgeBase::create([
+            'business_id' => $this->clientA->id,
+            'title'       => 'Client A pricing strategy',
+            'content'     => 'Our unique-marker-alpha pricing strategy is confidential.',
+            'category'    => 'general',
+        ]);
+        KnowledgeBase::create([
+            'business_id' => $this->clientB->id,
+            'title'       => 'Client B pricing strategy',
+            'content'     => 'Our unique-marker-alpha pricing strategy is also confidential.',
+            'category'    => 'general',
+        ]);
+
+        $results = app(VectorStoreService::class)->search(
+            query: 'unique-marker-alpha',
+            topK: 10,
+            businessId: $this->clientA->id,
+        );
+
+        $titles = array_column($results, 'title');
+        $this->assertContains('Client A pricing strategy', $titles);
+        $this->assertNotContains('Client B pricing strategy', $titles);
+    }
+
+    public function test_vector_store_search_still_returns_platform_wide_shared_knowledge(): void
+    {
+        KnowledgeBase::create([
+            'business_id' => null,
+            'title'       => 'Shared playbook',
+            'content'     => 'Platform-wide unique-marker-beta best practice.',
+            'category'    => 'general',
+        ]);
+
+        $results = app(VectorStoreService::class)->search(
+            query: 'unique-marker-beta',
+            topK: 10,
+            businessId: $this->clientA->id,
+        );
+
+        $this->assertContains('Shared playbook', array_column($results, 'title'));
+    }
+
+    public function test_context_assembler_fallback_never_leaks_another_tenants_knowledge(): void
+    {
+        KnowledgeBase::create([
+            'business_id' => $this->clientB->id,
+            'title'       => 'Client B confidential notes',
+            'content'     => 'unique-marker-gamma internal notes.',
+            'category'    => 'general',
+        ]);
+
+        $results = app(ContextAssembler::class)->retrieve($this->clientA->id, 'unique-marker-gamma');
+
+        $this->assertNotContains('Client B confidential notes', array_column($results, 'title'));
     }
 }

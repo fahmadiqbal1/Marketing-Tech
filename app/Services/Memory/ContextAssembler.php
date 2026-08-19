@@ -65,9 +65,14 @@ class ContextAssembler
         }
 
         // 2. Thin/cold → supplement via the knowledge search (PageIndex → ILIKE).
+        // $businessId is explicit here (not left to KnowledgeBase's own
+        // TenantOrSharedScope) because this call runs inside a queue worker —
+        // that scope is a deliberate no-op there (see its docblock), so
+        // without this, an agent's fallback retrieval could surface another
+        // tenant's manually-entered knowledge or GitHub-imported content.
         try {
             $need   = max(1, $topK - count($results)) + 2;
-            $legacy = $this->knowledge->search($query, $need, null, $categories);
+            $legacy = $this->knowledge->search($query, $need, null, $categories, $businessId);
             foreach ($legacy as $item) {
                 $key = md5(mb_substr((string) ($item['content'] ?? ''), 0, 200, 'UTF-8'));
                 if (isset($seen[$key])) {
