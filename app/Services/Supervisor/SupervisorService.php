@@ -2,9 +2,11 @@
 
 namespace App\Services\Supervisor;
 
+use App\Models\Business;
 use App\Models\Workflow;
 use App\Models\AgentJob;
 use App\Models\SystemEvent;
+use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
 use App\Workflows\WorkflowDispatcher;
 use Illuminate\Support\Facades\Cache;
@@ -22,6 +24,7 @@ class SupervisorService
     public function __construct(
         private readonly TelegramBotService  $telegram,
         private readonly WorkflowDispatcher  $dispatcher,
+        private readonly ApiCredentialService $credentials,
     ) {}
 
     /**
@@ -31,7 +34,6 @@ class SupervisorService
     {
         $this->detectStuckWorkflows();
         $this->detectStuckAgentJobs();
-        $this->processDeadLetterQueue();
         $this->sendPendingAlerts();
         $this->updateHealthMetrics();
     }
@@ -67,7 +69,8 @@ class SupervisorService
             $this->alertAdmin(
                 "💀 Workflow permanently failed",
                 "ID: `{$workflow->id}`\nName: {$workflow->name}\nError: " . substr($error, 0, 200),
-                $workflow->chat_id
+                $workflow->chat_id,
+                $workflow->business_id,
             );
         }
     }
@@ -103,13 +106,27 @@ class SupervisorService
             $this->emitEvent(
                 'workflow_stuck', 'warning', 'Workflow', $workflow->id,
                 "Workflow stuck in {$workflow->status} for " . now()->diffInMinutes($workflow->updated_at) . " minutes",
-                ['status' => $workflow->status]
+                ['status' => $workflow->status],
+                businessId: $workflow->business_id,
             );
 
-            // Re-dispatch if retry budget allows
             if ($workflow->retry_count < $workflow->max_retries) {
+                // Re-dispatch if retry budget allows.
                 $workflow->update(['status' => Workflow::STATUS_FAILED, 'error_message' => 'Stuck - auto-recovered']);
                 app(WorkflowDispatcher::class)->retry($workflow->id);
+            } else {
+                // Retry budget already exhausted — this used to fall through
+                // and do nothing at all (no fail, no dead-letter, no alert),
+                // so the same stuck workflow got silently re-logged every
+                // minute forever. Terminate it for real.
+                $workflow->update(['status' => Workflow::STATUS_FAILED, 'error_message' => 'Stuck - retry budget exhausted']);
+                $this->deadLetter('workflow', $workflow->id, 'Stuck in ' . $workflow->status . ' — retry budget exhausted', $workflow->input_payload ?? []);
+                $this->emitEvent(
+                    'workflow_stuck_terminal', 'error', 'Workflow', $workflow->id,
+                    "Workflow \"{$workflow->name}\" stuck and out of retries — needs an operator.",
+                    ['status' => $workflow->status],
+                    businessId: $workflow->business_id,
+                );
             }
         }
     }
@@ -132,58 +149,90 @@ class SupervisorService
             ]);
 
             $this->emitEvent(
-                'agent_job_stuck', 'warning', 'AgentJob', $job->id,
-                "Agent job stuck: {$job->agent_type}", []
+                'agent_job_stuck', 'error', 'AgentJob', $job->id,
+                "Agent job stuck: {$job->agent_type}", [],
+                businessId: $job->business_id,
             );
-        }
-    }
 
-    /**
-     * Process items in the dead-letter queue — notify admin.
-     */
-    private function processDeadLetterQueue(): void
-    {
-        $key   = 'ops:dead_letter_queue';
-        $items = [];
-
-        // Pop up to 10 items from the dead-letter list
-        for ($i = 0; $i < 10; $i++) {
-            $item = Cache::store('redis')->get($key . ':' . $i);
-            if ($item) {
-                $items[] = json_decode($item, true);
-                Cache::store('redis')->forget($key . ':' . $i);
+            // The owner's last message was "agent started..." with nothing
+            // ever following it — force-failing the AgentJob here bypassed
+            // BaseAgent::notifyUser() entirely. Tell them directly, the same
+            // way a normal failure would.
+            if ($job->chat_id) {
+                try {
+                    $bot = $job->business_id
+                        ? $this->telegram->forBusiness(Business::findOrFail($job->business_id), $this->credentials)
+                        : $this->telegram;
+                    $bot->sendMessage((int) $job->chat_id, "⚠️ Your {$job->agent_type} request timed out and was stopped.");
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to notify owner of stuck agent job', ['error' => $e->getMessage()]);
+                }
             }
         }
-
-        foreach ($items as $item) {
-            $this->alertAdmin(
-                "🪦 Dead-letter item",
-                "Type: {$item['entity_type']}\nID: {$item['entity_id']}\nError: " . substr($item['error'], 0, 150)
-            );
-        }
     }
 
     /**
-     * Send pending Telegram notifications for error events.
+     * Send pending Telegram notifications for error/critical events.
+     *
+     * SystemEvent::emit()'s $chatId was never passed a non-null value
+     * anywhere in the codebase — this query used to filter on it and
+     * therefore always returned nothing. business_id is the field that
+     * actually gets set by callers (publish failures, compliance blocks,
+     * circuit breaker opens, ...); resolve THAT business's own bot
+     * (forBusiness()) and broadcast to every chat id it has configured,
+     * matching the pattern SendCalendarApprovalCardJob already uses.
      */
     private function sendPendingAlerts(): void
     {
-        $pendingEvents = SystemEvent::where('severity', 'error')
+        $pendingEvents = SystemEvent::whereIn('severity', ['error', 'critical'])
             ->where('notified', false)
             ->where('occurred_at', '<', now()->subMinutes(2)) // slight delay to batch
-            ->where('chat_id', '!=', null)
-            ->limit(5)
-            ->get();
+            ->whereNotNull('business_id')
+            ->limit(20)
+            ->get()
+            ->groupBy('business_id');
 
-        foreach ($pendingEvents as $event) {
+        foreach ($pendingEvents as $businessId => $events) {
+            $business = Business::find($businessId);
+
+            if (! $business) {
+                // Tenant no longer exists — nothing to route to; stop retrying.
+                SystemEvent::whereIn('id', $events->pluck('id'))->update(['notified' => true]);
+                continue;
+            }
+
+            $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
+            if (empty($allowed)) {
+                // No configured chat to send to — leaving notified=false would
+                // just re-select these every tick forever with nowhere to go.
+                // The event row itself still exists for the dashboard/API.
+                SystemEvent::whereIn('id', $events->pluck('id'))->update(['notified' => true]);
+                continue;
+            }
+
             try {
-                $this->telegram->sendMessage(
-                    (int) $event->chat_id,
-                    "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}"
-                );
-                $event->update(['notified' => true]);
+                $tenantBot = $this->telegram->forBusiness($business, $this->credentials);
             } catch (\Throwable $e) {
-                Log::warning("Failed to send alert notification", ['error' => $e->getMessage()]);
+                Log::warning('sendPendingAlerts: could not bind bot for business', [
+                    'business' => $business->slug,
+                    'error'    => $e->getMessage(),
+                ]);
+                continue;
+            }
+
+            foreach ($events as $event) {
+                $sentAny = false;
+                foreach ($allowed as $chatId) {
+                    try {
+                        $tenantBot->sendMessage((int) $chatId, "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}");
+                        $sentAny = true;
+                    } catch (\Throwable $e) {
+                        Log::warning("Failed to send alert notification", ['error' => $e->getMessage()]);
+                    }
+                }
+                if ($sentAny) {
+                    $event->update(['notified' => true]);
+                }
             }
         }
     }
@@ -209,9 +258,11 @@ class SupervisorService
     }
 
     /**
-     * Send an alert to the admin Telegram chat.
+     * Send an alert to the admin Telegram chat, and optionally to the owning
+     * tenant's own chat (via their own bot, not the platform default —
+     * a BYO-bot tenant's chat id is meaningless to the global bot token).
      */
-    private function alertAdmin(string $title, string $body, ?int $userChatId = null): void
+    private function alertAdmin(string $title, string $body, ?int $userChatId = null, ?string $businessId = null): void
     {
         $adminChatId = (int) config('agents.telegram.admin_chat_id');
 
@@ -227,15 +278,24 @@ class SupervisorService
 
         if ($userChatId && $userChatId !== $adminChatId) {
             try {
-                $this->telegram->sendMessage($userChatId, $message);
+                $bot = $businessId
+                    ? $this->telegram->forBusiness(Business::findOrFail($businessId), $this->credentials)
+                    : $this->telegram;
+                $bot->sendMessage($userChatId, $message);
             } catch (\Throwable $e) {
-                // Silent — user chat may be stale
+                // Silent — user chat may be stale, or business has no bot configured.
             }
         }
     }
 
     /**
-     * Push an item to the dead-letter queue.
+     * Persist a permanently-failed item's payload for 7 days (audit trail /
+     * future replay — see the remediation plan's dead-letter recovery work).
+     * Write-only: the reader this used to have (`processDeadLetterQueue`)
+     * keyed by a 0-9 index while this writes a timestamp-suffixed key, so it
+     * could never read back anything it wrote. Notification for these two
+     * call sites already happens synchronously via alertAdmin() at the same
+     * point, so removing the dead reader lost no owner-visible behavior.
      */
     private function deadLetter(string $entityType, string $entityId, string $error, array $payload): void
     {
@@ -264,6 +324,7 @@ class SupervisorService
         string  $message,
         array   $payload,
         ?int    $chatId = null,
+        ?string $businessId = null,
     ): void {
         try {
             SystemEvent::create([
@@ -275,6 +336,7 @@ class SupervisorService
                 'message'     => $message,
                 'payload'     => $payload,
                 'chat_id'     => $chatId,
+                'business_id' => $businessId,
             ]);
         } catch (\Throwable $e) {
             Log::warning("Failed to emit system event", ['error' => $e->getMessage()]);

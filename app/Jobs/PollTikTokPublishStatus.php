@@ -86,10 +86,15 @@ class PollTikTokPublishStatus implements ShouldQueue
             'last_error'       => null,
         ]);
 
-        SystemEvent::create([
-            'level'   => 'info',
-            'message' => "[TikTok] Video publish confirmed: publish_id={$this->publishId}" . ($videoId ? " video_id={$videoId}" : '') . " for entry \"{$entry->title}\"",
-        ]);
+        SystemEvent::emit(
+            type:       'tiktok.publish_confirmed',
+            message:    "[TikTok] Video publish confirmed: publish_id={$this->publishId}" . ($videoId ? " video_id={$videoId}" : '') . " for entry \"{$entry->title}\"",
+            severity:   'info',
+            source:     'social',
+            entityId:   $entry->id,
+            entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
+        );
     }
 
     private function handleFailed(ContentCalendar $entry, ?string $reason): void
@@ -99,10 +104,18 @@ class PollTikTokPublishStatus implements ShouldQueue
             'last_error' => "TikTok publish failed: " . ($reason ?? 'unknown reason'),
         ]);
 
-        SystemEvent::create([
-            'level'   => 'error',
-            'message' => "[TikTok] Video publish FAILED: publish_id={$this->publishId} reason={$reason} for entry \"{$entry->title}\"",
-        ]);
+        // Was ['level' => 'error'] — SystemEvent has no `level` column, only
+        // `severity`, so this landed as info and the owner never learned a
+        // scheduled TikTok post had failed.
+        SystemEvent::emit(
+            type:       'tiktok.publish_failed',
+            message:    "[TikTok] Video publish FAILED: publish_id={$this->publishId} reason={$reason} for entry \"{$entry->title}\"",
+            severity:   'error',
+            source:     'social',
+            entityId:   $entry->id,
+            entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
+        );
     }
 
     private function scheduleRetryOrAbandon(ContentCalendar $entry): void
@@ -110,10 +123,15 @@ class PollTikTokPublishStatus implements ShouldQueue
         if ($this->attempt >= self::MAX_POLLS - 1) {
             // Leave entry as published — TikTok may still finish processing
             Log::warning("[TikTok] PollPublishStatus: max polls reached for publish_id={$this->publishId}. Leaving entry as-is.");
-            SystemEvent::create([
-                'level'   => 'warning',
-                'message' => "[TikTok] Publish status unconfirmed after " . self::MAX_POLLS . " polls for \"{$entry->title}\" — TikTok may still be processing.",
-            ]);
+            SystemEvent::emit(
+                type:       'tiktok.publish_unconfirmed',
+                message:    "[TikTok] Publish status unconfirmed after " . self::MAX_POLLS . " polls for \"{$entry->title}\" — TikTok may still be processing.",
+                severity:   'warning',
+                source:     'social',
+                entityId:   $entry->id,
+                entityType: 'ContentCalendar',
+                businessId: $entry->business_id,
+            );
             return;
         }
 

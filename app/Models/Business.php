@@ -25,6 +25,22 @@ class Business extends Model
         return $this->hasMany(User::class);
     }
 
+    // ── Telegram ─────────────────────────────────────────────────────────────
+
+    /**
+     * Match a Telegram chat id to the business that has it in
+     * settings.telegram_allowed_chat_ids. Was duplicated verbatim in four
+     * places (TelegramBotService, CommandHandler, ProcessCampaignRequest,
+     * CampaignApprovalService) — one copy here instead.
+     */
+    public static function forTelegramChat(int $chatId): ?self
+    {
+        return static::all()->first(function (self $b) use ($chatId) {
+            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
+            return in_array($chatId, array_map('intval', $allowed), true);
+        });
+    }
+
     public function socialAccounts(): HasMany
     {
         return $this->hasMany(SocialAccount::class)->withoutGlobalScopes();

@@ -113,12 +113,7 @@ class CampaignApprovalService
     /** Match a Telegram chat id to the business whose allowed chat ids contain it. */
     private function resolveBusinessId(int $chatId): ?string
     {
-        $business = Business::all()->first(function (Business $b) use ($chatId) {
-            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
-            return in_array($chatId, array_map('intval', $allowed), true);
-        });
-
-        return $business?->id;
+        return Business::forTelegramChat($chatId)?->id;
     }
 
     public function requestEdit(string $campaignId, int $chatId, int $msgId): void

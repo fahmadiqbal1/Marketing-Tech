@@ -356,6 +356,7 @@ class CircuitBreaker
                 entityId:   $scope->tenant,
                 entityType: 'Business',
                 payload:    ['scope' => $key, 'tool' => $scope->tool, 'target' => $scope->target],
+                businessId: $scope->tenant,
             );
         } catch (\Throwable $e) {
             Log::debug('CircuitBreaker: could not emit system event', ['error' => $e->getMessage()]);

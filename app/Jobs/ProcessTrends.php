@@ -123,10 +123,14 @@ class ProcessTrends implements ShouldQueue
             $cooldownKey = "auto-trend-action:{$business->id}:{$platform}:{$topicHash}:last_run";
 
             // LOG BEFORE ACTING — anti-spam audit trail (include business name).
-            SystemEvent::create([
-                'message' => "ProcessTrends [{$business->name} · {$platform}]: detected pattern '{$topic}' (frequency={$frequency}). ".
+            SystemEvent::emit(
+                type:       'process_trends.detected',
+                message:    "ProcessTrends [{$business->name} · {$platform}]: detected pattern '{$topic}' (frequency={$frequency}). ".
                     (Cache::has($cooldownKey) ? 'Cooldown active — skipping.' : 'Dispatching ContentAgent to draft a post.'),
-            ]);
+                severity:   'info',
+                source:     'social',
+                businessId: $business->id,
+            );
 
             if (Cache::has($cooldownKey)) {
                 continue;

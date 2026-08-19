@@ -264,6 +264,7 @@ class SocialPublisher
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
         );
 
         Log::error('SocialPublisher refused to publish', ['entry_id' => $entry->id, 'reason' => $reason]);

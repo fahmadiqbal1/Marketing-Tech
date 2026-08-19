@@ -17,6 +17,7 @@ class SystemEvent extends Model
         'message',
         'payload',
         'chat_id',
+        'business_id',
         'notified',
         'occurred_at',
     ];
@@ -36,6 +37,14 @@ class SystemEvent extends Model
         'notified'   => false,
     ];
 
+    /**
+     * @param ?string $businessId Owning tenant. Required for
+     *   SupervisorService::sendPendingAlerts() to route an error/critical
+     *   event to Telegram at all — it resolves that business's own bot
+     *   (TelegramBotService::forBusiness()) and broadcasts to every chat id
+     *   configured on it. An event with no business_id can never be
+     *   delivered by the generic alert sweep, only ever logged.
+     */
     public static function emit(
         string  $type,
         string  $message,
@@ -45,6 +54,7 @@ class SystemEvent extends Model
         ?string $entityType  = null,
         array   $payload     = [],
         ?int    $chatId      = null,
+        ?string $businessId  = null,
     ): void {
         try {
             static::create([
@@ -56,6 +66,7 @@ class SystemEvent extends Model
                 'message'     => $message,
                 'payload'     => $payload,
                 'chat_id'     => $chatId,
+                'business_id' => $businessId,
                 'occurred_at' => now(),
             ]);
         } catch (\Throwable $e) {

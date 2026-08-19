@@ -117,9 +117,6 @@ class ProcessCampaignRequest implements ShouldQueue
 
     private function resolveBusiness(): ?Business
     {
-        return Business::all()->first(function (Business $b) {
-            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
-            return in_array($this->chatId, array_map('intval', $allowed), true);
-        });
+        return Business::forTelegramChat($this->chatId);
     }
 }

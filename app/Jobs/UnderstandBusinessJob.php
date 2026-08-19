@@ -63,10 +63,13 @@ class UnderstandBusinessJob implements ShouldQueue
         $scraped .= $this->scrapeSocialMeta($sources);
 
         if (mb_strlen(trim($scraped)) < 200) {
-            SystemEvent::create([
-                'level'   => 'warning',
-                'message' => "UnderstandBusiness [{$business->name}]: scrape yielded too little text from {$website} — skipped AI understanding.",
-            ]);
+            SystemEvent::emit(
+                type:       'understand_business.scrape_thin',
+                message:    "UnderstandBusiness [{$business->name}]: scrape yielded too little text from {$website} — skipped AI understanding.",
+                severity:   'warning',
+                source:     'onboarding',
+                businessId: $business->id,
+            );
             return;
         }
 
@@ -135,10 +138,13 @@ class UnderstandBusinessJob implements ShouldQueue
             ->where('id', $kbId)->orWhere('parent_id', $kbId)
             ->update(['business_id' => $business->id]);
 
-        SystemEvent::create([
-            'level'   => 'info',
-            'message' => "UnderstandBusiness [{$business->name}]: website understood — profile enriched, business-context knowledge stored.",
-        ]);
+        SystemEvent::emit(
+            type:       'understand_business.completed',
+            message:    "UnderstandBusiness [{$business->name}]: website understood — profile enriched, business-context knowledge stored.",
+            severity:   'info',
+            source:     'onboarding',
+            businessId: $business->id,
+        );
 
         // Let the existing assessor re-score confidence + queue next questions.
         AssessBusinessProfileJob::dispatch($business->id);

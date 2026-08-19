@@ -91,10 +91,15 @@ class YouTubeService implements SocialPlatformInterface
             $duration = (int) ($entry->metadata['duration_seconds'] ?? 0);
             if ($duration > 60) {
                 Log::warning("[YouTube] Shorts duration {$duration}s exceeds 60s limit for entry {$entry->id} — YouTube may not treat this as a Short.");
-                \App\Models\SystemEvent::create([
-                    'level'   => 'warning',
-                    'message' => "[YouTube] Shorts post \"{$entry->title}\" has duration {$duration}s (>60s) — may not qualify as a Short.",
-                ]);
+                \App\Models\SystemEvent::emit(
+                    type:       'youtube.shorts_duration_warning',
+                    message:    "[YouTube] Shorts post \"{$entry->title}\" has duration {$duration}s (>60s) — may not qualify as a Short.",
+                    severity:   'warning',
+                    source:     'social',
+                    entityId:   $entry->id,
+                    entityType: 'ContentCalendar',
+                    businessId: $entry->business_id,
+                );
             }
         }
 

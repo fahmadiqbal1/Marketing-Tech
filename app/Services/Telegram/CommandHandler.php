@@ -9,17 +9,31 @@ use Illuminate\Support\Str;
 
 class CommandHandler
 {
+    /**
+     * The tenant-bound TelegramBotService instance for the request currently
+     * being handled — see handle()'s $boundBot param. TelegramBotService
+     * injects this class once via the container; a plain shallow `clone $this`
+     * inside forBusiness() does NOT re-resolve constructor dependencies, so
+     * every TelegramBotService clone (i.e. every tenant) shares this SAME
+     * CommandHandler instance. bot() used to resolve a brand new
+     * app(TelegramBotService::class) on every call — always the unbound
+     * global-token instance, never the tenant's own bot.
+     */
+    private ?TelegramBotService $boundBot = null;
+
     public function __construct(
         private readonly AgentOrchestrator $orchestrator,
     ) {}
 
     private function bot(): TelegramBotService
     {
-        return app(TelegramBotService::class);
+        return $this->boundBot ?? app(TelegramBotService::class);
     }
 
-    public function handle(string $text, array $message, int $chatId, int $userId): void
+    public function handle(string $text, array $message, int $chatId, int $userId, ?TelegramBotService $boundBot = null): void
     {
+        $this->boundBot = $boundBot;
+
         // Extract command and args — strip @BotName suffix
         $parts   = explode(' ', trim($text), 2);
         $command = strtolower(explode('@', $parts[0])[0]);
@@ -76,12 +90,17 @@ MSG
 
     private function handleStatus(int $chatId): void
     {
-        $pendingCount  = AgentJob::where('status', 'pending')->count();
-        $runningCount  = AgentJob::where('status', 'running')->count();
-        $failedCount   = AgentJob::where('status', 'failed')
+        // AgentJob's BusinessScope is a deliberate no-op here (webhook context
+        // has no authenticated session) — an unscoped query returns every
+        // tenant's jobs, not just the chat's own business.
+        $businessId = $this->resolveBusinessForChat($chatId)?->id;
+
+        $pendingCount  = AgentJob::where('business_id', $businessId)->where('status', 'pending')->count();
+        $runningCount  = AgentJob::where('business_id', $businessId)->where('status', 'running')->count();
+        $failedCount   = AgentJob::where('business_id', $businessId)->where('status', 'failed')
             ->where('created_at', '>=', now()->subDay())
             ->count();
-        $completedToday = AgentJob::where('status', 'completed')
+        $completedToday = AgentJob::where('business_id', $businessId)->where('status', 'completed')
             ->whereDate('completed_at', today())
             ->count();
 
@@ -107,7 +126,8 @@ MSG
 
     private function handleJobs(int $chatId): void
     {
-        $jobs = AgentJob::whereIn('status', ['pending', 'running'])
+        $jobs = AgentJob::where('business_id', $this->resolveBusinessForChat($chatId)?->id)
+            ->whereIn('status', ['pending', 'running'])
             ->orderBy('created_at', 'desc')
             ->limit(10)
             ->get();
@@ -265,6 +285,7 @@ MSG
             chatId:      $chatId,
             userId:      $userId,
             messageId:   null,
+            businessId:  $this->resolveBusinessForChat($chatId)?->id,
         );
     }
 
@@ -286,6 +307,14 @@ MSG
             return;
         }
 
+        // Unscoped lookup above (BusinessScope no-ops here) — without this,
+        // any authorised chat could cancel any OTHER business's job by id.
+        $businessId = $this->resolveBusinessForChat($chatId)?->id;
+        if ($job->business_id !== null && $job->business_id !== $businessId) {
+            $this->bot()->sendMessage($chatId, "❌ Job `{$jobId}` not found.");
+            return;
+        }
+
         if ($job->status === 'completed') {
             $this->bot()->sendMessage($chatId, "✅ Job `{$jobId}` already completed.");
             return;
@@ -302,6 +331,7 @@ MSG
             chatId:      $chatId,
             userId:      $userId,
             messageId:   null,
+            businessId:  $this->resolveBusinessForChat($chatId)?->id,
         );
     }
 
@@ -318,7 +348,8 @@ MSG
 
     private function handleLogs(int $chatId): void
     {
-        $recentErrors = AgentJob::where('status', 'failed')
+        $recentErrors = AgentJob::where('business_id', $this->resolveBusinessForChat($chatId)?->id)
+            ->where('status', 'failed')
             ->orderBy('updated_at', 'desc')
             ->limit(5)
             ->get(['id', 'agent_type', 'error_message', 'updated_at']);
@@ -342,11 +373,18 @@ MSG
         $this->bot()->sendTypingIndicator($chatId);
         $this->bot()->sendMessage($chatId, "⚡ Dispatching to {$agentType} agent...");
 
+        // These six slash commands (/campaign /content /media /hire /growth
+        // /knowledge) are the most-used entry points in the whole bot and
+        // never passed businessId — every job they created had business_id
+        // null, exactly the tenant-spine gap the 2026-08-03 hardening work
+        // was meant to close everywhere. TelegramBotService::handleFreeText()
+        // already resolves and passes it correctly; this matches that.
         $this->orchestrator->dispatch(
             agentType:   $agentType,
             instruction: $instruction,
             chatId:      $chatId,
             userId:      $userId,
+            businessId:  $this->resolveBusinessForChat($chatId)?->id,
         );
     }
 
@@ -445,16 +483,9 @@ MSG
         return '`[' . str_repeat('█', $filled) . str_repeat('░', 10 - $filled) . ']`';
     }
 
-    /**
-     * Resolve which Business a Telegram chat_id belongs to by scanning
-     * businesses.settings.telegram_allowed_chat_ids.
-     */
     private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
     {
-        return \App\Models\Business::all()->first(function ($b) use ($chatId) {
-            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
-            return in_array($chatId, array_map('intval', $allowed), true);
-        });
+        return \App\Models\Business::forTelegramChat($chatId);
     }
 
     /**

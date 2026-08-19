@@ -100,10 +100,15 @@ class FetchSocialMetrics implements ShouldQueue
         }
 
         if ($fetched > 0 || $failed > 0) {
-            SystemEvent::create([
-                'level' => $failed > 0 ? 'warning' : 'info',
-                'message' => "FetchSocialMetrics: fetched={$fetched}, failed={$failed}",
-            ]);
+            // Cross-tenant summary (loops every business's posts) — no single
+            // business_id to attach, so this is deliberately not routed to
+            // any one owner's Telegram; it's operator/dashboard visibility.
+            SystemEvent::emit(
+                type:     'social.metrics_fetch_summary',
+                message:  "FetchSocialMetrics: fetched={$fetched}, failed={$failed}",
+                severity: $failed > 0 ? 'warning' : 'info',
+                source:   'social',
+            );
         }
     }
 }

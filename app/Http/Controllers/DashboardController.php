@@ -425,12 +425,23 @@ class DashboardController extends Controller
         ]);
 
         // 4. Notify via Telegram (if enabled)
+        // Was sendMessage([...]) — an array where sendMessage(int $chatId, string
+        // $text) expects an int, a guaranteed TypeError silently swallowed by
+        // this catch. Candidate-application alerts never reached the owner.
         try {
-            $agent->telegram->sendMessage([
-                'text' => "New candidate applied: " . ($parseResult['data']['name'] ?? 'Unknown'),
-            ]);
+            $jobPosting = \App\Models\JobPosting::find($args['job_id']);
+            $business   = $jobPosting?->business_id ? \App\Models\Business::find($jobPosting->business_id) : null;
+            $allowed    = (array) ($business?->settings['telegram_allowed_chat_ids'] ?? []);
+
+            if ($business && ! empty($allowed)) {
+                $tenantBot = $agent->telegram->forBusiness($business, app(\App\Services\ApiCredentialService::class));
+                $text      = "New candidate applied: " . ($parseResult['data']['name'] ?? 'Unknown');
+                foreach ($allowed as $chatId) {
+                    $tenantBot->sendMessage((int) $chatId, $text);
+                }
+            }
         } catch (\Throwable $e) {
-            // Ignore Telegram errors
+            Log::warning('apiCandidateApply: failed to notify Telegram', ['error' => $e->getMessage()]);
         }
 
         return response()->json(['success' => true, 'candidate_id' => $candidateId]);

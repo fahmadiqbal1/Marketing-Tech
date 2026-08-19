@@ -108,9 +108,9 @@ class TelegramBotService
         $text   = $message['text'] ?? '';
 
         // Enforce allowlist
-        if (! $this->isAuthorised($userId)) {
-            $this->sendMessage($chatId, '⛔ Access denied. Your user ID is not authorised.');
-            Log::warning('Unauthorised Telegram access attempt', ['user_id' => $userId]);
+        if (! $this->isAuthorised($chatId)) {
+            $this->sendMessage($chatId, '⛔ Access denied. This chat is not authorised.');
+            Log::warning('Unauthorised Telegram access attempt', ['chat_id' => $chatId, 'user_id' => $userId]);
             return;
         }
 
@@ -193,7 +193,7 @@ class TelegramBotService
 
         // Route commands vs free-form messages
         if (str_starts_with($text, '/')) {
-            $this->commandHandler->handle($text, $message, $chatId, $userId);
+            $this->commandHandler->handle($text, $message, $chatId, $userId, $this);
         } else {
             // Free-form text → check if it looks like a campaign request, else fall through to agent
             $this->handleFreeText($text, $message, $chatId, $userId);
@@ -240,10 +240,7 @@ class TelegramBotService
     /** Resolve which business a chat belongs to via allowed_chat_ids. */
     private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
     {
-        return \App\Models\Business::all()->first(function ($b) use ($chatId) {
-            $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
-            return in_array($chatId, array_map('intval', $allowed), true);
-        });
+        return \App\Models\Business::forTelegramChat($chatId);
     }
 
     /**
@@ -267,8 +264,8 @@ class TelegramBotService
             'data'        => $data,
         ]);
 
-        if (! $this->isAuthorised($userId)) {
-            $this->sendMessage($chatId, "⛔ User {$userId} not in this business's allowed list.");
+        if (! $this->isAuthorised($chatId)) {
+            $this->sendMessage($chatId, "⛔ This chat is not in this business's allowed list.");
             return;
         }
 
@@ -1482,9 +1479,50 @@ SYS;
 
     // ── Private helpers ───────────────────────────────────────────
 
-    private function isAuthorised(int $userId): bool
+    /**
+     * $allowedUsers is populated from business.settings.telegram_allowed_chat_ids
+     * (see forBusiness()) — despite the property name, it has always held
+     * CHAT ids, not user ids; the two call sites below used to pass the
+     * Telegram *user* id, which only worked by coincidence in a 1:1 DM
+     * (chat.id === from.id) and silently denied real owners in any group
+     * chat while a colliding numeric user id elsewhere would be authorised.
+     *
+     * Also fixes a real fail-open: empty($this->allowedUsers) used to mean
+     * "no allowlist configured yet, so let anyone through" — permanently,
+     * for as long as the owner never touched that dashboard field. Now: the
+     * first chat that ever messages a tenant-bound bot with no allowlist
+     * configured is bootstrapped as the sole allowed chat (this is a
+     * single-operator product — there is one legitimate first sender, not
+     * an open door), and everyone after that is checked against it. The
+     * unbound/global singleton (no business context) has nowhere to persist
+     * a bootstrap to, so it now denies rather than allowing everyone.
+     */
+    private function isAuthorised(int $chatId): bool
     {
-        return empty($this->allowedUsers) || in_array($userId, $this->allowedUsers, true);
+        if (! empty($this->allowedUsers)) {
+            return in_array($chatId, $this->allowedUsers, true);
+        }
+
+        if (! $this->businessId) {
+            return false;
+        }
+
+        $business = \App\Models\Business::find($this->businessId);
+        if (! $business) {
+            return false;
+        }
+
+        $settings = $business->settings ?? [];
+        $settings['telegram_allowed_chat_ids'] = [$chatId];
+        $business->update(['settings' => $settings]);
+        $this->allowedUsers = [$chatId];
+
+        Log::info('TelegramBotService: bootstrapped telegram_allowed_chat_ids to first sender', [
+            'business_id' => $this->businessId,
+            'chat_id'     => $chatId,
+        ]);
+
+        return true;
     }
 
     public function apiCall(string $method, array $payload): array

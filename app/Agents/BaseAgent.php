@@ -1263,12 +1263,28 @@ PROMPT;
 
     protected function notifyUser(AgentJob $job, string $message): void
     {
-        if ($job->chat_id) {
-            try {
-                $this->telegram->sendMessage($job->chat_id, $message);
-            } catch (\Throwable $e) {
-                Log::warning('Failed to notify user', ['error' => $e->getMessage()]);
-            }
+        if (! $job->chat_id) {
+            return;
+        }
+
+        try {
+            // Every other outbound Telegram call site (CommandHandler,
+            // ProcessCampaignRequest, SendCalendarApprovalCardJob, ...) binds
+            // the tenant's own bot via forBusiness() before sending. This was
+            // the one that didn't — it sent through the raw injected
+            // TelegramBotService, whose token is config('agents.telegram.token')
+            // (a plain env fallback, not ApiCredentialService's DB-first
+            // lookup). For any tenant that configured their own bot via the
+            // BYO-bot dashboard flow, every agent start/complete/fail
+            // notification was silently sent through the wrong bot token —
+            // the owner never saw it, with nothing logged as owner-visible.
+            $bot = $job->business_id
+                ? $this->telegram->forBusiness(\App\Models\Business::findOrFail($job->business_id), $this->credentials)
+                : $this->telegram;
+
+            $bot->sendMessage($job->chat_id, $message);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to notify user', ['error' => $e->getMessage()]);
         }
     }
 

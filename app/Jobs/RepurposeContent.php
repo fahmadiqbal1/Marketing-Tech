@@ -111,10 +111,13 @@ class RepurposeContent implements ShouldQueue
             // Set weekly cooldown
             Cache::put($cooldownKey, true, now()->endOfWeek());
 
-            SystemEvent::create([
-                'level' => 'info',
-                'message' => "RepurposeContent: created {$created} draft entries from top-performing variation {$variationId}",
-            ]);
+            SystemEvent::emit(
+                type:       'repurpose_content.drafted',
+                message:    "RepurposeContent: created {$created} draft entries from top-performing variation {$variationId}",
+                severity:   'info',
+                source:     'social',
+                businessId: $sourceBusinessId,
+            );
         }
 
         Log::info("RepurposeContent: completed, {$created} new draft entries created");

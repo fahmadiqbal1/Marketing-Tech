@@ -89,10 +89,14 @@ class AutoReplenishContent implements ShouldQueue
                 }
 
                 // Log action BEFORE dispatching (anti-spam audit trail)
-                SystemEvent::create([
-                    'message' => "AutoReplenish [{$business->name} · {$platform}]: dispatching ContentAgent "
+                SystemEvent::emit(
+                    type:       'auto_replenish.dispatched',
+                    message:    "AutoReplenish [{$business->name} · {$platform}]: dispatching ContentAgent "
                         . "(only {$upcomingCount} entries in next 7 days)",
-                ]);
+                    severity:   'info',
+                    source:     'social',
+                    businessId: $business->id,
+                );
 
                 // Set cooldown BEFORE dispatching to prevent duplicate dispatches
                 Cache::put($cooldownKey, true, now()->addHours(24));

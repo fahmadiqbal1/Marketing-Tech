@@ -111,6 +111,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
             payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
@@ -124,6 +125,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
             payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
@@ -143,6 +145,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
         );
     }
 
@@ -158,6 +161,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
         );
     }
 
@@ -175,6 +179,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
             payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
@@ -191,6 +196,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
         );
     }
 
@@ -208,6 +214,7 @@ class DispatchScheduledPosts implements ShouldQueue
                 source:     'social',
                 entityId:   $entry->id,
                 entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
             );
 
             return;
@@ -220,6 +227,7 @@ class DispatchScheduledPosts implements ShouldQueue
             source:     'social',
             entityId:   $entry->id,
             entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
         );
     }
 }

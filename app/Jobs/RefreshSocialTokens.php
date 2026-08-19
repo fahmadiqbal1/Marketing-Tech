@@ -48,16 +48,25 @@ class RefreshSocialTokens implements ShouldQueue
                 $refreshed = $driver->refreshToken($account);
 
                 if ($refreshed->is_connected) {
-                    SystemEvent::create([
-                        'level' => 'info',
-                        'message' => "Token refreshed: {$account->platform} @{$account->handle}. Expires: {$refreshed->token_expires_at?->toDateTimeString()}",
-                    ]);
+                    SystemEvent::emit(
+                        type:       'social.token_refreshed',
+                        message:    "Token refreshed: {$account->platform} @{$account->handle}. Expires: {$refreshed->token_expires_at?->toDateTimeString()}",
+                        severity:   'info',
+                        source:     'social',
+                        businessId: $account->business_id,
+                    );
                 } else {
-                    // Token refresh failed — account marked disconnected in refreshToken()
-                    SystemEvent::create([
-                        'level' => 'error',
-                        'message' => "Token refresh FAILED: {$account->platform} @{$account->handle}. Account disconnected. Error: {$refreshed->last_error}",
-                    ]);
+                    // Token refresh failed — account marked disconnected in refreshToken().
+                    // This used to be recorded via ['level' => 'error'] — SystemEvent has no
+                    // `level` column (it's `severity`), so it silently landed as info and the
+                    // owner never learned their account had disconnected.
+                    SystemEvent::emit(
+                        type:       'social.token_refresh_failed',
+                        message:    "Token refresh FAILED: {$account->platform} @{$account->handle}. Account disconnected. Error: {$refreshed->last_error}",
+                        severity:   'error',
+                        source:     'social',
+                        businessId: $account->business_id,
+                    );
 
                     Log::error("RefreshSocialTokens: token refresh failed for {$account->platform} {$account->handle}", [
                         'error' => $refreshed->last_error,
@@ -71,10 +80,13 @@ class RefreshSocialTokens implements ShouldQueue
                     'last_error' => $e->getMessage(),
                 ]);
 
-                SystemEvent::create([
-                    'level' => 'error',
-                    'message' => "Token refresh exception: {$account->platform} @{$account->handle} — {$e->getMessage()}",
-                ]);
+                SystemEvent::emit(
+                    type:       'social.token_refresh_exception',
+                    message:    "Token refresh exception: {$account->platform} @{$account->handle} — {$e->getMessage()}",
+                    severity:   'error',
+                    source:     'social',
+                    businessId: $account->business_id,
+                );
 
                 Log::error("RefreshSocialTokens: exception for account {$account->id}", ['error' => $e->getMessage()]);
             }
