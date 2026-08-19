@@ -145,7 +145,7 @@ class SocialPublisher
         }
 
         $entry->update([
-            'status'           => 'published',
+            'status'           => $simulated ? 'simulated' : 'published',
             'published_at'     => now(),
             'external_post_id' => $result['post_id'] ?? null,
             'last_error'       => null,
@@ -189,7 +189,7 @@ class SocialPublisher
             // Already published; a previous attempt died before updating the row.
             // Heal the calendar from the receipt instead of publishing again.
             $entry->update([
-                'status'           => 'published',
+                'status'           => $existing->status === ExecutionReceipt::STATUS_SIMULATED ? 'simulated' : 'published',
                 'published_at'     => $existing->occurred_at ?? now(),
                 'external_post_id' => $existing->external_id,
                 'last_error'       => null,

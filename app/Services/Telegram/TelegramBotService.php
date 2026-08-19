@@ -933,33 +933,41 @@ SYS;
     private function handleApproveRejectByReference(string $intent, ?string $reference, int $chatId): void
     {
         if (! $reference) {
-            $this->sendMessage($chatId, "Which one? Say e.g. *Approve 42* or list */inbox* to see references.", parseMode: 'Markdown');
+            $this->sendMessage($chatId, "Which one? Say e.g. *Approve a1b2c3d4* (the ref shown on the card) or list */inbox* to see references.", parseMode: 'Markdown');
             return;
         }
 
-        // Extract first integer from the reference (handles "post 42", "#42", "42")
-        if (! preg_match('/(\d+)/', $reference, $m)) {
-            $this->sendMessage($chatId, "I couldn't find an ID in \"{$reference}\". Try a number like *Approve 42*.", parseMode: 'Markdown');
+        // ContentCalendar uses UUID primary keys — the approval card shows an
+        // 8-char hex prefix of the UUID (e.g. `a1b2c3d4`), never an integer.
+        // A prior version matched \d+ and did find((int) $id), which could
+        // never match a UUID; free-text approve was silently a no-op.
+        if (! preg_match('/([0-9a-f]{4,})/i', $reference, $m)) {
+            $this->sendMessage($chatId, "I couldn't find a reference in \"{$reference}\". Try the ref shown on the card, e.g. *Approve a1b2c3d4*.", parseMode: 'Markdown');
             return;
         }
-        $id = (int) $m[1];
+        $ref = strtolower($m[1]);
 
         $entry = \App\Models\ContentCalendar::query()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
-            ->find($id);
+            ->where('id', 'like', "{$ref}%")
+            ->first();
 
         if (! $entry) {
-            $this->sendMessage($chatId, "No pending entry found with ID {$id}.");
+            $this->sendMessage($chatId, "No pending entry found with reference {$ref}.");
             return;
         }
 
-        $entry->moderation_status = $intent === 'approve' ? 'approved' : 'rejected';
-        $entry->save();
+        $service       = app(\App\Services\Content\CalendarApprovalService::class);
+        $operatorEmail = 'telegram:' . $chatId;
+
+        $entry = $intent === 'approve'
+            ? $service->approve($entry, $operatorEmail, 'telegram_freetext')
+            : $service->reject($entry, 'rejected via Telegram (free text)', $operatorEmail, 'telegram_freetext');
 
         $verb = $intent === 'approve' ? '✅ Approved' : '🚫 Rejected';
         $when = $entry->scheduled_at?->format('D M j · H:i') ?? 'no schedule';
         $this->sendMessage($chatId,
-            "{$verb} #{$id} · *{$entry->platform}* · {$when}.\n"
+            "{$verb} `" . substr($entry->id, 0, 8) . "` · *{$entry->platform}* · {$when}.\n"
             . ($intent === 'approve' ? "_It will publish at the scheduled time._" : "_It will not be published._"),
             parseMode: 'Markdown',
         );
@@ -1112,8 +1120,9 @@ SYS;
 
         switch ($action) {
             case 'approve':
-                $entry->moderation_status = 'approved';
-                $entry->save();
+                $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
+                    $entry, 'telegram:' . $chatId, 'telegram_button',
+                );
                 $when = $entry->scheduled_at?->format('D M j · H:i T') ?? 'no schedule';
                 $this->editMessage(
                     $chatId, $messageId,
@@ -1122,8 +1131,9 @@ SYS;
                 return;
 
             case 'reject':
-                $entry->moderation_status = 'rejected';
-                $entry->save();
+                app(\App\Services\Content\CalendarApprovalService::class)->reject(
+                    $entry, 'rejected via Telegram (button)', 'telegram:' . $chatId, 'telegram_button',
+                );
                 $this->editMessage(
                     $chatId, $messageId,
                     "🚫 *Rejected* — `{$entry->platform}`\n_Will not be published._",

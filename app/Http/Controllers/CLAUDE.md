@@ -57,11 +57,15 @@ $topReason = AgentJob::where('status', 'failed')
 ```
 Add `use Illuminate\Support\Str;`. Returns null if no failures — always guard with `?? null`.
 
-## Social API Publish Pattern
-When publishing via `apiPublishCalendarEntry()`:
-1. Check `SOCIAL_AUTO_POST_ENABLED` feature flag first
-2. Attempt real publish via SocialPlatformService if flag is on + account connected
-3. Fall back to simulated metrics if flag off or no connected account
-4. Always feed IterationEngine::recordPerformance() whether real or simulated
-5. Always log SystemEvent with `[real]` or `[simulated]` tag
-6. Never throw unhandled exceptions — wrap in try/catch, set status=failed on error
+## Social API Publish Pattern (2026-08-19: delegates to SocialPublisher)
+`apiPublishCalendarEntry()` no longer talks to `SocialPlatformService` directly. It used to
+(check `SOCIAL_AUTO_POST_ENABLED`, resolve the account via an unscoped `SocialAccount::connected()
+->forPlatform($p)->first()`, fabricate `rand()` metrics as a fake "simulated" success) — that
+duplicated, and diverged from, `SocialPublisher`, which is the actual single path to a live post
+(tenant-scoped account resolution, execution-receipt idempotency, the autonomy/policy gate).
+Now: call `SocialPublisher::publishEntry($entry)`, inspect `outcome`, map
+`PUBLISHED|SIMULATED|DUPLICATE` to a 200 and anything else to a 422 with `reason`.
+`ContentCalendar.status` gets `'simulated'` (not `'published'`) for a dry-run outcome — added
+2026-08-19 specifically so a fabricated publish can never read as a real one. Do not reintroduce
+a second publish path here; if the dashboard needs different UX, change `SocialPublisher`'s
+return contract, not this controller.

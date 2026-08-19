@@ -315,6 +315,18 @@ SYS;
 
         $entry->moderation_status = $moderationStatus;
         $policy->stamp($entry, $decision);
+
+        // Approved-or-auto-approved must actually become schedulable, or the
+        // "auto" half of Guarded Auto never publishes anything — the status
+        // column was left at 'draft' here regardless of the moderation
+        // outcome, so even an auto-approved entry sat stranded forever.
+        // A pending outcome stays 'draft' until a human approves it through
+        // CalendarApprovalService, which performs the same transition.
+        if (in_array($moderationStatus, ['approved', 'auto_approved'], true)) {
+            $entry->status = 'scheduled';
+            $entry->scheduled_at ??= now();
+        }
+
         $entry->save();
 
         // Dispatch the approval card DIRECTLY — don't rely on the model's saved

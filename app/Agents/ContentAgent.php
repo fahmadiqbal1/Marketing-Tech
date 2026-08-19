@@ -962,6 +962,11 @@ PROMPT;
                     'content_type' => $contentType,
                     'draft_content' => $draftContent,
                     'status' => 'draft',
+                    // Explicit — the table default is auto_approved, which would
+                    // leave this raw model output (no compliance filter, no
+                    // self-critique) both invisible to the approval queue AND
+                    // unpublishable (status stays 'draft'), permanently stranded.
+                    'moderation_status' => 'pending',
                     'scheduled_at' => $scheduledAt,
                     'hashtags' => $entry['hashtags'] ?? [],
                     'metadata' => ['pillar' => $entry['pillar'] ?? null, 'brand' => $brandName],

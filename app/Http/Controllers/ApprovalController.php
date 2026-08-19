@@ -207,26 +207,8 @@ class ApprovalController extends Controller
                 continue;
             }
 
-            DB::transaction(function () use ($entry) {
-                $meta = $entry->metadata ?? [];
-                $meta['approved_by'] = [
-                    'user' => auth()->user()?->email,
-                    'at'   => now()->toIso8601String(),
-                    'via'  => 'approval_centre_bulk',
-                ];
-
-                $entry->update([
-                    'moderation_status' => 'approved',
-                    'status'            => 'scheduled',
-                    'metadata'          => $meta,
-                ]);
-            });
-
-            // Journal the decision — goal, evidence, options, who decided.
-            // The result is attached later once the ledger knows what happened.
-            app(\App\Governance\DecisionJournal::class)->recordApproval(
+            app(\App\Services\Content\CalendarApprovalService::class)->approve(
                 entry:         $entry,
-                decision:      'Approved for scheduling.',
                 operatorEmail: auth()->user()?->email ?? 'operator',
                 via:           'approval_centre_bulk',
             );

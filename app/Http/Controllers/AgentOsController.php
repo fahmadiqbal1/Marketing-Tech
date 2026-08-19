@@ -532,8 +532,8 @@ SYS;
             $fn('top_failed_tools', 'List the tools with the worst 24h success rate.', [
                 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 20],
             ]),
-            $fn('approve_draft', 'Approve a ContentCalendar entry by numeric reference.', [
-                'reference' => ['type' => 'string', 'description' => 'Numeric draft id, e.g. "42".'],
+            $fn('approve_draft', 'Approve a ContentCalendar entry by its hex reference (the 8-char prefix shown on approval cards).', [
+                'reference' => ['type' => 'string', 'description' => 'Hex draft reference, e.g. "a1b2c3d4".'],
             ], ['reference']),
         ];
 
@@ -630,16 +630,22 @@ SYS;
                     ], $rows)]);
 
                 case 'approve_draft':
-                    if (! preg_match('/(\d+)/', (string) ($args['reference'] ?? ''), $m)) {
-                        return json_encode(['ok' => false, 'error' => 'reference needs a numeric id']);
+                    // ContentCalendar uses UUID primary keys — matching \d+ and
+                    // find((int) $id) could never match a UUID; this tool was a
+                    // silent no-op. Match on the hex ref prefix shown on cards.
+                    if (! preg_match('/([0-9a-f]{4,})/i', (string) ($args['reference'] ?? ''), $m)) {
+                        return json_encode(['ok' => false, 'error' => 'reference needs a hex draft id, e.g. "a1b2c3d4"']);
                     }
-                    $id = (int) $m[1];
-                    $entry = ContentCalendar::query()->find($id);
-                    if (! $entry) return json_encode(['ok' => false, 'error' => "no draft #{$id}"]);
-                    if ($entry->moderation_status === 'approved') return json_encode(['ok' => true, 'already' => true, 'id' => $id]);
-                    $entry->moderation_status = 'approved';
-                    $entry->save();
-                    return json_encode(['ok' => true, 'id' => $id, 'platform' => $entry->platform]);
+                    $ref = strtolower($m[1]);
+                    $entry = ContentCalendar::query()->where('id', 'like', "{$ref}%")->first();
+                    if (! $entry) return json_encode(['ok' => false, 'error' => "no draft {$ref}"]);
+                    if (in_array($entry->moderation_status, ['approved', 'auto_approved'], true) && $entry->status === 'scheduled') {
+                        return json_encode(['ok' => true, 'already' => true, 'id' => $ref]);
+                    }
+                    $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
+                        $entry, 'agent_os:' . (auth()->user()?->email ?? 'operator'), 'agent_os_copilot',
+                    );
+                    return json_encode(['ok' => true, 'id' => $ref, 'platform' => $entry->platform]);
 
                 default:
                     return json_encode(['ok' => false, 'error' => "unknown tool: {$name}"]);

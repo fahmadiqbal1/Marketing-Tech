@@ -237,6 +237,16 @@ class DashboardController extends Controller
             ]);
             $entry->moderation_status = $moderationStatus;
             $policy->stamp($entry, $itemDecision);
+
+            // Approved/auto-approved must actually become schedulable — status
+            // was left at 'draft' regardless of the moderation outcome, which
+            // stranded auto-approved items (invisible to the approval queue
+            // AND never picked up by the scheduler).
+            if (in_array($moderationStatus, ['approved', 'auto_approved'], true)) {
+                $entry->status       = 'scheduled';
+                $entry->scheduled_at ??= now();
+            }
+
             $entry->save();
 
             $created++;
@@ -1801,16 +1811,14 @@ class DashboardController extends Controller
     public function apiApproveCalendarEntry(string $id): JsonResponse
     {
         $entry = ContentCalendar::findOrFail($id);
-        $entry->update(['moderation_status' => 'approved', 'status' => 'scheduled']);
 
-        app(\App\Governance\DecisionJournal::class)->recordApproval(
+        $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
             entry:         $entry,
-            decision:      'Approved for scheduling.',
             operatorEmail: auth()->user()?->email ?? 'operator',
             via:           'dashboard',
         );
 
-        return response()->json(['approved' => true, 'entry' => $entry->fresh()]);
+        return response()->json(['approved' => true, 'entry' => $entry]);
     }
 
     /**
@@ -1841,105 +1849,59 @@ class DashboardController extends Controller
     public function apiRejectCalendarEntry(Request $request, string $id): JsonResponse
     {
         $entry = ContentCalendar::findOrFail($id);
-        $entry->update([
-            'moderation_status' => 'rejected',
-            'moderation_notes'  => $request->get('reason'),
-            'status'            => 'draft',
-        ]);
 
         // A rejection is a decision too, and the more informative one: it is the
         // clearest signal the platform gets that output quality slipped.
-        app(\App\Governance\DecisionJournal::class)->recordApproval(
+        $entry = app(\App\Services\Content\CalendarApprovalService::class)->reject(
             entry:         $entry,
-            decision:      'Rejected: ' . ($request->get('reason') ?: 'no reason given'),
+            reason:        $request->get('reason'),
             operatorEmail: auth()->user()?->email ?? 'operator',
             via:           'dashboard',
         );
 
-        return response()->json(['rejected' => true, 'entry' => $entry->fresh()]);
+        return response()->json(['rejected' => true, 'entry' => $entry]);
     }
 
+    /**
+     * Manual "Publish now" from the dashboard. Delegates entirely to
+     * SocialPublisher — this used to call SocialPlatformService directly,
+     * which resolved the account with an unscoped `SocialAccount::connected()
+     * ->forPlatform($p)->first()` (the exact cross-tenant bug SocialPublisher
+     * exists to prevent), skipped the policy/autonomy gate and execution
+     * receipt entirely, and fabricated random impressions/clicks/conversions
+     * on a simulated publish while still recording it as a real success.
+     * SocialPublisher is now genuinely the only path to a live post.
+     */
     public function apiPublishCalendarEntry(string $id): JsonResponse
     {
         $entry = ContentCalendar::findOrFail($id);
 
-        if ($entry->status === 'published') {
+        if (in_array($entry->status, ['published', 'simulated'], true)) {
             return response()->json(['error' => 'Already published'], 422);
         }
 
-        $posted = false;
-        $result = [];
+        $publication = app(\App\Services\Social\SocialPublisher::class)->publishEntry($entry);
+        $outcome     = $publication['outcome'];
 
-        try {
-            $social = app(SocialPlatformService::class);
+        $succeeded = in_array($outcome, [
+            \App\Services\Social\SocialPublisher::OUTCOME_PUBLISHED,
+            \App\Services\Social\SocialPublisher::OUTCOME_SIMULATED,
+            \App\Services\Social\SocialPublisher::OUTCOME_DUPLICATE,
+        ], true);
 
-            if ($social->autoPostEnabled()) {
-                $account = SocialAccount::connected()->forPlatform($entry->platform)->first();
-
-                if ($account) {
-                    $result = $social->publishWithRateLimit($account, $entry);
-                    $entry->update([
-                        'status'           => 'published',
-                        'published_at'     => now(),
-                        'external_post_id' => $result['post_id'] ?? null,
-                    ]);
-                    $posted = true;
-                }
-            }
-
-            if (! $posted) {
-                // Simulated publish
-                $result = [
-                    'post_id'     => 'sim_' . Str::random(10),
-                    'impressions' => rand(100, 5000),
-                    'clicks'      => rand(5, 300),
-                    'conversions' => rand(0, 20),
-                    'simulated'   => true,
-                ];
-                $entry->update(['status' => 'published', 'published_at' => now()]);
-            }
-
-            // Feed IterationEngine if variation is linked
-            if ($entry->content_variation_id) {
-                $impressions = $result['impressions'] ?? 0;
-                $clicks      = $result['clicks']      ?? 0;
-                $conversions = $result['conversions']  ?? 0;
-                $source      = ($result['simulated'] ?? true) ? 'simulated' : 'real';
-
-                app(IterationEngineService::class)->recordPerformance(
-                    $entry->content_variation_id, $impressions, $clicks, $conversions, $source
-                );
-            }
-
-            // Audit log
-            \App\Models\SystemEvent::create([
-                'level'   => 'info',
-                'message' => sprintf(
-                    "Published to %s: %s [%s]",
-                    $entry->platform,
-                    $entry->title,
-                    $posted ? 'real' : 'simulated'
-                ),
-            ]);
-
+        if (! $succeeded) {
             return response()->json([
-                'published' => true,
-                'simulated' => ! $posted,
-                'post_id'   => $result['post_id'] ?? null,
-                'entry'     => $entry->fresh(),
-            ]);
-        } catch (\Throwable $e) {
-            $entry->increment('retry_count');
-            $entry->update(['last_error' => $e->getMessage()]);
-
-            if ($entry->retry_count >= 3) {
-                $entry->update(['status' => 'failed']);
-            }
-
-            Log::error("apiPublishCalendarEntry failed for {$id}", ['error' => $e->getMessage()]);
-
-            return response()->json(['error' => $e->getMessage()], 500);
+                'error'   => $publication['reason'] ?? "Publish refused: {$outcome}",
+                'outcome' => $outcome,
+            ], 422);
         }
+
+        return response()->json([
+            'published' => true,
+            'simulated' => $outcome === \App\Services\Social\SocialPublisher::OUTCOME_SIMULATED,
+            'post_id'   => $publication['result']['post_id'] ?? $entry->fresh()->external_post_id,
+            'entry'     => $entry->fresh(),
+        ]);
     }
 
     // ─── Social Media — Hashtag Sets ─────────────────────────────────────────

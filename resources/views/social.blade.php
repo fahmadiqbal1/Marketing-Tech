@@ -304,7 +304,7 @@
                 {{-- INBOX: all entries needing owner action, regardless of week. --}}
                 {{-- Visible whenever inboxEntries has anything. --}}
                 <template x-if="inboxEntries.length > 0">
-                    <div class="bg-slate-900/70 border border-amber-500/30 rounded-xl p-4">
+                    <div id="calendar-inbox" class="bg-slate-900/70 border border-amber-500/30 rounded-xl p-4">
                         <div class="flex items-center justify-between mb-3">
                             <h3 class="text-sm font-semibold text-amber-300 flex items-center gap-2">
                                 📥 Inbox
@@ -434,7 +434,11 @@
                 {{-- Pending approval banner --}}
                 <div x-show="pendingCount > 0" class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 flex items-center justify-between">
                     <span x-text="`${pendingCount} entries awaiting moderation approval`"></span>
-                    <button @click="platformFilter=''; statusFilter='pending_approval'; load()" class="text-amber-400 underline text-xs">Review</button>
+                    {{-- Was: statusFilter='pending_approval' — content_calendar.status never
+                         holds that value (dead enum member), so this filtered to nothing.
+                         The Inbox section above already lists every entry needing action;
+                         just scroll to it. --}}
+                    <button @click="document.getElementById('calendar-inbox')?.scrollIntoView({behavior:'smooth', block:'start'})" class="text-amber-400 underline text-xs">Review</button>
                 </div>
 
                 {{-- Create/Edit slide-over --}}
