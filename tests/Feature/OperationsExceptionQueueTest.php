@@ -197,4 +197,103 @@ class OperationsExceptionQueueTest extends TestCase
 
         Queue::assertPushed(ReconcileSocialPublishes::class);
     }
+
+    // ── Dead-letter inbox (Gate 3, G3-3) ────────────────────────────
+
+    private function insertDeadLetter(array $overrides = []): int
+    {
+        return \Illuminate\Support\Facades\DB::table('agent_dead_letters')->insertGetId(array_merge([
+            'business_id' => $this->business->id,
+            'agent_type'  => 'content',
+            'reason'      => 'max_steps_exhausted',
+            'last_step'   => 10,
+            'context'     => json_encode(['instruction' => 'Write a post', 'chat_id' => 1, 'user_id' => 1]),
+            'status'      => 'open',
+            'created_at'  => now(),
+        ], $overrides));
+    }
+
+    public function test_dead_letter_is_visible_to_its_tenant(): void
+    {
+        $this->insertDeadLetter();
+
+        $this->actingAs($this->user)
+            ->getJson('/dashboard/api/exceptions')
+            ->assertSuccessful()
+            ->assertJsonPath('dead_letters.0.instruction', 'Write a post');
+    }
+
+    public function test_another_tenants_dead_letter_is_not_visible(): void
+    {
+        $other = Business::factory()->create();
+        $this->insertDeadLetter(['business_id' => $other->id]);
+
+        $this->actingAs($this->user)
+            ->getJson('/dashboard/api/exceptions')
+            ->assertSuccessful()
+            ->assertJsonPath('dead_letters', []);
+    }
+
+    public function test_operator_can_retry_a_dead_letter(): void
+    {
+        Queue::fake();
+        $id = $this->insertDeadLetter();
+
+        $this->actingAs($this->user)
+            ->postJson("/dashboard/api/exceptions/dead-letters/{$id}/retry")
+            ->assertSuccessful()
+            ->assertJson(['retried' => true]);
+
+        $this->assertSame('retried', \Illuminate\Support\Facades\DB::table('agent_dead_letters')->find($id)->status);
+        $this->assertDatabaseHas('agent_jobs', [
+            'business_id' => $this->business->id,
+            'agent_type'  => 'content',
+            'instruction' => 'Write a post',
+        ]);
+    }
+
+    public function test_operator_can_resolve_a_dead_letter_with_a_note(): void
+    {
+        $id = $this->insertDeadLetter();
+
+        $this->actingAs($this->user)
+            ->postJson("/dashboard/api/exceptions/dead-letters/{$id}/resolve", ['note' => 'fixed manually'])
+            ->assertSuccessful()
+            ->assertJson(['resolved' => true]);
+
+        $row = \Illuminate\Support\Facades\DB::table('agent_dead_letters')->find($id);
+        $this->assertSame('resolved', $row->status);
+        $this->assertSame('fixed manually', $row->resolution_note);
+    }
+
+    public function test_operator_can_abandon_a_dead_letter(): void
+    {
+        $id = $this->insertDeadLetter();
+
+        $this->actingAs($this->user)
+            ->postJson("/dashboard/api/exceptions/dead-letters/{$id}/abandon")
+            ->assertSuccessful()
+            ->assertJson(['abandoned' => true]);
+
+        $this->assertSame('abandoned', \Illuminate\Support\Facades\DB::table('agent_dead_letters')->find($id)->status);
+    }
+
+    public function test_already_settled_dead_letter_cannot_be_actioned_again(): void
+    {
+        $id = $this->insertDeadLetter(['status' => 'resolved']);
+
+        $this->actingAs($this->user)
+            ->postJson("/dashboard/api/exceptions/dead-letters/{$id}/retry")
+            ->assertStatus(409);
+    }
+
+    public function test_operator_cannot_act_on_another_tenants_dead_letter(): void
+    {
+        $other = Business::factory()->create();
+        $id    = $this->insertDeadLetter(['business_id' => $other->id]);
+
+        $this->actingAs($this->user)
+            ->postJson("/dashboard/api/exceptions/dead-letters/{$id}/resolve")
+            ->assertStatus(404);
+    }
 }

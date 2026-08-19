@@ -162,14 +162,19 @@
             <p class="text-xs text-slate-500 mt-0.5">Agents that used their whole step budget without producing an answer.</p>
         </header>
         <div class="divide-y divide-slate-800">
-            <template x-for="d in data.dead_letters" :key="d.agent_job_id">
+            <template x-for="d in data.dead_letters" :key="d.id">
                 <div class="px-4 py-3 flex flex-wrap items-center gap-3">
                     <span class="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-red-500/20 text-red-400" x-text="d.agent_type"></span>
                     <div class="min-w-0">
                         <p class="text-sm text-white truncate" x-text="d.instruction || d.agent_job_id"></p>
                         <p class="text-xs text-slate-500" x-text="d.reason + ' at step ' + d.last_step"></p>
                     </div>
-                    <span class="ml-auto text-xs text-slate-500" x-text="d.at"></span>
+                    <span class="text-xs text-slate-500" x-text="d.at"></span>
+                    <div class="ml-auto flex gap-1.5">
+                        <button @click="retryDeadLetter(d)" class="px-2 py-1 rounded text-xs border border-violet-500/40 text-violet-300 hover:bg-violet-500/10">Retry</button>
+                        <button @click="resolveDeadLetter(d)" class="px-2 py-1 rounded text-xs border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">Resolve</button>
+                        <button @click="abandonDeadLetter(d)" class="px-2 py-1 rounded text-xs border border-slate-600 text-slate-400 hover:bg-slate-700/50">Abandon</button>
+                    </div>
                 </div>
             </template>
         </div>
@@ -265,6 +270,33 @@ function operationsApp() {
             try {
                 await this.post('/dashboard/api/exceptions/reconcile');
                 this.notice = 'Reconciliation queued — it compares local state against the platforms.';
+            } catch (e) { this.error = e.message; }
+        },
+
+        async retryDeadLetter(d) {
+            if (!confirm('Re-dispatch a fresh agent job for "' + (d.instruction || d.agent_job_id) + '"?')) return;
+            try {
+                await this.post('/dashboard/api/exceptions/dead-letters/' + d.id + '/retry');
+                this.notice = 'Retried as a new agent job.';
+                this.load();
+            } catch (e) { this.error = e.message; }
+        },
+
+        async resolveDeadLetter(d) {
+            const note = prompt('Optional note (e.g. "fixed manually"):') || '';
+            try {
+                await this.post('/dashboard/api/exceptions/dead-letters/' + d.id + '/resolve', { note });
+                this.notice = 'Marked resolved.';
+                this.load();
+            } catch (e) { this.error = e.message; }
+        },
+
+        async abandonDeadLetter(d) {
+            const note = prompt('Optional note (e.g. "stale, no longer relevant"):') || '';
+            try {
+                await this.post('/dashboard/api/exceptions/dead-letters/' + d.id + '/abandon', { note });
+                this.notice = 'Marked abandoned.';
+                this.load();
             } catch (e) { this.error = e.message; }
         },
 

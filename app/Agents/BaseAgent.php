@@ -386,11 +386,24 @@ abstract class BaseAgent
                 Log::warning('Agent hit max steps', ['trace_id' => $traceId, 'agent' => $this->agentType]);
                 $this->fireHook('after_run', $job, 'EXHAUSTED');
 
+                // Gate 3, G3-3: business_id + context are captured here (not
+                // joined from agent_jobs at read time) so a retry/inspect
+                // action doesn't depend on that row still existing.
                 \Illuminate\Support\Facades\DB::table('agent_dead_letters')->insert([
                     'agent_job_id' => $job->id,
+                    'business_id'  => $job->business_id,
                     'agent_type'   => $this->agentType,
                     'reason'       => 'max_steps_exhausted',
                     'last_step'    => $stepCount,
+                    'context'      => json_encode([
+                        'agent_class'   => $job->agent_class,
+                        'instruction'   => $job->instruction,
+                        'chat_id'       => $job->chat_id,
+                        'user_id'       => $job->user_id,
+                        'actor_user_id' => $job->actor_user_id,
+                        'campaign_id'   => $job->campaign_id,
+                    ]),
+                    'status'       => 'open',
                     'created_at'   => now(),
                 ]);
 

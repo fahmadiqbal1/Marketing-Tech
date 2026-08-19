@@ -216,6 +216,7 @@ class AgentOrchestrator
         array    $step,
         ?int     $userId = null,
         ?int     $chatId = null,
+        ?int     $attemptNumber = null,
     ): AgentJob {
         $agentType  = $step['agent_type'] ?? 'content';
         $agentClass = $this->agentMap[$agentType] ?? ContentAgent::class;
@@ -236,8 +237,11 @@ class AgentOrchestrator
             'user_id'           => $userId ?? $workflow->user_id ?? 0,
             'actor_user_id'     => $workflow->actor_user_id,
             'metadata'          => [
-                'workflow_task_id' => $taskId,
-                'envelope'         => $envelope->toArray(),
+                'workflow_task_id'      => $taskId,
+                // ADR-0004 decision 3 — carried back by RunAgentJob so a late
+                // callback from a since-superseded attempt is a no-op.
+                'workflow_task_attempt' => $attemptNumber,
+                'envelope'              => $envelope->toArray(),
             ],
         ]);
 

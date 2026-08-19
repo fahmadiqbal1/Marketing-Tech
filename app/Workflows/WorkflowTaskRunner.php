@@ -81,12 +81,17 @@ class WorkflowTaskRunner
         // dispatch a second agent run / skill exec / media job for the
         // exact same task — doubling AI spend, or for a non-idempotent
         // external action, a genuine duplicate side effect.
+        // attempt_number increments on every successful claim (ADR-0004
+        // decision 1) — the value startAgentTask() below stamps into the
+        // dispatched AgentJob so a later async callback can prove it's still
+        // reporting for THIS attempt, not one already reaped and retried.
         $claimed = WorkflowTask::where('id', $task->id)
             ->where('status', 'pending')
             ->update([
-                'business_id' => $task->business_id ?? $workflow->business_id,
-                'status'      => 'running',
-                'started_at'  => now(),
+                'business_id'    => $task->business_id ?? $workflow->business_id,
+                'status'         => 'running',
+                'started_at'     => now(),
+                'attempt_number' => \Illuminate\Support\Facades\DB::raw('attempt_number + 1'),
             ]);
 
         if ($claimed === 0) {
@@ -142,9 +147,10 @@ class WorkflowTaskRunner
         }
 
         $this->orchestrator->dispatchWorkflowStep(
-            workflow: $workflow,
-            taskId:   $task->id,
-            step:     ['agent_type' => $agentType, 'instruction' => $instruction],
+            workflow:      $workflow,
+            taskId:        $task->id,
+            step:          ['agent_type' => $agentType, 'instruction' => $instruction],
+            attemptNumber: $task->attempt_number,
         );
     }
 
@@ -172,9 +178,22 @@ class WorkflowTaskRunner
 
     /**
      * A task finished successfully. Advances the workflow when $advance.
+     *
+     * $expectedAttempt (ADR-0004 decision 3): when RunAgentJob reports an
+     * async agent_run result, it passes the attempt_number it was dispatched
+     * with. If the task has since moved to a NEWER attempt (reaped and
+     * retried by reapTimedOutTasks() while this one was still in flight),
+     * this is a late callback from a superseded attempt — a no-op, not a
+     * state corruption. Synchronous task types (skill_exec/media_process)
+     * and reapTimedOutTasks() itself never pass this — they're always
+     * acting on the current attempt by construction.
      */
-    public function recordAsyncCompletion(WorkflowTask $task, array $output, bool $advance = true): void
+    public function recordAsyncCompletion(WorkflowTask $task, array $output, bool $advance = true, ?int $expectedAttempt = null): void
     {
+        if ($expectedAttempt !== null && ! $this->isCurrentAttempt($task, $expectedAttempt)) {
+            return;
+        }
+
         $task->update([
             'status'       => 'completed',
             'output'       => $output,
@@ -194,10 +213,15 @@ class WorkflowTaskRunner
 
     /**
      * A deferred task failed. Applies the retry policy, then advances the
-     * workflow so the state machine can re-schedule or fail it.
+     * workflow so the state machine can re-schedule or fail it. See
+     * recordAsyncCompletion() for what $expectedAttempt guards against.
      */
-    public function recordAsyncFailure(WorkflowTask $task, string $error, bool $advance = true): void
+    public function recordAsyncFailure(WorkflowTask $task, string $error, bool $advance = true, ?int $expectedAttempt = null): void
     {
+        if ($expectedAttempt !== null && ! $this->isCurrentAttempt($task, $expectedAttempt)) {
+            return;
+        }
+
         $workflow = $task->workflow;
 
         if ($task->retry_count < $task->max_retries) {
@@ -230,5 +254,25 @@ class WorkflowTaskRunner
     private function handleTaskFailure(WorkflowTask $task, Workflow $workflow, \Throwable $e, bool $advance): void
     {
         $this->recordAsyncFailure($task, $e->getMessage(), $advance);
+    }
+
+    /**
+     * Re-reads attempt_number fresh from the DB — $task may be a stale
+     * in-memory copy from before a concurrent reclaim.
+     */
+    private function isCurrentAttempt(WorkflowTask $task, int $expectedAttempt): bool
+    {
+        $current = WorkflowTask::where('id', $task->id)->value('attempt_number');
+
+        if ($current !== $expectedAttempt) {
+            Log::info('WorkflowTaskRunner: ignoring callback from a superseded attempt', [
+                'task_id'          => $task->id,
+                'expected_attempt' => $expectedAttempt,
+                'current_attempt'  => $current,
+            ]);
+            return false;
+        }
+
+        return true;
     }
 }

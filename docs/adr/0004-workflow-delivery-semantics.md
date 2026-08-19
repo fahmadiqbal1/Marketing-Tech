@@ -1,6 +1,6 @@
 # ADR-0004: Workflow Delivery Semantics
 
-**Status:** Accepted (2026-08-19) — implementation in progress (Gate 3)
+**Status:** Accepted (2026-08-19) — G3-1/G3-2/G3-3/G3-6 implemented (2026-08-19); G3-4 (transactional outbox) still open. See "Implementation note" at the end.
 **Related:** `App\Workflows\WorkflowTaskRunner`, `WorkflowStateMachine`; `App\Services\Supervisor\SupervisorService`; readiness register G3-1..G3-6
 
 ## Context
@@ -25,3 +25,15 @@ Separately: the Cache-based dead-letter queue was found to be completely non-fun
 - The transactional outbox is new infrastructure — a table, a dispatcher job, and a decision about ordering/at-least-once-delivery guarantees for Telegram specifically (Telegram's API has its own rate limits and retry semantics that the outbox dispatcher needs to respect, echoing the existing per-platform rate-limit dispatcher already built for social providers).
 - Rebuilding `agent_dead_letters` into a real inbox is additive (new columns, new UI in the operator exception queue) and lower-risk than the lease/outbox changes — can land earlier within this gate.
 - Acceptance requires actually exercising concurrency with real separate processes/connections (two workers racing a claim, a worker crash mid-lease, a crash after provider success but before local completion, a late callback after reclaim, a duplicate webhook, a simulated Telegram/Redis/DB outage, and dead-letter replay) — the kind of test that can't be fully proven by single-threaded PHPUnit assertions alone, which is why the readiness register tracks this gate's regression tests as "new" rather than pointing at existing unit tests.
+
+## Implementation note (2026-08-19)
+
+G3-1/G3-2/G3-3/G3-6 built; G3-4 (transactional outbox) deliberately deferred within this pass — see below.
+
+**Deliberate adaptation — no `leased_until` column or in-loop heartbeat.** Decision 2 asks for `UPDATE ... WHERE status='pending' AND (leased_until IS NULL OR leased_until < now())` plus periodic heartbeats from long-running task handlers. Built instead: `started_at` + the existing `timeout_seconds` column already function as a lease (a task is "leased" until that window elapses), and `WorkflowStateMachine::reapTimedOutTasks()` already reclaims correctly on that basis. The actual gap wasn't the reclaim logic — it was that `reapTimedOutTasks()` only ran when `ProcessWorkflowJob` happened to be re-dispatched, which previously only happened when a *sibling* task completed. A workflow with a single hung task and nothing else in flight had no trigger short of the 30-minute whole-workflow sweep. `SupervisorService::nudgeInFlightWorkflows()` (new, runs every minute ahead of stuck-detection in `tick()`) closes that by re-dispatching `ProcessWorkflowJob` for every in-flight workflow — giving `reapTimedOutTasks()` a chance to run roughly every minute regardless of sibling activity. This gets to the same outcome (a single dead task is reclaimed within a bounded window, not the whole workflow restarted) without a schema change to every task type or requiring synchronous task handlers to learn to heartbeat mid-execution.
+
+**Built as specified — attempt IDs.** Decision 1 and 3 (distinct attempt ID per retry; a late callback from a superseded attempt is a no-op) were implemented close to the letter: `workflow_tasks.attempt_number` increments on every claim, is stamped into the dispatched `AgentJob`'s metadata, and `RunAgentJob`'s async callbacks pass it back so `recordAsyncCompletion()`/`recordAsyncFailure()` can verify freshness before mutating.
+
+**Consequence of the adaptation, tracked honestly**: because there's no `leased_until` distinct from `started_at`+`timeout_seconds`, a task type that's expected to run *longer* than a reasonable global timeout has no way to extend its own lease mid-flight (the ADR's "heartbeat"). Today every real task type (`agent_run`, `skill_exec`, `media_process`) fits comfortably under the existing per-task `timeout_seconds` default (300s) with room to spare, so this hasn't bitten in practice — but a future task type with a genuinely long expected runtime would need the fuller model this ADR originally specified, not the adapted one.
+
+**G3-4 (transactional outbox) not built in this pass.** It's materially different work from G3-1/2/3/6 (new table, new dispatcher job, its own retry/backoff policy) rather than an extension of the CAS/reconciliation work above — tracked as the one open item in this gate, to be picked up next.

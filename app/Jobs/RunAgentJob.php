@@ -53,6 +53,7 @@ class RunAgentJob implements ShouldQueue
                         app(WorkflowTaskRunner::class)->recordAsyncFailure(
                             $task,
                             $job->error_message ?: 'Agent job did not complete successfully',
+                            expectedAttempt: $this->resolveAttempt($job),
                         );
                     }
                 }
@@ -84,10 +85,11 @@ class RunAgentJob implements ShouldQueue
             return;
         }
 
-        app(WorkflowTaskRunner::class)->recordAsyncCompletion($task, [
-            'agent_job_id' => $job->id,
-            'result'       => $job->result,
-        ]);
+        app(WorkflowTaskRunner::class)->recordAsyncCompletion(
+            $task,
+            ['agent_job_id' => $job->id, 'result' => $job->result],
+            expectedAttempt: $this->resolveAttempt($job),
+        );
     }
 
     private function resolveTask(AgentJob $job): ?WorkflowTask
@@ -95,6 +97,12 @@ class RunAgentJob implements ShouldQueue
         $taskId = $job->metadata['workflow_task_id'] ?? null;
 
         return $taskId ? WorkflowTask::find($taskId) : null;
+    }
+
+    /** ADR-0004 decision 3 — see WorkflowTaskRunner::isCurrentAttempt(). */
+    private function resolveAttempt(AgentJob $job): ?int
+    {
+        return $job->metadata['workflow_task_attempt'] ?? null;
     }
 
     public function failed(\Throwable $e): void
@@ -116,6 +124,7 @@ class RunAgentJob implements ShouldQueue
                 app(WorkflowTaskRunner::class)->recordAsyncFailure(
                     $task,
                     'Agent job failed: ' . substr($e->getMessage(), 0, 500),
+                    expectedAttempt: $this->resolveAttempt($job),
                 );
             }
         }

@@ -24,6 +24,7 @@ class WorkflowTask extends Model
         'metadata',
         'error_message',
         'retry_count',
+        'attempt_number',
         'max_retries',
         'timeout_seconds',
         'depends_on_task_id',

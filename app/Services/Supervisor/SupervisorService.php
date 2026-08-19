@@ -2,13 +2,16 @@
 
 namespace App\Services\Supervisor;
 
+use App\Jobs\ProcessWorkflowJob;
 use App\Models\Business;
 use App\Models\Workflow;
 use App\Models\AgentJob;
 use App\Models\SystemEvent;
+use App\Models\WorkflowTask;
 use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
 use App\Workflows\WorkflowDispatcher;
+use App\Workflows\WorkflowTaskRunner;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,10 +35,32 @@ class SupervisorService
      */
     public function tick(): void
     {
+        $this->nudgeInFlightWorkflows();
         $this->detectStuckWorkflows();
         $this->detectStuckAgentJobs();
         $this->sendPendingAlerts();
         $this->updateHealthMetrics();
+    }
+
+    /**
+     * Gate 3, G3-2: a scheduled reconciler for task-level recovery, replacing
+     * reliance on the blunt "restart the whole workflow after 30 minutes"
+     * path in detectStuckWorkflows(). WorkflowStateMachine::reapTimedOutTasks()
+     * already correctly fails/retries any task whose started_at +
+     * timeout_seconds has elapsed — timeout_seconds IS effectively a lease —
+     * but it only runs when ProcessWorkflowJob ticks, which was previously
+     * only triggered by a SIBLING task completing. A workflow with no other
+     * activity (a single hung task, nothing else in flight) had no trigger
+     * at all until the 30-minute whole-workflow sweep. This gives every
+     * in-flight workflow a chance every minute, so a single dead task gets
+     * reaped and retried on its own — not the whole workflow restarted.
+     */
+    private function nudgeInFlightWorkflows(): void
+    {
+        Workflow::where('status', Workflow::STATUS_TASK_EXECUTION)
+            ->whereNull('deleted_at')
+            ->pluck('id')
+            ->each(fn (string $id) => ProcessWorkflowJob::dispatch($id));
     }
 
     /**
@@ -147,6 +172,28 @@ class SupervisorService
                 'status'        => 'failed',
                 'error_message' => 'Timed out — stuck in running state',
             ]);
+
+            // Gate 3, G3-6: force-failing the AgentJob here previously left its
+            // WorkflowTask ghosted at 'running' forever — the state machine
+            // only advances on recordAsyncCompletion()/recordAsyncFailure(),
+            // and this reaping path never called either, so a workflow whose
+            // agent job got stuck-reaped sat waiting on a task that would
+            // never report back on its own. Guard on status === 'running'
+            // specifically (not the wider OUTSTANDING_STATES, which also
+            // includes 'pending'): nudgeInFlightWorkflows() may have already
+            // reclaimed this exact task via reapTimedOutTasks() earlier in
+            // this same tick(), flipping it to 'pending' — reconciling it
+            // again here would double-count the retry.
+            if ($job->workflow_id) {
+                $taskId = $job->metadata['workflow_task_id'] ?? null;
+                $task   = $taskId ? WorkflowTask::find($taskId) : null;
+                if ($task && $task->status === 'running') {
+                    app(WorkflowTaskRunner::class)->recordAsyncFailure(
+                        $task,
+                        'Agent job timed out — reaped by supervisor:tick',
+                    );
+                }
+            }
 
             $this->emitEvent(
                 'agent_job_stuck', 'error', 'AgentJob', $job->id,

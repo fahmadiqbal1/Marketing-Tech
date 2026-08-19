@@ -322,6 +322,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/exceptions/breakers/reset',           [\App\Http\Controllers\OperationsController::class, 'apiResetBreaker']);
             Route::post('/exceptions/reconcile',                [\App\Http\Controllers\OperationsController::class, 'apiReconcileNow']);
             Route::post('/exceptions/receipts/{id}/release',    [\App\Http\Controllers\OperationsController::class, 'apiReleaseReceipt']);
+            Route::post('/exceptions/dead-letters/{id}/retry',   [\App\Http\Controllers\OperationsController::class, 'apiRetryDeadLetter']);
+            Route::post('/exceptions/dead-letters/{id}/resolve', [\App\Http\Controllers\OperationsController::class, 'apiResolveDeadLetter']);
+            Route::post('/exceptions/dead-letters/{id}/abandon', [\App\Http\Controllers\OperationsController::class, 'apiAbandonDeadLetter']);
             Route::post('/settings',                            [SettingsController::class,       'update']);
             Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
 
