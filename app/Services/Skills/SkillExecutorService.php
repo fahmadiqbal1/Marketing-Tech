@@ -8,6 +8,18 @@ use App\Models\WorkflowLog;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
+/**
+ * EXPERIMENTAL / RETIRED FOR NOW (2026-08-19 remediation plan, decided with
+ * the product owner) — this executes skill_exec WorkflowTasks, but the only
+ * producer of that task type is WorkflowDispatcher::dispatch(), which has
+ * zero callers anywhere in the codebase. The live workflow entrypoint
+ * (AgentOrchestrator::dispatchWorkflow()) hardcodes 'agent_run' and never
+ * reaches this class. The 6 specialised agents' RAG-retrieved skill
+ * manifests (AgentSkillsSeeder, category='agent-skills') are the real,
+ * working skills system today. Do not wire this back up without a fresh
+ * decision — it would mean running a second, unvalidated skills system
+ * alongside the one that's actually proven in production.
+ */
 class SkillExecutorService
 {
     /** @var array<string, SkillInterface> */
@@ -112,10 +124,22 @@ class SkillExecutorService
                 continue;
             }
 
+            // category is only ever set by SkillsRegistrySeeder's explicit
+            // array (the 8 legacy skills); anything registered only via
+            // config/skills.php had no category and would violate the
+            // column's NOT NULL constraint on first sync (fixed to nullable
+            // in the 2026-08-19 migration regardless). Derive a reasonable
+            // default from the sub-namespace so a fresh sync doesn't leave
+            // every new skill's category empty forever.
+            $existingCategory = $existing?->category;
+            $namespaceParts   = explode('\\', $class);
+            $derivedCategory  = count($namespaceParts) > 3 ? strtolower($namespaceParts[2]) : 'general';
+
             SkillRegistry::updateOrCreate(
                 ['name' => $name],
                 [
                     'class'          => $class,
+                    'category'       => $existingCategory ?? $derivedCategory,
                     'description'    => $instance->getDescription(),
                     'input_schema'   => $instance->getInputSchema(),
                     'is_active'      => true,

@@ -7,6 +7,10 @@ return [
     |--------------------------------------------------------------------------
     | These classes are synced into the skills_registry table on deploy.
     | Run `php artisan skills:sync` after adding new skills.
+    |
+    | NOTE (2026-08-19): this whole executable-skills path is currently
+    | unreachable in production — see SkillExecutorService's class docblock.
+    | Adding a class here does not give any agent a new real capability today.
     */
     'registered' => [
         // ── Existing skills (unchanged) ─────────────────────────────────────
