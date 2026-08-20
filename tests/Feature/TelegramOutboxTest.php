@@ -89,16 +89,19 @@ class TelegramOutboxTest extends TestCase
     {
         Http::fake(['api.telegram.org/*' => Http::response(['ok' => false, 'description' => 'Forbidden'], 403)]);
 
-        $id = (string) \Illuminate\Support\Str::uuid();
-        TelegramOutboxMessage::create([
-            'id' => $id, 'business_id' => $this->business->id, 'chat_id' => $this->chatId,
+        // 'id' is deliberately not fillable — HasUuids is the sole ID
+        // authority for this model, matching every other UUID model in this
+        // codebase — so the created row's own ->id is captured rather than a
+        // separately-generated uuid the create() call would silently ignore.
+        $message = TelegramOutboxMessage::create([
+            'business_id' => $this->business->id, 'chat_id' => $this->chatId,
             'kind' => 'text', 'payload' => ['text' => 'hello'], 'status' => 'pending',
             'attempts' => 4, 'max_attempts' => 5, 'idempotency_key' => 'k4',
         ]);
 
         $this->outbox()->dispatchPending();
 
-        $row = TelegramOutboxMessage::withoutGlobalScopes()->find($id);
+        $row = TelegramOutboxMessage::withoutGlobalScopes()->find($message->id);
         $this->assertSame('failed', $row->status);
         $this->assertSame(5, $row->attempts);
         $this->assertDatabaseHas('system_events', [

@@ -70,6 +70,7 @@ class DashboardController extends Controller
     public function candidates() { return view('candidates'); }
     public function content()    { return view('content'); }
     public function system()     { return view('system'); }
+    public function audit()      { return view('audit'); }
     public function pipeline()   { return view('pipeline', ['agents' => config('agents.agents', [])]); }
     public function knowledge()  { return view('knowledge'); }
 
@@ -463,6 +464,14 @@ class DashboardController extends Controller
     {
         $events = $this->stats->getSystemEvents($request->only(['level']));
         return response()->json($events);
+    }
+
+    // ── API: Audit timeline (SystemEvent + DecisionRecord merged) ──────
+
+    public function apiAuditTimeline(Request $request): JsonResponse
+    {
+        $timeline = $this->stats->getAuditTimeline($request->only(['kind', 'severity']));
+        return response()->json($timeline);
     }
 
     // ── API: AI Costs ─────────────────────────────────────────────────

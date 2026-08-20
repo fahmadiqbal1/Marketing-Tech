@@ -335,7 +335,7 @@
         </a>
 
         {{-- Advanced — collapsible; expanded when one of its pages is active --}}
-        <div x-data="{ openAdv: {{ request()->is('dashboard/pipeline') || request()->is('dashboard/workflows') || request()->is('dashboard/jobs') || request()->is('dashboard/system') || request()->is('dashboard/operations') || request()->is('dashboard/agent-os') || request()->is('dashboard/intelligence') ? 'true' : 'false' }} }">
+        <div x-data="{ openAdv: {{ request()->is('dashboard/pipeline') || request()->is('dashboard/workflows') || request()->is('dashboard/jobs') || request()->is('dashboard/system') || request()->is('dashboard/audit') || request()->is('dashboard/operations') || request()->is('dashboard/agent-os') || request()->is('dashboard/intelligence') ? 'true' : 'false' }} }">
             <button type="button" @click="openAdv = !openAdv"
                     class="w-full flex items-center justify-between px-3 pt-3 pb-1.5 text-[10px] font-semibold text-slate-500 uppercase tracking-wider hover:text-slate-300 transition-colors">
                 <span>Advanced</span>
@@ -361,6 +361,10 @@
                 <a href="/dashboard/system" class="sidebar-link {{ request()->is('dashboard/system') ? 'active' : '' }}">
                     <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
                     System Events
+                </a>
+                <a href="/dashboard/audit" class="sidebar-link {{ request()->is('dashboard/audit') ? 'active' : '' }}">
+                    <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                    Audit Timeline
                 </a>
                 <a href="/dashboard/agent-os" class="sidebar-link {{ request()->is('dashboard/agent-os') ? 'active' : '' }}">
                     <svg class="w-4 h-4 flex-shrink-0 sidebar-icon transition-all duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>

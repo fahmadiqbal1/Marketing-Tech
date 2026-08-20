@@ -134,10 +134,13 @@ class TelegramApproveToPublishTest extends TestCase
         $this->assertSame(1, ExecutionReceipt::where('subject_id', $entry->id)->count());
 
         // Owner-notifiable: a business-scoped system event exists for the
-        // supervisor's alert sweep to pick up.
+        // supervisor's alert sweep to pick up. This run has no real social
+        // account connected, so SocialPublisher simulates (dry run) rather
+        // than posting live — the event type must say so honestly rather
+        // than reading "published" for something that never went out. [G6-3]
         $this->assertDatabaseHas('system_events', [
             'business_id' => $this->business->id,
-            'event_type'  => 'social.published',
+            'event_type'  => 'social.simulated',
         ]);
     }
 

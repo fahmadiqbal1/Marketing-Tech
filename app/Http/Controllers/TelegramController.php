@@ -345,8 +345,15 @@ class TelegramController extends Controller
             return response()->json(['error' => 'No business on user'], 422);
         }
 
-        $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
-        if (empty($token)) {
+        // Must be THIS business's own saved token, not env()'s platform-wide
+        // fallback — retrieve() alone would resolve truthy off .env's
+        // TELEGRAM_BOT_TOKEN placeholder (commonly left as "CHANGE_ME" or a
+        // platform-default value) even when the business has never saved
+        // one, letting a pairing code be generated for a bot that isn't
+        // actually theirs. Found 2026-08-20 running the suite for real —
+        // matches the source()==='business' check already used for this
+        // exact credential in ClientReadinessService/AdminController.
+        if ($this->credentials->source('TELEGRAM_BOT_TOKEN', $business->id) !== 'business') {
             return response()->json(['error' => 'Save a bot token first.'], 422);
         }
 

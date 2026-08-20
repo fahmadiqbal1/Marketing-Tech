@@ -7,6 +7,7 @@ use App\Models\AiRequest;
 use App\Models\Campaign;
 use App\Models\Candidate;
 use App\Models\ContentItem;
+use App\Models\DecisionRecord;
 use App\Models\SystemEvent;
 use App\Models\Workflow;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -298,6 +299,88 @@ class DashboardStatsService
                 'payload as context',
                 'occurred_at as created_at',
             ]);
+        }, $perPage);
+    }
+
+    /**
+     * Unified, tenant-scoped audit timeline: SystemEvent (what the platform
+     * observed/did) merged with DecisionRecord (what was decided and why),
+     * one chronological feed instead of two disconnected surfaces. [Gate 6,
+     * G6-5 — DecisionJournal existed but was write-only; nothing ever read
+     * decision_journal back out for an operator to see.]
+     *
+     * Both models carry BusinessScope, so this is already tenant-scoped for
+     * any authenticated non-superadmin request — no extra filtering needed
+     * here.
+     *
+     * Pulls a bounded recent window from each source, merges and sorts in
+     * memory, then paginates the merged list. A UNION-based DB-level
+     * pagination across two differently-shaped tables would be premature
+     * engineering at this platform's current data volume; this is the
+     * pragmatic version, documented as a scale limit rather than hidden.
+     */
+    public function getAuditTimeline(array $filters = [], int $perPage = 25): array
+    {
+        return $this->rescuePaginated(function () use ($filters, $perPage): LengthAwarePaginator {
+            $kind        = $filters['kind'] ?? null;      // 'event' | 'decision' | null (both)
+            $severity    = $filters['severity'] ?? null;   // events only — decisions have no severity
+            $windowLimit = 300;
+
+            $items = collect();
+
+            if ($kind !== 'decision') {
+                $eventsQuery = SystemEvent::query()->latest('occurred_at')->limit($windowLimit);
+                if ($severity) {
+                    $eventsQuery->where('severity', $severity);
+                }
+
+                foreach ($eventsQuery->get() as $event) {
+                    $items->push([
+                        'id'          => 'event:' . $event->id,
+                        'kind'        => 'event',
+                        'severity'    => $event->severity,
+                        'title'       => $event->event_type,
+                        'summary'     => $event->message,
+                        'source'      => $event->source,
+                        'occurred_at' => optional($event->occurred_at)->toIso8601String(),
+                        'payload'     => $event->payload,
+                    ]);
+                }
+            }
+
+            // A severity filter has no meaning for decisions — leave them
+            // out rather than showing unfiltered rows under a severity tab.
+            if ($kind !== 'event' && ! $severity) {
+                foreach (DecisionRecord::query()->latest('occurred_at')->limit($windowLimit)->get() as $d) {
+                    $items->push([
+                        'id'          => 'decision:' . $d->id,
+                        'kind'        => 'decision',
+                        'severity'    => null,
+                        'title'       => 'Decision · ' . ucfirst((string) $d->subject_type),
+                        'summary'     => $d->decision ?? $d->goal,
+                        'source'      => $d->decided_by,
+                        'occurred_at' => optional($d->occurred_at)->toIso8601String(),
+                        'payload'     => [
+                            'goal'           => $d->goal,
+                            'evidence'       => $d->evidence,
+                            'options'        => $d->options,
+                            'decision'       => $d->decision,
+                            'decided_by_ref' => $d->decided_by_ref,
+                            'policy'         => $d->policy,
+                            'approval'       => $d->approval,
+                            'result'         => $d->result,
+                            'lesson'         => $d->lesson,
+                        ],
+                    ]);
+                }
+            }
+
+            $sorted = $items->sortByDesc('occurred_at')->values();
+            $total  = $sorted->count();
+            $page   = \Illuminate\Pagination\Paginator::resolveCurrentPage();
+            $slice  = $sorted->slice(($page - 1) * $perPage, $perPage)->values();
+
+            return new LengthAwarePaginator($slice, $total, $perPage, $page);
         }, $perPage);
     }
 

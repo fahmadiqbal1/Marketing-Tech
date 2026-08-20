@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BusinessScope;
 use Illuminate\Database\Eloquent\Model;
 
 class SystemEvent extends Model
@@ -36,6 +37,21 @@ class SystemEvent extends Model
         'payload'    => '{}',
         'notified'   => false,
     ];
+
+    /**
+     * Scoped in authenticated HTTP contexts (dashboard reads) exactly like
+     * every other tenant model — deliberately does NOT protect queue-worker
+     * reads (SupervisorService::sendPendingAlerts(), OperationsController's
+     * cross-tenant admin views), which already filter business_id explicitly
+     * because BusinessScope no-ops without an authenticated session. Added
+     * 2026-08-20 (Gate 6): the dashboard's "recent events"/System Events page
+     * had no filter of its own and was showing every tenant's events to any
+     * logged-in business user.
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope(new BusinessScope());
+    }
 
     /**
      * @param ?string $businessId Owning tenant. Required for

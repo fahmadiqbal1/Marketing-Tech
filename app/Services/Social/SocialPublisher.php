@@ -285,7 +285,17 @@ class SocialPublisher
 
     private function refuse(ContentCalendar $entry, string $outcome, string $reason): array
     {
-        $entry->update(['status' => 'failed', 'last_error' => $reason]);
+        // Query-builder update, not $entry->update() — the NO_TENANT case
+        // passes an $entry whose business_id was nulled out in memory (never
+        // persisted; content_calendar.business_id is NOT NULL at the DB
+        // level since Gate 1). $entry->update() saves every dirty attribute
+        // on the model, not just the ones passed in, so it would try to
+        // persist that in-memory null business_id too and throw a NOT NULL
+        // violation from inside the very refusal path meant to handle this
+        // gracefully. Found 2026-08-20 running the suite for real.
+        ContentCalendar::withoutGlobalScopes()
+            ->where('id', $entry->id)
+            ->update(['status' => 'failed', 'last_error' => $reason]);
 
         // NOTE: SystemEvent has no `level` column — it is `severity`, and it is
         // not mass-assignable under that name. Callers using ['level' => 'error']

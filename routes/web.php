@@ -223,6 +223,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/hiring',     [\App\Http\Controllers\HiringController::class, 'index'])->name('dashboard.hiring');
     Route::get('/content',    [DashboardController::class, 'content']);
     Route::get('/system',     [DashboardController::class, 'system']);
+    Route::get('/audit',      [DashboardController::class, 'audit'])->name('dashboard.audit');
     Route::get('/operations', [\App\Http\Controllers\OperationsController::class, 'index'])->name('dashboard.operations');
     Route::get('/approvals',  [\App\Http\Controllers\ApprovalController::class, 'index'])->name('dashboard.approvals');
     Route::get('/reviews',    [\App\Http\Controllers\ReviewController::class, 'index'])->name('dashboard.reviews');
@@ -252,6 +253,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::get('/content',                     [DashboardController::class, 'apiContent']);
             Route::get('/content/{id}',                [DashboardController::class, 'apiContentDetail']);
             Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
+            Route::get('/audit-timeline',               [DashboardController::class, 'apiAuditTimeline']);
             Route::get('/exceptions',                  [\App\Http\Controllers\OperationsController::class, 'apiExceptions']);
             Route::get('/approvals',                   [\App\Http\Controllers\ApprovalController::class, 'apiQueue']);
             Route::get('/reviews',                     [\App\Http\Controllers\ReviewController::class,   'apiIndex']);

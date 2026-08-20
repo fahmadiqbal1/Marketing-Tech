@@ -599,6 +599,7 @@ PROMPT;
     {
         try {
             $item = ContentItem::create([
+                'business_id' => $this->currentBusinessId,
                 'title' => $args['title'],
                 'body' => $args['body'],
                 'type' => $args['type'],

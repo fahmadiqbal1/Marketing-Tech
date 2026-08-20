@@ -91,7 +91,8 @@ class DispatchScheduledPosts implements ShouldQueue
 
     private function onPublished(ContentCalendar $entry, array $outcome, IterationEngineService $iteration): void
     {
-        $result = $outcome['result'] ?? [];
+        $result    = $outcome['result'] ?? [];
+        $simulated = $outcome['outcome'] === SocialPublisher::OUTCOME_SIMULATED;
 
         // Feed IterationEngine with real metrics only
         if ($entry->content_variation_id) {
@@ -100,13 +101,20 @@ class DispatchScheduledPosts implements ShouldQueue
                 $result['impressions'] ?? 0,
                 $result['clicks'] ?? 0,
                 $result['conversions'] ?? 0,
-                ($result['simulated'] ?? false) ? 'simulated' : 'real'
+                $simulated ? 'simulated' : 'real'
             );
         }
 
+        // Type + message must say "simulated" honestly — this event's text
+        // surfaces verbatim on the dashboard "recent events" widget and the
+        // System Events page (DashboardStatsService), so "published" here
+        // when SOCIAL_DRY_RUN produced no live post would be indistinguishable
+        // from a real publish to anyone reading the feed. [Gate 6, G6-3]
         SystemEvent::emit(
-            type:       'social.published',
-            message:    sprintf('Scheduled post published: %s → %s', $entry->platform, $entry->title),
+            type:       $simulated ? 'social.simulated' : 'social.published',
+            message:    $simulated
+                ? sprintf('Scheduled post SIMULATED (dry run, not actually posted): %s → %s', $entry->platform, $entry->title)
+                : sprintf('Scheduled post published: %s → %s', $entry->platform, $entry->title),
             severity:   'info',
             source:     'social',
             entityId:   $entry->id,

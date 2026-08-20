@@ -40,7 +40,14 @@ if ! PGPASSWORD="$DB_PASSWORD" pg_isready -h "$DB_HOST" -p "$DB_PORT" -U "$DB_US
 fi
 
 # 2. Test database + extensions exist?
-if ! PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -lqt | cut -d '|' -f 1 | grep -qw "$TEST_DB"; then
+# Plain SELECT against pg_database, not `psql -l` (\l) — \l's own formatting
+# query references locale columns (e.g. daticulocale) that differ across
+# Postgres versions, so it can fail with a client/server version mismatch
+# even though the actual database lookup we need is trivial. Found 2026-08-20
+# running this script for the first time in a session with a real Postgres.
+DB_EXISTS=$(PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d postgres -tAc \
+    "SELECT 1 FROM pg_database WHERE datname = '${TEST_DB}'")
+if [ "$DB_EXISTS" != "1" ]; then
     echo "Creating database ${TEST_DB}..."
     PGPASSWORD="$DB_PASSWORD" createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$TEST_DB"
 fi

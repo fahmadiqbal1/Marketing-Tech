@@ -262,18 +262,27 @@ class GrowthAgent extends BaseAgent
         return $this->toolResult(true, $rows);
     }
 
+    /**
+     * Every query here is scoped to $this->currentBusinessId explicitly — this
+     * tool runs inside a queue-worker agent loop where Eloquent's BusinessScope
+     * no-ops (no authenticated session to key off), so an unfiltered query
+     * silently sums EVERY tenant's data. At n=1 tenant "platform total" and
+     * "this client's total" are numerically identical, which is exactly what
+     * let this hide until now — see MEMORY.md lesson 73.
+     */
     private function toolGetMetrics(array $args): string
     {
         $from = $args['date_from'] ?? now()->subDays(30)->toDateString();
         $to   = $args['date_to']   ?? now()->toDateString();
+        $bid  = $this->currentBusinessId;
 
         $value = match ($args['metric']) {
-            'campaigns_sent'    => \App\Models\Campaign::whereBetween('sent_at', [$from, $to])->count(),
-            'campaigns_opens'   => \App\Models\Campaign::whereBetween('sent_at', [$from, $to])->sum('open_count'),
-            'experiments_run'   => Experiment::whereBetween('started_at', [$from, $to])->count(),
-            'candidates_added'  => \App\Models\Candidate::whereBetween('created_at', [$from, $to])->count(),
-            'content_created'   => \App\Models\ContentItem::whereBetween('created_at', [$from, $to])->count(),
-            'ai_cost_usd'       => \App\Models\AiRequest::whereBetween('requested_at', [$from, $to])->sum('cost_usd'),
+            'campaigns_sent'    => \App\Models\Campaign::where('business_id', $bid)->whereBetween('sent_at', [$from, $to])->count(),
+            'campaigns_opens'   => \App\Models\Campaign::where('business_id', $bid)->whereBetween('sent_at', [$from, $to])->sum('open_count'),
+            'experiments_run'   => Experiment::where('business_id', $bid)->whereBetween('started_at', [$from, $to])->count(),
+            'candidates_added'  => \App\Models\Candidate::where('business_id', $bid)->whereBetween('created_at', [$from, $to])->count(),
+            'content_created'   => \App\Models\ContentItem::where('business_id', $bid)->whereBetween('created_at', [$from, $to])->count(),
+            'ai_cost_usd'       => \App\Models\AiRequest::where('business_id', $bid)->whereBetween('requested_at', [$from, $to])->sum('cost_usd'),
             default             => null,
         };
 
@@ -293,15 +302,16 @@ class GrowthAgent extends BaseAgent
             'quarterly' => now()->subMonths(3)->toDateString(),
             default     => now()->subMonth()->toDateString(),
         };
+        $bid = $this->currentBusinessId;
 
         $metrics = [
-            'campaigns_sent'        => \App\Models\Campaign::where('sent_at', '>=', $from)->count(),
-            'total_opens'           => \App\Models\Campaign::where('sent_at', '>=', $from)->sum('open_count'),
-            'experiments_started'   => Experiment::where('started_at', '>=', $from)->count(),
-            'experiments_concluded' => Experiment::where('status', 'concluded')->where('concluded_at', '>=', $from)->count(),
-            'candidates_processed'  => \App\Models\Candidate::where('created_at', '>=', $from)->count(),
-            'content_items_created' => \App\Models\ContentItem::where('created_at', '>=', $from)->count(),
-            'ai_spend_usd'          => round(\App\Models\AiRequest::where('requested_at', '>=', $from)->sum('cost_usd'), 2),
+            'campaigns_sent'        => \App\Models\Campaign::where('business_id', $bid)->where('sent_at', '>=', $from)->count(),
+            'total_opens'           => \App\Models\Campaign::where('business_id', $bid)->where('sent_at', '>=', $from)->sum('open_count'),
+            'experiments_started'   => Experiment::where('business_id', $bid)->where('started_at', '>=', $from)->count(),
+            'experiments_concluded' => Experiment::where('business_id', $bid)->where('status', 'concluded')->where('concluded_at', '>=', $from)->count(),
+            'candidates_processed'  => \App\Models\Candidate::where('business_id', $bid)->where('created_at', '>=', $from)->count(),
+            'content_items_created' => \App\Models\ContentItem::where('business_id', $bid)->where('created_at', '>=', $from)->count(),
+            'ai_spend_usd'          => round(\App\Models\AiRequest::where('business_id', $bid)->where('requested_at', '>=', $from)->sum('cost_usd'), 2),
         ];
 
         $prompt = "Write a clear, data-driven {$period} growth operations report (3 paragraphs) based on:\n" . json_encode($metrics, JSON_PRETTY_PRINT);
