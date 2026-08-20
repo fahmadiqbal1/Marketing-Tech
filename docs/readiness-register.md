@@ -102,19 +102,80 @@ This register is a living document — update `Status` and `Exit Evidence` as wo
 
 ---
 
+## ⚠️ What this document is, and is not
+
+**This register is NOT a release certificate. Do not read a DONE row as "this area is
+safe."**
+
+Corrected 2026-08-21 after an adversarial audit found **live P0 defects in areas this
+register described as "fully closed"** — a cross-tenant account-mutation endpoint, tenantless
+knowledge and context-graph writes, a credential fallback that could spend another tenant's
+API budget, Telegram jobs dropping tenant identity, publish retries stranding content
+permanently, and unguarded orchestrator races. Every one of those sat inside a gate whose
+summary line below previously read "fully closed".
+
+The failure was a definition problem, not a bookkeeping slip. **"Every item I enumerated is
+addressed" was being written up as "this area is proven correct."** Those are different
+claims, and only the first was ever true.
+
+**Definition of DONE, effective now:** an item is DONE only when its *complete acceptance
+test passes* — an executable test that exercises the real failure mode, not a code reading,
+not a plausible-looking implementation, and not "the enumerated sub-items are handled". If
+the acceptance evidence is a description rather than a test, the correct status is PARTIAL.
+
+**A gate is closed only when its own exit criteria are demonstrably met**, which for the
+tenancy and orchestration gates explicitly means adversarial two-tenant and concurrent-worker
+tests. Phrases like "Gate N fully closed" below have been demoted to "Gate N items addressed"
+wherever the exit criteria were not actually demonstrated.
+
 ## Summary counts (at time of writing)
 
 - **DONE**: 40
 - **PARTIAL**: 4
 - **OPEN**: 6
-  (counts as of the Gate 7 pass, 2026-08-20 — recomputed directly from the table's own status column rather than hand-tracked, since it had drifted from the real row count across earlier gates)
-- **Gate 1 (tenant isolation) is now fully closed** — G1-1 through G1-8 all DONE as of this session (G1-5/G1-6/G1-7/G1-4 closed in this pass; G1-1/G1-2/G1-3/G1-8 were already closed). The adversarial two-tenant test suite the gate's own exit criteria call for now exists across `TenantIsolationTest.php` (workflows, publishing, jobs API, MCP servers, knowledge-base retrieval), `CredentialIsolationTest.php`, and `TelegramPairingTest.php`.
-- **Gate 2 (publication governance) is now fully closed** — G2-1 through G2-7 all DONE. `CalendarApprovalService` is the sole writer of `ContentCalendar.status`/`.moderation_status`, CAS-guarded against concurrent transitions; edit-invalidates-approval and a queryable compliance evidence trail both exist; a regulated-domain compliance-service outage now blocks rather than silently passing; and a real gap beyond the gate's own checklist — `SocialPublisher` never actually checked an entry was approved before publishing — was found and fixed. `tests/Feature/ContentLifecycleTest.php` covers the ADR's full behavioral acceptance list.
-- **Gate 3 (orchestration determinism & recovery) is now fully closed** — G3-1 through G3-6 all DONE. Two deliberate adaptations from ADR-0004's literal design (conditional-UPDATE CAS + attempt_number instead of a `leased_until`+heartbeat system; a periodic reap-nudge instead of literal lease renewal), both reasoned through and documented in the ADR's implementation note. `agent_dead_letters` is a real operator-actionable inbox; a Telegram-specific transactional outbox closes the "approval card silently never arrives" failure mode. `telegram:dispatch-outbox`'s registration was verified by actually running `ScheduledCommandsTest.php` (needs no DB) — 4/4 passing.
+  (counts as of the Gate 7 pass, 2026-08-20 — recomputed directly from the table's own status column rather than hand-tracked, since it had drifted from the real row count across earlier gates. These counts predate the 2026-08-21 adversarial audit and are **not** re-verified against the stricter DONE definition above; treat them as a work log, not an assurance figure.)
+
+### Post-audit corrections (2026-08-21)
+
+The adversarial audit's findings map onto the gates below as follows. Fixes are committed
+with tests; the point of recording them here is that **this register asserted these areas
+were closed while the defects were live**.
+
+| Audit finding | Gate it contradicts | Status now |
+|---|---|---|
+| `apiTestSocialAccount()` let any tenant test/mutate another tenant's social account | Gate 1 "fully closed" | Fixed + test |
+| `VectorStoreService::store()` had no tenant param; dedup matched across tenants | Gate 1 "fully closed" | Fixed + tests |
+| `context_graph_nodes` had no tenant column at all | Gate 1 "fully closed" | Fixed + migration + test |
+| `retrieveAnyStored()` could spend another tenant's API credential | Gate 1 "fully closed" | Fixed (3 real-spend paths) |
+| Telegram hiring/campaign jobs dropped `business_id` entirely | Gate 1 "fully closed" | Fixed + tests |
+| Publish retries stranded entries at `publishing` forever | Gate 2/3 "fully closed" | Fixed + tests |
+| `RunAgentJob` had no atomic claim; callbacks were check-then-update | Gate 3 "fully closed" | Fixed + 8 concurrency tests |
+| Compliance evidence was recorded but never enforced at publish | Gate 2 "fully closed" | Fixed + 6 tests |
+| 31 Composer advisories; npm production graph carried a critical | Gate 7 | 28 patched, rest accepted in `security-advisories.md` |
+
+**Still open from that audit, recorded rather than quietly dropped:**
+
+- Workflow-level state transitions are still check-then-update (task and agent-job levels are
+  now CAS-guarded; the workflow row itself is not).
+- Retrying a failed workflow appends new tasks without attempt-scoping the old ones.
+- No renewable leases/heartbeats — timeout alignment closes the window this codebase actually
+  had, but a lease model is the more complete answer.
+- `retrieveAnyStored()` still exists for diagnostics (`ProviderDoctorService`, one dashboard
+  connection test). Not a spend path, but not removed either.
+- Notifications are still partly direct sends rather than one transactional outbox.
+- Two AI ledgers (`ai_usage`, `ai_requests`) remain unconsolidated.
+- Skills remain ungoverned (no stable ID/version/schema/validator); `skill_exec` remains
+  reachable from the planner path.
+
+---
+
+- **Gate 1 (tenant isolation) — items addressed, exit criteria NOT met.** G1-1 through G1-8 all DONE as of this session (G1-5/G1-6/G1-7/G1-4 closed in this pass; G1-1/G1-2/G1-3/G1-8 were already closed). The adversarial two-tenant test suite the gate's own exit criteria call for now exists across `TenantIsolationTest.php` (workflows, publishing, jobs API, MCP servers, knowledge-base retrieval), `CredentialIsolationTest.php`, and `TelegramPairingTest.php`.
+- **Gate 2 (publication governance) — items addressed, exit criteria NOT met.** G2-1 through G2-7 all marked DONE at the time. The 2026-08-21 audit later found publish retries could strand content permanently and that compliance evidence was recorded but never enforced at publish time — both inside this gate's scope. `CalendarApprovalService` is the sole writer of `ContentCalendar.status`/`.moderation_status`, CAS-guarded against concurrent transitions; edit-invalidates-approval and a queryable compliance evidence trail both exist; a regulated-domain compliance-service outage now blocks rather than silently passing; and a real gap beyond the gate's own checklist — `SocialPublisher` never actually checked an entry was approved before publishing — was found and fixed. `tests/Feature/ContentLifecycleTest.php` covers the ADR's full behavioral acceptance list.
+- **Gate 3 (orchestration determinism & recovery) — items addressed, exit criteria NOT met.** G3-1 through G3-6 all marked DONE at the time, but the gate's own exit criteria call for concurrent-worker tests that did not exist. The 2026-08-21 audit found `RunAgentJob` had no atomic claim and the async callbacks were check-then-update; both are now CAS-guarded with 8 real concurrency tests. Workflow-row transitions and attempt-scoped workflow retries remain open. Two deliberate adaptations from ADR-0004's literal design (conditional-UPDATE CAS + attempt_number instead of a `leased_until`+heartbeat system; a periodic reap-nudge instead of literal lease renewal), both reasoned through and documented in the ADR's implementation note. `agent_dead_letters` is a real operator-actionable inbox; a Telegram-specific transactional outbox closes the "approval card silently never arrives" failure mode. `telegram:dispatch-outbox`'s registration was verified by actually running `ScheduledCommandsTest.php` (needs no DB) — 4/4 passing.
 - **Gate 4 (AI economics & token control) — the one P0 item closed, the two P2 items deliberately left open.** G4-1 (P0) DONE: found and fixed a severe gap beyond the item's own stated concern — `AnthropicService`/`AIRouter` are singletons whose `forBusiness()` tenant-binding was never called on the primary agent-loop path, silently ignoring a tenant's own saved API key and null-attributing essentially all real agent-loop AI spend. G4-3 and G4-4 also DONE. G4-2 (table consolidation) left PARTIAL and G4-5 (eval baseline) left OPEN as a **reasoned non-build** — both explicitly bigger/premature pieces of work, not silent gaps; see the register rows for the full reasoning (G4-5 mirrors the already-validated "refuse rather than fabricate" call made for the P3.2 digital-marketing-twin).
 - **Gate 5 (skills as an enforceable capability system) — the P0/P1 severity items were already resolved (owner's retirement decision, an earlier fix); this pass closed the P2 audit and corrected the register's own stale credit for G5-3.** G5-1/G5-2 already DONE/decided. G5-3 turned out to be substantially already-built and simply never credited in the register — `AgentStep` and `RunManifest` already capture most of what a "selection/execution/validation trace" needs; closed the one real, cheap gap found (`category` was silently dropped from the retrieved-context trace). G5-5: audited beyond the one already-fixed case and found the sprawl was worse than known — `ContentAgent` alone had 3 separate, mutually-inconsistent hardcoded hashtag/char-limit tables; consolidated into one canonical `config('agents.platform_content_rules')` plus code-level enforcement (`enforceHashtagCap()`) rather than trusting prose alone. G5-4 (eval dataset) left OPEN as the same kind of reasoned non-build as G4-5. **Found and fixed while investigating this gate, but really closing the remainder of G4-1**: every agent's individual tool methods (17+ call sites across 6 agent classes) called the AI provider services directly, bypassing even the singleton-binding fix G4-1 had already shipped — closed with one `forBusiness()` call at the top of `BaseAgent::run()` rather than touching every site.
 - **Gate 6 (operator UX) — all 5 items closed; register was stale on 2 of them (G6-1, G6-4 — already fully built, uncredited); this pass closed the two genuinely open ones (G6-3, G6-5).** G6-1: `AdminController::show()`/`admin/tenant.blade.php` already render the full 9-check readiness card with score, ceiling and per-check reasons — nothing to build. G6-4: Gate 3's dead-letter Retry/Resolve/Abandon actions already fully cover it. G6-3: found and fixed a real, live gap beyond the finding's own already-closed half — `DispatchScheduledPosts::onPublished()` labelled a simulated (dry-run) publish "published" in the SystemEvent that surfaces on the dashboard and (now) the audit timeline. G6-5: built the audit timeline (`SystemEvent` + `DecisionRecord` merged) since `decision_journal` was genuinely write-only before this. **Found while building G6-3/G6-5, verified against a real database (see note below) — a live tenant-isolation leak**: `SystemEvent`/`AiRequest`/`ContentItem` had no `BusinessScope` at all (dashboard widgets showed every tenant's events/content/AI-spend to any logged-in business user), and `GrowthAgent`'s own report tool summed every tenant's data in its queue-worker context for the identical reason. Both fixed; see the note directly under the Gate 6 table.
 - **2026-08-20: this session ran the full test suite against a real Postgres instance for the first time** — `DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 vendor/bin/phpunit` connects successfully in this environment (previously assumed unreachable; every prior gate's "written but not executed" caveat can be retired going forward). Result: 458/458 tests green, but getting there surfaced 3 genuinely pre-existing bugs that had never been caught because nothing had run for real before now, none related to this session's Gate 6 changes (confirmed via `git stash` — all 3 reproduce on the pre-Gate-6 tree too): (1) **`ai_requests.id` is a `uuid` primary key with no DB default and the model had no `HasUuids`**, so every real `AiRequest::create()` — including the ones Gate 4's cost-attribution work built — threw a NOT NULL violation that `AIRouter::logRequest()`'s own try/catch silently swallowed; **AI cost/token tracking has likely never written a single real row to `ai_requests` in this app's history**. Fixed by adding `HasUuids` to the model, matching every other UUID-PK model in the codebase. (2) `SocialPublisher::refuse()` used `$entry->update([...])` on a model that can carry an in-memory-only dirty `business_id = null` (the deliberate no-tenant defensive case) — Eloquent's `update()` persists *every* dirty attribute, not just the ones passed, so the refusal path itself crashed on the NOT NULL `content_calendar.business_id` constraint. Fixed with a scoped query-builder update instead. (3) `TelegramController::dashboardGeneratePairingCode()` checked `retrieve('TELEGRAM_BOT_TOKEN', ...)` (truthy) rather than `source(...) === 'business'`, so a business with no saved bot token could still generate a pairing code off `.env`'s `TELEGRAM_BOT_TOKEN=CHANGE_ME` placeholder — fixed to match the `source()==='business'` check already used for this identical credential elsewhere (`ClientReadinessService`, `AdminController`'s onboarding checklist). **Not fixed, flagged only**: the same `retrieve()`-not-`source()` pattern also appears in `dashboardRegister()`/`dashboardTest()`/`dashboardDisconnect()` in the same controller — plausible instances of the same bug shape, but not proven by a failing test in this pass; worth a follow-up audit rather than blind find-and-replace.
 - **Gate 7 (production assurance, observability, maintainability) — the last gate; 3 of 7 items closed this pass, 2 more corrected from a stale register, 2 reasoned non-builds/deferrals.** G7-1/G7-6 already DONE from earlier work. G7-4: register was stale — `/health` already returns real 503 on degradation and `deploy.yml`'s verify job already polls it specifically, not just `version.txt`; no code needed. G7-2 (distributed tracing): found the real chain already exists as populated foreign keys (`agent_jobs.workflow_id`, `ai_requests.workflow_id`/`agent_run_id`) — built the missing piece, a trace view on the existing workflow-detail endpoint/page, with zero schema changes. G7-6 extended: `test-preflight.sh` had its own real bug (a Postgres-version-sensitive `psql -l` query) — fixed, and `composer test` now genuinely completes green end-to-end (verified by running it). G7-3 (SLO dashboards) and G7-5 (hotspot file splits) left as reasoned non-builds/deferrals — the former would need real production volume to set honest targets against, the latter is real, necessary refactor work that deserves its own dedicated session rather than being appended here. G7-7: added a status-note pointing `operators_tour.md` readers to this register rather than attempting a full 447-line narrative rewrite in this pass.
 - **This session's `git stash`-verified discovery that a local Postgres/Redis IS reachable led to running the full suite for real for the first time (see Gate 6's note) — worth restating here since it's the reason Gate 7's own regression tests (`WorkflowTraceTest`, and everything before it) could be proven rather than merely reviewed.**
-- **P0 open or partial**: none — no gate carries an open or partial P0 as of this session (G6-3 closed above).
+- **P0 open or partial**: as of 2026-08-21, the P0s found by the adversarial audit are fixed with tests (see the corrections table at the top), but the tenancy and orchestration gates' *exit criteria* — a full adversarial two-tenant matrix across every controller/job/cache/credential path, and real simultaneous-worker tests — are still not met. Treat those gates as OPEN, not closed.
