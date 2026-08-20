@@ -1,5 +1,6 @@
 {
-  "dependencies": {
+  "comment": "@claude-flow/cli is developer agent tooling — it is never imported by the application, never installed by deploy/deploy.sh, and must not sit in the production dependency graph (it pulls in a critical protobufjs advisory plus many high-severity transitive issues). Declared as a devDependency so `npm ci --omit=dev` and any SBOM/audit of the production graph exclude it. Adversarial audit, 2026-08-20.",
+  "devDependencies": {
     "@claude-flow/cli": "^3.5.42"
   }
 }
