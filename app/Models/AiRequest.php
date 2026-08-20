@@ -14,6 +14,7 @@ class AiRequest extends Model
         'agent_run_id',
         'agent_task_id',
         'workflow_id',
+        'business_id',
         'provider',
         'model',
         'request_type',

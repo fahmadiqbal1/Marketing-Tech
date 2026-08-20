@@ -20,14 +20,32 @@ class OpenAIService
     }
 
     /**
+     * Per-request business override — same pattern as AnthropicService::forBusiness().
+     * Gate 4, G4-1/ADR-0003: AIRouter (the primary agent-loop path) previously
+     * never called this, so every agent-loop OpenAI call resolved the API key
+     * (and, once added, cost attribution) as if unauthenticated — silently
+     * falling to the platform-default/env key even for a tenant with their own
+     * saved key, and later recording spend to no tenant at all.
+     */
+    private ?string $businessIdOverride = null;
+
+    public function forBusiness(?string $businessId): self
+    {
+        $this->businessIdOverride = $businessId;
+        return $this;
+    }
+
+    /**
      * Resolve the API key at call-time: DB-stored credential takes priority over .env.
      */
     private function apiKey(): string
     {
+        $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
+
         // When the resolved key comes from env (no auth context, e.g. a queue
         // worker), prefer a real SAVED key — the env copy is often stale while
         // the dashboard-saved per-business key is the valid one.
-        $source = $this->credentials->source('OPENAI_API_KEY');
+        $source = $this->credentials->source('OPENAI_API_KEY', $businessId);
         if ($source === 'env' || $source === 'missing') {
             $stored = $this->credentials->retrieveAnyStored('OPENAI_API_KEY');
             if (! empty($stored) && ! str_contains($stored, 'CHANGE_ME')) {
@@ -35,7 +53,7 @@ class OpenAIService
             }
         }
 
-        $key = $this->credentials->retrieve('OPENAI_API_KEY')
+        $key = $this->credentials->retrieve('OPENAI_API_KEY', $businessId)
             ?? config('agents.openai.api_key')
             ?? '';
 
@@ -79,7 +97,27 @@ class OpenAIService
             $payload['response_format'] = ['type' => 'json_object'];
         }
 
-        return $this->request('chat/completions', $payload);
+        $response = $this->request('chat/completions', $payload);
+
+        // Cost recording (best-effort — never block the caller on tracking
+        // failure). Previously entirely absent for OpenAI — only Anthropic
+        // calls were ever recorded to ai_usage, so any OpenAI-routed spend
+        // (a custom-platform fallback, or a caller passing provider=openai
+        // explicitly) was invisible to canSpend()'s monthly cap.
+        try {
+            $usage = $response['usage'] ?? [];
+            app(\App\Services\AiCostTrackerService::class)->recordChat(
+                provider:     'openai',
+                model:        $model,
+                inputTokens:  (int) ($usage['prompt_tokens']     ?? 0),
+                outputTokens: (int) ($usage['completion_tokens'] ?? 0),
+                businessId:   $this->businessIdOverride,
+            );
+        } catch (\Throwable $e) {
+            Log::warning('[OpenAIService] cost-record failed: ' . $e->getMessage());
+        }
+
+        return $response;
     }
 
     /**

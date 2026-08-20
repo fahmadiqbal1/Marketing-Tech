@@ -174,6 +174,14 @@ class AnthropicService
                 // (slight over-estimate; cached reads actually bill at ~10%).
                 inputTokens:  (int) ($usage['input_tokens'] ?? 0) + $cacheRead + $cacheWrite,
                 outputTokens: (int) ($usage['output_tokens'] ?? 0),
+                // Gate 4, G4-1/ADR-0003: this was omitted, so EVERY call —
+                // even ones that correctly called forBusiness() first — was
+                // recorded via recordChat()'s own Auth-based fallback, which
+                // is null outside an authenticated HTTP request (i.e. every
+                // queue-job agent run). $businessIdOverride is exactly what
+                // forBusiness() set; use it explicitly rather than letting
+                // recordChat() re-derive (and lose) it.
+                businessId:   $this->businessIdOverride,
             );
         } catch (\Throwable $e) {
             Log::warning('[AnthropicService] cost-record failed: ' . $e->getMessage());

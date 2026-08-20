@@ -157,6 +157,15 @@ class AiCostTrackerService
      *   'ok'       — well under cap
      *   'warn'     — would push us past warn threshold (still proceed)
      *   'capped'   — would exceed cap (caller must abort)
+     *
+     * Check-then-act, not atomic (ADR-0003 names this explicitly): two
+     * concurrent calls can both read the same currentMonthSpend(), both pass,
+     * and jointly land over cap before either's recordChat() commits. Fine
+     * for this method's actual callers — a single check before dispatching a
+     * whole job (EnrichCalendarEntryJob, PlanWeeklyCalendarJob, ...), where
+     * true concurrent races are rare and the blast radius of losing one is
+     * small. reserve() below closes the race for the one call site where
+     * it's tight-loop-frequent: BaseAgent's per-step guardrail.
      */
     public function canSpend(?Business $business, float $estimatedCost): string
     {
@@ -168,6 +177,67 @@ class AiCostTrackerService
         if ($after > $cap)                       return 'capped';
         if ($after > ($cap * $warn / 100))       return 'warn';
         return 'ok';
+    }
+
+    /**
+     * Atomic version of canSpend()'s cap check (Gate 4, G4-1/ADR-0003), for
+     * call sites where canSpend()'s check-then-act race is actually likely —
+     * BaseAgent checks every step in a tight loop, so two steps from
+     * overlapping runs of the same tenant hitting this within the same
+     * second is a real scenario, not a theoretical one.
+     *
+     * Uses Cache::increment (atomic INCRBY on the Redis driver) against a
+     * short-lived per-tenant counter tracking only IN-FLIGHT reservations —
+     * currentMonthSpend() (the real, already-recorded total) is added on top
+     * at check time, so the counter never needs to be kept in sync with
+     * actual spend. The 2-minute TTL is deliberately short: long enough to
+     * cover one step's AI call + its recordChat() landing, short enough that
+     * an un-released reservation (a crashed step) can't inflate the next
+     * step's check for long. Returns false (refuse) rather than a verdict
+     * string — callers that need the warn/capped distinction should use
+     * canSpend() instead; this is a hard yes/no gate.
+     */
+    public function reserve(?Business $business, float $estimatedCost): bool
+    {
+        $businessId = $business?->id ?? $this->currentBusinessId();
+        if (! $businessId) {
+            return true; // no tenant to cap against — matches canSpend()'s existing behavior
+        }
+
+        $cents = max(0, (int) round($estimatedCost * 100));
+        if ($cents === 0) {
+            return true;
+        }
+
+        $key           = $this->reservationKey($businessId);
+        $reservedCents = Cache::increment($key, $cents);
+        Cache::put($key, $reservedCents, now()->addMinutes(2));
+
+        $cap       = $this->monthlyCap($business);
+        $projected = $this->currentMonthSpend($businessId) + ($reservedCents / 100);
+
+        if ($projected > $cap) {
+            // Roll back this same call's own increment immediately — safe
+            // because it's synchronous within this one method, never racing
+            // the key's own TTL. Deliberately NOT exposed as a public
+            // "release after the real cost landed" API: decrementing a key
+            // that's already expired would recreate it at 0 then go
+            // negative with no TTL of its own, silently under-counting
+            // future reservations indefinitely. Letting a satisfied
+            // reservation simply expire via its 2-minute TTL instead means
+            // the only cost is a slightly more conservative check for the
+            // next step or two — erring toward caution is the right
+            // direction for a budget guardrail.
+            Cache::decrement($key, $cents);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function reservationKey(string $businessId): string
+    {
+        return "ai_budget_reserved:{$businessId}";
     }
 
     /**

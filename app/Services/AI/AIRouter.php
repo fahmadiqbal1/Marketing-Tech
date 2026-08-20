@@ -33,6 +33,7 @@ class AIRouter
         float   $temperature = 0.7,
         ?string $system      = null,
         string  $provider    = 'auto',
+        ?string $businessId  = null,
     ): string {
         $resolvedModel    = $model    ?? $this->selectModel($prompt, $provider);
         $resolvedProvider = $provider === 'auto' ? $this->providerForModel($resolvedModel) : $provider;
@@ -40,7 +41,7 @@ class AIRouter
         return $this->executeWithFallback(
             fn ($m, $p) => $this->callProvider($p, $m, [
                 ['role' => 'user', 'content' => $prompt],
-            ], $system, $maxTokens, $temperature),
+            ], $system, $maxTokens, $temperature, $businessId),
             $resolvedModel,
             $resolvedProvider,
         );
@@ -61,6 +62,7 @@ class AIRouter
         ?string $workflowId  = null,
         bool    $jsonMode    = false,
         ?array  $jsonSchema  = null,
+        ?string $businessId  = null,
     ): array {
         $resolvedModel    = $model    ?? $this->selectModel('', $provider);
         $resolvedProvider = $provider === 'auto' ? $this->providerForModel($resolvedModel) : $provider;
@@ -69,7 +71,7 @@ class AIRouter
 
         try {
             $response = $this->executeWithFallback(
-                fn ($m, $p) => $this->callProviderChat($p, $m, $messages, $system, $maxTokens, $temperature, $tools, $jsonMode, $jsonSchema),
+                fn ($m, $p) => $this->callProviderChat($p, $m, $messages, $system, $maxTokens, $temperature, $tools, $jsonMode, $jsonSchema, $businessId),
                 $resolvedModel,
                 $resolvedProvider,
                 $agentRunId,
@@ -88,6 +90,7 @@ class AIRouter
                 status:     'success',
                 agentRunId: $agentRunId,
                 workflowId: $workflowId,
+                businessId: $businessId,
             );
 
             return $response;
@@ -104,6 +107,7 @@ class AIRouter
                 error:      $e->getMessage(),
                 agentRunId: $agentRunId,
                 workflowId: $workflowId,
+                businessId: $businessId,
             );
             throw $e;
         }
@@ -192,7 +196,7 @@ class AIRouter
         throw $lastException ?? new \RuntimeException("All AI Router attempts failed for model: {$model}");
     }
 
-    private function callProvider(string $provider, string $model, array $messages, ?string $system, int $maxTokens, float $temperature): string
+    private function callProvider(string $provider, string $model, array $messages, ?string $system, int $maxTokens, float $temperature, ?string $businessId = null): string
     {
         $custom = $this->resolveCustomPlatform($provider);
         if ($custom) {
@@ -205,17 +209,25 @@ class AIRouter
                     'error'         => $e->getMessage(),
                     'fallback_to'   => 'openai/gpt-4o',
                 ]);
-                return $this->openai->complete($messages[0]['content'], 'gpt-4o', $maxTokens, $temperature);
+                return $this->openai->forBusiness($businessId)->complete($messages[0]['content'], 'gpt-4o', $maxTokens, $temperature);
             }
         }
 
         if ($provider === 'anthropic') {
-            return $this->anthropic->complete($messages[0]['content'], $model, $maxTokens, $temperature);
+            return $this->anthropic->forBusiness($businessId)->complete($messages[0]['content'], $model, $maxTokens, $temperature);
         }
-        return $this->openai->complete($messages[0]['content'], $model, $maxTokens, $temperature);
+        return $this->openai->forBusiness($businessId)->complete($messages[0]['content'], $model, $maxTokens, $temperature);
     }
 
-    private function callProviderChat(string $provider, string $model, array $messages, ?string $system, int $maxTokens, float $temperature, array $tools, bool $jsonMode = false, ?array $jsonSchema = null): array
+    /**
+     * Gate 4, G4-1/ADR-0003: $businessId is threaded to forBusiness() on
+     * whichever underlying service handles the request, immediately before
+     * use — both AnthropicService and OpenAIService are container singletons,
+     * so binding tenant context right before every single call (never relying
+     * on it having been set by someone else earlier) is what makes this safe
+     * on a long-lived worker processing many tenants' jobs sequentially.
+     */
+    private function callProviderChat(string $provider, string $model, array $messages, ?string $system, int $maxTokens, float $temperature, array $tools, bool $jsonMode = false, ?array $jsonSchema = null, ?string $businessId = null): array
     {
         $custom = $this->resolveCustomPlatform($provider);
         if ($custom) {
@@ -227,15 +239,15 @@ class AIRouter
                     'error'       => $e->getMessage(),
                     'fallback_to' => 'openai/gpt-4o',
                 ]);
-                return $this->openai->chat($messages, 'gpt-4o', $system ?? '', $tools, $maxTokens, $temperature, $jsonMode);
+                return $this->openai->forBusiness($businessId)->chat($messages, 'gpt-4o', $system ?? '', $tools, $maxTokens, $temperature, $jsonMode);
             }
         }
 
         if ($provider === 'anthropic') {
             $anthropicTools = $this->convertToolsForAnthropic($tools);
-            return $this->anthropic->chat($messages, $model, $system ?? '', $anthropicTools, $maxTokens, $temperature, $jsonSchema);
+            return $this->anthropic->forBusiness($businessId)->chat($messages, $model, $system ?? '', $anthropicTools, $maxTokens, $temperature, $jsonSchema);
         }
-        return $this->openai->chat($messages, $model, $system ?? '', $tools, $maxTokens, $temperature, $jsonMode);
+        return $this->openai->forBusiness($businessId)->chat($messages, $model, $system ?? '', $tools, $maxTokens, $temperature, $jsonMode);
     }
 
     /**
@@ -387,11 +399,13 @@ class AIRouter
         ?string $error       = null,
         ?string $agentRunId  = null,
         ?string $workflowId  = null,
+        ?string $businessId  = null,
     ): void {
         try {
             AiRequest::create([
                 'agent_run_id'     => $agentRunId,
                 'workflow_id'      => $workflowId,
+                'business_id'      => $businessId,
                 'provider'         => $provider,
                 'model'            => $model,
                 'request_type'     => $type,

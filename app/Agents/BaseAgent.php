@@ -39,6 +39,16 @@ abstract class BaseAgent
     /** Tracks the current running job ID for AIRouter cost attribution. */
     private ?string $currentJobId = null;
     private ?string $currentWorkflowId = null;
+    /**
+     * Gate 4, G4-1/ADR-0003: without this, every agent-loop AIRouter::chat()
+     * call resolved tenant context (API key AND cost attribution) via
+     * AnthropicService/OpenAIService's own Auth-based 'auto' fallback — null
+     * outside an authenticated HTTP request, i.e. every real agent run.
+     * protected (not private, unlike currentJobId/currentWorkflowId above) —
+     * subclasses that make their own direct AIRouter/provider calls (e.g.
+     * ContentAgent::classifyAsSocial()) need it too.
+     */
+    protected ?string $currentBusinessId = null;
 
     /** Tool result cache TTL in seconds. 0 = no cache. */
     private int $toolCacheTtl = 0;
@@ -155,6 +165,7 @@ abstract class BaseAgent
 
         $this->currentJobId      = $job->id;
         $this->currentWorkflowId = $job->workflow_id ?? null;
+        $this->currentBusinessId = $job->business_id ?? null;
 
         // Record exactly what this run ran with, so a later quality change can
         // be traced to what moved (model, prompt, tools, policy, schemas)
@@ -213,6 +224,15 @@ abstract class BaseAgent
                 $costTracker = app(AiCostTrackerService::class);
                 $costVerdict = $costTracker->canSpend($job->business, 0.02);
                 $costTracker->notifyIfNeeded($job->business, $costVerdict, ucfirst($this->agentType) . ' agent');
+                // reserve() is the atomic gate (Gate 4, G4-1/ADR-0003) —
+                // canSpend() above is check-then-act and exists here only to
+                // drive notifyIfNeeded()'s warn/capped messaging. A tight
+                // loop checking every step is exactly where two overlapping
+                // runs racing the same read is a real scenario, not a
+                // theoretical one, so the actual gate is the atomic reserve.
+                if ($costVerdict !== 'capped' && ! $costTracker->reserve($job->business, 0.02)) {
+                    $costVerdict = 'capped';
+                }
                 if ($costVerdict === 'capped') {
                     $capMessage = "Stopped at step {$stepCount}: this month's AI budget cap was reached.";
                     Log::warning('BaseAgent: stopping mid-run — AI budget cap reached', [
@@ -818,19 +838,20 @@ abstract class BaseAgent
                 provider:    $this->provider,
                 agentRunId:  $this->currentJobId,
                 workflowId:  $this->currentWorkflowId,
+                businessId:  $this->currentBusinessId,
             );
         }
 
         // Legacy direct calls (fallback for agents not yet injecting AIRouter)
         return match ($this->provider) {
-            'anthropic' => $this->anthropic->chat(
+            'anthropic' => $this->anthropic->forBusiness($this->currentBusinessId)->chat(
                 messages:     $messages,
                 model:        $this->model,
                 systemPrompt: $this->systemPrompt,
                 tools:        $this->convertToolsForAnthropic($tools),
                 maxTokens:    config('agents.anthropic.max_tokens', 8192),
             ),
-            default => $this->openai->chat(
+            default => $this->openai->forBusiness($this->currentBusinessId)->chat(
                 messages:     $messages,
                 model:        $this->model,
                 systemPrompt: $this->systemPrompt,
