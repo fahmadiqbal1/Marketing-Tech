@@ -79,6 +79,23 @@ class TelegramBotService
     }
 
     /**
+     * Same as getBusinessId(), but refuses to hand back null. Use at every
+     * point that dispatches client-visible work (a job, a DB write) so a
+     * caller can never silently drop tenant identity — mirrors
+     * ExecutionEnvelope::requireTenant()'s contract.
+     */
+    public function requireBusinessId(): string
+    {
+        if ($this->businessId === null) {
+            throw new \DomainException(
+                'TelegramBotService is not bound to a business — call forBusiness()/withBot() before '
+                . 'dispatching any client-visible work. The global-default instance has no tenant to carry.'
+            );
+        }
+        return $this->businessId;
+    }
+
+    /**
      * The currently bound Business, resolved by primary key — not by scanning
      * every business's telegram_allowed_chat_ids again. By the time any code
      * inside this class runs, tenant identity was already established once,
@@ -1227,7 +1244,14 @@ SYS;
             "📋 *Preparing job post draft...*\n"
             . "I'll have a full description ready for your review shortly.");
 
-        ProcessHiringRequest::dispatch($chatId, $instruction)->onQueue('agents');
+        // Tenant identity was already established at the webhook boundary
+        // (forBusiness()) — carry it, don't let it drop. Was previously
+        // omitted entirely: the resulting JobPosting landed with
+        // business_id=null (BusinessScope's auth()-based auto-stamp never
+        // fires in this webhook-callback context), invisible to the very
+        // tenant's own careers page query, while the bot told the owner
+        // "it's now live". Found live via adversarial audit, 2026-08-20.
+        ProcessHiringRequest::dispatch($chatId, $instruction, $this->requireBusinessId())->onQueue('agents');
     }
 
     // ── Telegram API methods ──────────────────────────────────────

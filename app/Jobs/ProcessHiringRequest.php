@@ -2,8 +2,10 @@
 
 namespace App\Jobs;
 
+use App\Models\Business;
 use App\Models\SystemEvent;
 use App\Services\AI\AIRouter;
+use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -34,13 +36,21 @@ class ProcessHiringRequest implements ShouldQueue
     public function __construct(
         private readonly int    $chatId,
         private readonly string $instruction,
+        private readonly string $businessId,
     ) {
         $this->onQueue('agents');
     }
 
-    public function handle(AIRouter $ai, TelegramBotService $telegram): void
+    public function handle(AIRouter $ai, TelegramBotService $telegram, ApiCredentialService $credentials): void
     {
-        Log::info('ProcessHiringRequest: starting', ['chat_id' => $this->chatId]);
+        Log::info('ProcessHiringRequest: starting', ['chat_id' => $this->chatId, 'business_id' => $this->businessId]);
+
+        // TelegramBotService is a container singleton — injected fresh here
+        // it defaults to the global bot token, not this tenant's own. Bind
+        // it before any sendMessage() call, same fix pattern as the
+        // AI-provider forBusiness() gap found in Gates 4/5.
+        $business = Business::findOrFail($this->businessId);
+        $telegram = $telegram->forBusiness($business, $credentials);
 
         // Step 1: Extract structured brief
         $briefPrompt = <<<PROMPT
@@ -86,6 +96,7 @@ PROMPT;
             'description'          => $jd,
             'chat_id'              => $this->chatId,
             'original_instruction' => $this->instruction,
+            'business_id'          => $this->businessId,
         ], now()->addHours(24));
 
         // Step 4: Send preview + action buttons
@@ -116,11 +127,16 @@ PROMPT;
     public function failed(\Throwable $e): void
     {
         Log::error('ProcessHiringRequest: all retries exhausted', [
-            'chat_id' => $this->chatId,
-            'error'   => $e->getMessage(),
+            'chat_id'     => $this->chatId,
+            'business_id' => $this->businessId,
+            'error'       => $e->getMessage(),
         ]);
         try {
-            app(TelegramBotService::class)->sendMessage(
+            $business = Business::find($this->businessId);
+            $telegram = $business
+                ? app(TelegramBotService::class)->forBusiness($business, app(ApiCredentialService::class))
+                : app(TelegramBotService::class);
+            $telegram->sendMessage(
                 $this->chatId,
                 '⚠️ *Job post generation failed.* Please try again or type your request differently.'
             );

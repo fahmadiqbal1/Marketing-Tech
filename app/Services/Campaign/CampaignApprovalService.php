@@ -16,16 +16,41 @@ use Illuminate\Support\Facades\Log;
  */
 class CampaignApprovalService
 {
-    private function telegram(): TelegramBotService
+    /**
+     * Resolved per call rather than cached on $this — a request may handle
+     * callbacks for whichever tenant the inbound webhook resolved. Was the
+     * unbound container singleton unconditionally (always the global-default
+     * bot token, not this tenant's own) — found live via adversarial audit,
+     * 2026-08-20, alongside the identical gap in HiringApprovalService.
+     */
+    private function telegram(?string $businessId): TelegramBotService
     {
-        return app(TelegramBotService::class);
+        $default = app(TelegramBotService::class);
+        if ($businessId === null) {
+            return $default;
+        }
+        $business = Business::find($businessId);
+        if (! $business) {
+            return $default;
+        }
+        try {
+            // forBusiness() throws if the business has no bot token saved —
+            // a lesser failure (notify via the global bot) than crashing the
+            // whole approve() flow over a missing token.
+            return $default->forBusiness($business, app(\App\Services\ApiCredentialService::class));
+        } catch (\Throwable) {
+            return $default;
+        }
     }
 
     public function approve(string $campaignId, int $chatId, int $msgId): void
     {
-        $pending = Cache::get("pending_campaign:{$campaignId}");
+        $pending    = Cache::get("pending_campaign:{$campaignId}");
+        $businessId = $this->resolveBusinessId($chatId);
+        $telegram   = $this->telegram($businessId);
+
         if (!$pending) {
-            $this->telegram()->sendMessage($chatId,
+            $telegram->sendMessage($chatId,
                 '⚠️ Campaign draft expired (24h limit). Please resend your request.');
             return;
         }
@@ -36,9 +61,8 @@ class CampaignApprovalService
 
         // Resolve the owning business from the Telegram chat — calendar entries
         // must belong to a tenant. Without it we can't create owned rows.
-        $businessId = $this->resolveBusinessId($chatId);
         if (! $businessId) {
-            $this->telegram()->sendMessage($chatId,
+            $telegram->sendMessage($chatId,
                 '⚠️ Could not match this chat to a business. Ask your operator to link your Telegram chat.');
             return;
         }
@@ -77,7 +101,7 @@ class CampaignApprovalService
 
         Cache::forget("pending_campaign:{$campaignId}");
 
-        $this->telegram()->editMessage(
+        $telegram->editMessage(
             $chatId, $msgId,
             "✅ *Scheduled!* Content queued for: " . implode(', ', $created) . "\n"
             . "Posts will go live at optimal times. Use /jobs to monitor progress."
@@ -91,14 +115,15 @@ class CampaignApprovalService
 
     public function regenerate(string $campaignId, int $chatId, int $msgId): void
     {
-        $pending = Cache::get("pending_campaign:{$campaignId}");
+        $telegram = $this->telegram($this->resolveBusinessId($chatId));
+        $pending  = Cache::get("pending_campaign:{$campaignId}");
         if (!$pending) {
-            $this->telegram()->editMessage($chatId, $msgId,
+            $telegram->editMessage($chatId, $msgId,
                 '⚠️ Campaign draft expired. Please resend your original request.');
             return;
         }
 
-        $this->telegram()->editMessage($chatId, $msgId, '🔄 Regenerating with a different creative direction...');
+        $telegram->editMessage($chatId, $msgId, '🔄 Regenerating with a different creative direction...');
         Cache::forget("pending_campaign:{$campaignId}");
 
         // Re-dispatch with a creativity nudge appended to the key message
@@ -118,7 +143,7 @@ class CampaignApprovalService
 
     public function requestEdit(string $campaignId, int $chatId, int $msgId): void
     {
-        $this->telegram()->editMessage(
+        $this->telegram($this->resolveBusinessId($chatId))->editMessage(
             $chatId, $msgId,
             "✏️ *Edit mode* — Reply with your changes:\n\n"
             . "e.g. \"Make the tone more casual\" or \"Change the CTA to 'Visit us now'\" or \"Target LinkedIn and Twitter only\"\n\n"
