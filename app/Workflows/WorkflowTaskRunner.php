@@ -190,16 +190,27 @@ class WorkflowTaskRunner
      */
     public function recordAsyncCompletion(WorkflowTask $task, array $output, bool $advance = true, ?int $expectedAttempt = null): void
     {
-        if ($expectedAttempt !== null && ! $this->isCurrentAttempt($task, $expectedAttempt)) {
-            return;
-        }
-
-        $task->update([
-            'status'       => 'completed',
-            'output'       => $output,
-            'completed_at' => now(),
+        // CAS, not check-then-update (adversarial audit, 2026-08-20). The
+        // attempt check and the write used to be two separate statements, so
+        // a success callback and a concurrent failure callback (or a reap)
+        // could BOTH read a matching attempt_number and BOTH write — last
+        // writer wins, and a genuinely-completed task could end up recorded
+        // as failed (or vice versa). Folding the guard into the UPDATE's own
+        // WHERE clause makes the transition atomic: exactly one of the
+        // racing writers gets affected-rows=1, the rest no-op.
+        //
+        // status='running' is part of the guard too — a task already settled
+        // (completed/failed/skipped) is never silently re-opened.
+        $settled = $this->settleTask($task, $expectedAttempt, [
+            'status'        => 'completed',
+            'output'        => json_encode($output),
+            'completed_at'  => now(),
             'error_message' => null,
         ]);
+
+        if (! $settled) {
+            return;
+        }
 
         $task->workflow?->log('info', 'task.completed', "Task '{$task->name}' completed", [
             'task_id' => $task->id,
@@ -218,28 +229,37 @@ class WorkflowTaskRunner
      */
     public function recordAsyncFailure(WorkflowTask $task, string $error, bool $advance = true, ?int $expectedAttempt = null): void
     {
-        if ($expectedAttempt !== null && ! $this->isCurrentAttempt($task, $expectedAttempt)) {
-            return;
-        }
-
         $workflow = $task->workflow;
 
-        if ($task->retry_count < $task->max_retries) {
-            $task->increment('retry_count');
-            $task->update([
+        // Same CAS contract as recordAsyncCompletion() — see its comment.
+        // retry_count is incremented inside the same atomic UPDATE (via a
+        // raw expression) rather than by a separate increment(), so a lost
+        // race cannot inflate the retry counter for a transition it did not
+        // actually perform.
+        $willRetry = $task->retry_count < $task->max_retries;
+
+        $settled = $this->settleTask($task, $expectedAttempt, $willRetry
+            ? [
                 'status'        => 'pending',
                 'error_message' => $error,
                 'started_at'    => null,
-            ]);
-            $workflow?->log('warning', 'task.retry', "Task '{$task->name}' retrying ({$task->retry_count}/{$task->max_retries})", [
-                'error' => $error,
-            ]);
-        } else {
-            $task->update([
+                'retry_count'   => \Illuminate\Support\Facades\DB::raw('retry_count + 1'),
+            ]
+            : [
                 'status'        => 'failed',
                 'error_message' => $error,
                 'completed_at'  => now(),
             ]);
+
+        if (! $settled) {
+            return;
+        }
+
+        if ($willRetry) {
+            $workflow?->log('warning', 'task.retry', "Task '{$task->name}' retrying ({$task->fresh()?->retry_count}/{$task->max_retries})", [
+                'error' => $error,
+            ]);
+        } else {
             $workflow?->log('error', 'task.failed', "Task '{$task->name}' failed permanently", ['error' => $error]);
             Log::error('WorkflowTask failed permanently', ['task_id' => $task->id, 'error' => $error]);
         }
@@ -257,21 +277,41 @@ class WorkflowTaskRunner
     }
 
     /**
-     * Re-reads attempt_number fresh from the DB — $task may be a stale
-     * in-memory copy from before a concurrent reclaim.
+     * Atomically move a RUNNING task to a settled state, optionally fenced to
+     * a specific attempt_number.
+     *
+     * One conditional UPDATE carries every guard, so concurrent callers
+     * cannot all pass a check and then all write:
+     *   - status='running'   — a task already settled is never re-opened
+     *   - attempt_number=?   — a callback from a superseded (reaped-and-
+     *                          retried) attempt is a no-op, not corruption
+     *
+     * @return bool TRUE if THIS caller performed the transition.
      */
-    private function isCurrentAttempt(WorkflowTask $task, int $expectedAttempt): bool
+    private function settleTask(WorkflowTask $task, ?int $expectedAttempt, array $values): bool
     {
-        $current = WorkflowTask::where('id', $task->id)->value('attempt_number');
+        $query = WorkflowTask::withoutGlobalScopes()
+            ->where('id', $task->id)
+            ->where('status', 'running');
 
-        if ($current !== $expectedAttempt) {
-            Log::info('WorkflowTaskRunner: ignoring callback from a superseded attempt', [
+        if ($expectedAttempt !== null) {
+            $query->where('attempt_number', $expectedAttempt);
+        }
+
+        $affected = $query->update($values);
+
+        if ($affected === 0) {
+            Log::info('WorkflowTaskRunner: settle skipped — task not running or superseded attempt', [
                 'task_id'          => $task->id,
                 'expected_attempt' => $expectedAttempt,
-                'current_attempt'  => $current,
+                'current_attempt'  => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('attempt_number'),
+                'current_status'   => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('status'),
             ]);
+
             return false;
         }
+
+        $task->refresh();
 
         return true;
     }

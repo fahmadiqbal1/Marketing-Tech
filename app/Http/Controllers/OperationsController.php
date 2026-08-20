@@ -127,14 +127,14 @@ class OperationsController extends Controller
                 fn ($q) => $q->where('business_id', auth()->user()?->business_id)
             )
             ->get()
-            ->filter(fn (WorkflowTask $t) => $t->started_at->addSeconds((int) ($t->timeout_seconds ?: 300))->isPast())
+            ->filter(fn (WorkflowTask $t) => $t->started_at->addSeconds($t->effectiveTimeoutSeconds())->isPast())
             ->map(fn (WorkflowTask $t) => [
                 'task_id'     => $t->id,
                 'workflow_id' => $t->workflow_id,
                 'name'        => $t->name,
                 'agent_type'  => $t->agent_type,
                 'running_for' => (int) $t->started_at->diffInMinutes(now()),
-                'timeout_s'   => (int) ($t->timeout_seconds ?: 300),
+                'timeout_s'   => $t->effectiveTimeoutSeconds(),
             ])
             ->values()
             ->all();

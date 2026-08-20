@@ -208,7 +208,10 @@ class WorkflowStateMachine
             ->get();
 
         foreach ($running as $task) {
-            $timeout = (int) ($task->timeout_seconds ?: 300);
+            // effectiveTimeoutSeconds(), not the raw column — an agent_run
+            // task must never be reaped while RunAgentJob could still be
+            // running it. See WorkflowTask::effectiveTimeoutSeconds().
+            $timeout = $task->effectiveTimeoutSeconds();
 
             if ($task->started_at->addSeconds($timeout)->isFuture()) {
                 continue;

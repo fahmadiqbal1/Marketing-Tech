@@ -16,18 +16,60 @@ class RunAgentJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    /**
+     * Wall-clock budget for one agent run. WorkflowTask::effectiveTimeoutSeconds()
+     * floors an agent_run task's reap threshold to this (+ a margin) so the
+     * workflow layer can never reap and retry a task whose agent is still
+     * legitimately running — see that method for the full reasoning.
+     */
+    public const MAX_RUNTIME_SECONDS = 600;
+
     public int $tries   = 3;
-    public int $timeout = 600;
+    public int $timeout = self::MAX_RUNTIME_SECONDS;
     public int $backoff = 30;
 
     public function __construct(public readonly string $agentJobId) {}
 
     public function handle(): void
     {
-        $job = AgentJob::find($this->agentJobId);
-        if (! $job || in_array($job->status, ['completed', 'failed', 'cancelled'])) {
+        $job = AgentJob::withoutGlobalScopes()->find($this->agentJobId);
+        if (! $job) {
             return;
         }
+
+        // ATOMIC CLAIM (adversarial audit, 2026-08-20). This used to be a
+        // plain find() + status check — a read-then-act with nothing
+        // preventing two workers from both passing it. Queues are
+        // at-least-once: a duplicate delivery, a visibility-timeout
+        // redelivery, or two Horizon workers racing the same payload could
+        // all run the SAME agent job concurrently — two full agent loops,
+        // double the token spend, and two sets of tool side effects
+        // (including non-idempotent ones like publish_content, which
+        // BaseAgent deliberately never retries precisely because a repeat
+        // is a duplicate post, not a recovery).
+        //
+        // Only 'pending' is claimable. A row already 'running' means either
+        // a concurrent worker owns it (correct to refuse) or a previous
+        // worker died mid-run (also correct to refuse — we cannot know how
+        // much spend/side effect already happened, and re-running repeats
+        // it; SupervisorService::detectStuckAgentJobs() reaps that case on
+        // its own 15-minute staleness sweep and reconciles the WorkflowTask).
+        // The rate-limit path below resets status to 'pending' explicitly so
+        // its own legitimate redelivery can re-claim.
+        $claimed = AgentJob::withoutGlobalScopes()
+            ->where('id', $this->agentJobId)
+            ->where('status', 'pending')
+            ->update(['status' => 'running', 'started_at' => now()]);
+
+        if ($claimed === 0) {
+            Log::info('RunAgentJob: refusing duplicate/non-claimable delivery', [
+                'job_id' => $this->agentJobId,
+                'status' => $job->status,
+            ]);
+            return;
+        }
+
+        $job->refresh();
 
         $agentClass = $job->agent_class;
         if (! class_exists($agentClass)) {

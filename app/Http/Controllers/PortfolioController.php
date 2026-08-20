@@ -181,7 +181,7 @@ class PortfolioController extends Controller
             'stuck_tasks'        => WorkflowTask::where('status', 'running')
                                         ->whereNotNull('started_at')
                                         ->get()
-                                        ->filter(fn ($t) => $t->started_at->addSeconds((int) ($t->timeout_seconds ?: 300))->isPast())
+                                        ->filter(fn ($t) => $t->started_at->addSeconds($t->effectiveTimeoutSeconds())->isPast())
                                         ->count(),
             'failed_queue_jobs'  => $this->failedQueueJobs(),
         ];
