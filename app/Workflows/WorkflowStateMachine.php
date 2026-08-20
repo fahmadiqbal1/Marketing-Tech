@@ -74,6 +74,7 @@ class WorkflowStateMachine
             instruction: $instruction,
             workflowType: $workflow->type,
             topK: 8,
+            businessId: $workflow->business_id,
         );
 
         $workflow->update(['context' => $context]);

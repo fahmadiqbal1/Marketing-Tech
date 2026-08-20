@@ -123,20 +123,23 @@ class UnderstandBusinessJob implements ShouldQueue
         $profile->save();
 
         // Business-scoped knowledge so every agent run retrieves this via RAG.
-        // store() has no tenant param (queue context has no auth), so scope the
-        // stored entry + its chunks explicitly afterwards.
-        $kbId = $vectorStore->store(
-            title:    "Business context: {$business->name} (website scan)",
-            content:  "DESCRIPTION: {$data['description']}\n\nSERVICES:\n- " . implode("\n- ", $data['services'])
+        // store() now takes businessId directly — the old pattern (store()
+        // first, then a follow-up update() to retroactively tenant-scope the
+        // row) left a real window where the row existed as SHARED
+        // (business_id=null, visible to every tenant), and if store()'s
+        // content-hash dedup ever matched another tenant's existing row, this
+        // blind update() would have reassigned THAT tenant's row to this
+        // business — found live via adversarial audit, 2026-08-20.
+        $vectorStore->store(
+            title:      "Business context: {$business->name} (website scan)",
+            content:    "DESCRIPTION: {$data['description']}\n\nSERVICES:\n- " . implode("\n- ", $data['services'])
                       . "\n\nAUDIENCE: {$data['audience']}\n\nTONE OF VOICE: {$data['tone_of_voice']}"
                       . "\n\nKEY FACTS:\n- " . implode("\n- ", $data['key_facts']),
-            tags:     ['business-context', 'website-scan', $business->slug],
-            category: 'business-context',
-            source:   $website,
+            tags:       ['business-context', 'website-scan', $business->slug],
+            category:   'business-context',
+            source:     $website,
+            businessId: $business->id,
         );
-        \App\Models\KnowledgeBase::withoutGlobalScopes()
-            ->where('id', $kbId)->orWhere('parent_id', $kbId)
-            ->update(['business_id' => $business->id]);
 
         SystemEvent::emit(
             type:       'understand_business.completed',

@@ -234,7 +234,9 @@ PROMPT;
             'concluded_at'          => now(),
         ]);
 
-        // Store learnings in context graph for future experiments
+        // Store learnings in context graph for future experiments —
+        // tenant-scoped, since one client's experiment result is not
+        // automatically generalisable to another's.
         $this->contextGraph->createNode(
             type:       'learning',
             title:      "Experiment result: {$experiment->name}",
@@ -248,6 +250,7 @@ PROMPT;
             tags:       ['experiment', 'learning', $experiment->category],
             category:   $experiment->category,
             importance: 8,
+            businessId: $experiment->business_id,
         );
 
         Log::info("Experiment concluded", ['id' => $experiment->id, 'winner' => $winner]);
@@ -256,12 +259,13 @@ PROMPT;
     /**
      * Generate optimised variants for the next experiment using past learnings.
      */
-    public function generateNextVariant(string $category): array
+    public function generateNextVariant(string $category, ?string $businessId = null): array
     {
         $pastLearnings = $this->contextGraph->search(
             "successful experiments {$category} optimization",
             topK: 5,
-            category: $category
+            category: $category,
+            businessId: $businessId,
         );
 
         $context = collect($pastLearnings)

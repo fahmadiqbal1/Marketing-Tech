@@ -37,21 +37,23 @@ class OpenAIService
 
     /**
      * Resolve the API key at call-time: DB-stored credential takes priority over .env.
+     *
+     * retrieve($businessId) already checks business-specific override, THEN
+     * the platform default (business_id IS NULL), THEN env — that ordering
+     * is the correct, tenant-safe design. This used to fall further back to
+     * retrieveAnyStored('OPENAI_API_KEY') (the newest valid key stored by
+     * ANY tenant, platform-default or not) whenever no platform-default row
+     * existed. That only ever activates in exactly the dangerous case: no
+     * real platform default configured, but some OTHER tenant's own saved
+     * key exists — silently billing that tenant's OpenAI account for a
+     * different tenant's usage. If the platform needs a shared default key,
+     * the fix is the operator saving one with business_id=null (which
+     * retrieve() already finds), not reaching into another tenant's private
+     * credential. Found live via adversarial audit, 2026-08-20.
      */
     private function apiKey(): string
     {
         $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
-
-        // When the resolved key comes from env (no auth context, e.g. a queue
-        // worker), prefer a real SAVED key — the env copy is often stale while
-        // the dashboard-saved per-business key is the valid one.
-        $source = $this->credentials->source('OPENAI_API_KEY', $businessId);
-        if ($source === 'env' || $source === 'missing') {
-            $stored = $this->credentials->retrieveAnyStored('OPENAI_API_KEY');
-            if (! empty($stored) && ! str_contains($stored, 'CHANGE_ME')) {
-                return $stored;
-            }
-        }
 
         $key = $this->credentials->retrieve('OPENAI_API_KEY', $businessId)
             ?? config('agents.openai.api_key')

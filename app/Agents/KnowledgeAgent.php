@@ -206,11 +206,12 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $id = $this->knowledge->store(
-                title:    $args['title'],
-                content:  $args['content'],
-                tags:     $args['tags']     ?? [],
-                category: $args['category'] ?? 'general',
-                source:   $args['source']   ?? 'agent',
+                title:      $args['title'],
+                content:    $args['content'],
+                tags:       $args['tags']     ?? [],
+                category:   $args['category'] ?? 'general',
+                source:     $args['source']   ?? 'agent',
+                businessId: $this->currentBusinessId,
             );
             return $this->toolResult(true, ['id' => $id, 'title' => $args['title']]);
         } catch (\Throwable $e) {
@@ -244,6 +245,7 @@ class KnowledgeAgent extends BaseAgent
                 importance: $args['importance']  ?? 5,
                 attributes: $args['attributes']  ?? [],
                 tags:       $args['tags']        ?? [],
+                businessId: $this->currentBusinessId,
             );
             return $this->toolResult(true, ['node_id' => $node->id, 'title' => $node->title]);
         } catch (\Throwable $e) {
@@ -270,11 +272,17 @@ class KnowledgeAgent extends BaseAgent
     private function toolTraverseGraph(array $args): string
     {
         try {
+            // Named args here previously didn't match ANY parameter on
+            // ContextGraphService::traverse() (nodeId/depth/direction/
+            // relationTypes vs the real startNodeIds/relationType/maxHops) —
+            // this tool has thrown "Unknown named parameter" on every call
+            // since it was written, silently swallowed by the catch below.
+            // Found while adding tenant scoping here, 2026-08-20.
             $nodes = $this->contextGraph->traverse(
-                nodeId:        $args['node_id'],
-                depth:         min($args['depth'] ?? 2, 3),
-                direction:     $args['direction']      ?? 'both',
-                relationTypes: $args['relation_types'] ?? [],
+                startNodeIds:  [$args['node_id']],
+                relationType:  $args['relation_types'][0] ?? '',
+                maxHops:       min($args['depth'] ?? 2, 3),
+                businessId:    $this->currentBusinessId,
             );
             return $this->toolResult(true, $nodes);
         } catch (\Throwable $e) {
@@ -287,10 +295,11 @@ class KnowledgeAgent extends BaseAgent
         try {
             $embedding = $this->openai->embed($args['query']);
             $nodes     = ContextGraphNode::semanticSearch(
-                embedding: $embedding,
-                topK:      $args['limit']    ?? 8,
-                type:      $args['type']     ?? null,
-                category:  $args['category'] ?? null,
+                embedding:  $embedding,
+                topK:       $args['limit']    ?? 8,
+                type:       $args['type']     ?? null,
+                category:   $args['category'] ?? null,
+                businessId: $this->currentBusinessId,
             );
             foreach ($nodes as $node) {
                 ContextGraphNode::find($node->id)?->markAccessed();

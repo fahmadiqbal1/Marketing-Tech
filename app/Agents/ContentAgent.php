@@ -571,6 +571,7 @@ PROMPT;
                 content: $args['content'],
                 tags: $args['tags'] ?? [],
                 category: $args['category'] ?? 'content',
+                businessId: $this->currentBusinessId,
             );
 
             return $this->toolResult(true, ['knowledge_id' => $id, 'title' => $args['title']]);
@@ -697,6 +698,7 @@ PROMPT;
                 content: json_encode($result),
                 tags: ['keywords', $platform, $niche],
                 category: 'keyword-research',
+                businessId: $this->currentBusinessId,
             );
 
             return $this->toolResult(true, $result);

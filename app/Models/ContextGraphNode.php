@@ -12,7 +12,7 @@ class ContextGraphNode extends Model
     use HasUuids;
 
     protected $fillable = [
-        'type', 'category', 'title', 'content', 'attributes', 'tags',
+        'business_id', 'type', 'category', 'title', 'content', 'attributes', 'tags',
         'importance', 'access_count', 'relevance_decay', 'last_accessed_at', 'embedding',
     ];
 
@@ -28,7 +28,16 @@ class ContextGraphNode extends Model
         return $this->hasMany(ContextGraphEdge::class, 'target_node_id');
     }
 
-    public static function semanticSearch(array $embedding, int $topK = 10, ?string $type = null, ?string $category = null): Collection
+    /**
+     * $businessId scopes results to that tenant's own nodes plus shared
+     * platform-wide ones (business_id IS NULL) — same "own OR shared"
+     * contract as KnowledgeBase/TenantOrSharedScope. This is a raw
+     * DB::table() query (pgvector distance ops aren't Eloquent-expressible),
+     * so no Eloquent global scope can protect it — the caller MUST pass
+     * $businessId explicitly. Passing null returns shared-only results
+     * rather than everything, so an omitted argument fails closed, not open.
+     */
+    public static function semanticSearch(array $embedding, int $topK = 10, ?string $type = null, ?string $category = null, ?string $businessId = null): Collection
     {
         if (DB::connection()->getDriverName() !== 'pgsql') {
             return collect();
@@ -39,6 +48,12 @@ class ContextGraphNode extends Model
         $query = DB::table('context_graph_nodes')
             ->selectRaw('*, 1 - (embedding <=> ?::vector) as similarity', [$vec])
             ->whereRaw('1 - (embedding <=> ?::vector) >= 0.6', [$vec])
+            ->where(function ($q) use ($businessId) {
+                $q->whereNull('business_id');
+                if ($businessId !== null) {
+                    $q->orWhere('business_id', $businessId);
+                }
+            })
             ->orderByRaw('embedding <=> ?::vector', [$vec])
             ->limit($topK);
         if ($type) {

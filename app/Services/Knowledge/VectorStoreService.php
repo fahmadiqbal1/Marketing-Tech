@@ -37,13 +37,26 @@ class VectorStoreService
     /**
      * Store a knowledge item and build a PageIndex tree.
      * Long content is auto-chunked; the tree is built from the full text first.
+     *
+     * $businessId MUST be passed explicitly by any queue-worker/job caller.
+     * KnowledgeBase::creating() only auto-stamps business_id from auth(),
+     * which is never set in a job — so a caller that omitted this parameter
+     * silently created a SHARED row (business_id=null is visible to every
+     * tenant via TenantOrSharedScope), not merely an unscoped one. Worse,
+     * dedup below used to match ANY tenant's existing row by content hash
+     * alone; at least one caller (UnderstandBusinessJob) then blindly
+     * reassigned whatever row store() returned to itself via a follow-up
+     * `update(['business_id' => ...])`, which — for a hash collision against
+     * another tenant's private row — silently stole that row out from under
+     * its actual owner. Found live via adversarial audit, 2026-08-20.
      */
     public function store(
         string  $title,
         string  $content,
-        array   $tags     = [],
-        string  $category = 'general',
-        ?string $source   = null,
+        array   $tags       = [],
+        string  $category   = 'general',
+        ?string $source     = null,
+        ?string $businessId = null,
     ): string {
         // Soft growth cap
         $totalEntries = KnowledgeBase::whereNull('parent_id')->count();
@@ -58,11 +71,22 @@ class VectorStoreService
             KnowledgeBase::whereIn('id', $toPrune)->delete();
         }
 
-        // Deduplication
+        // Deduplication — scoped to this tenant's own rows plus shared
+        // (business_id IS NULL) platform-wide ones, mirroring
+        // TenantOrSharedScope's own visibility rule. Never matches another
+        // live tenant's private row, however the content hashes.
         $normalised  = strtolower(preg_replace('/\s+/', ' ', trim($content)));
         $contentHash = md5(mb_substr($normalised, 0, 1000, 'UTF-8'));
 
-        $existing = KnowledgeBase::where('content_hash', $contentHash)->first();
+        $existing = KnowledgeBase::withoutGlobalScopes()
+            ->where('content_hash', $contentHash)
+            ->where(function ($q) use ($businessId) {
+                $q->whereNull('business_id');
+                if ($businessId !== null) {
+                    $q->orWhere('business_id', $businessId);
+                }
+            })
+            ->first();
         if ($existing) {
             return (string) ($existing->parent_id ?? $existing->id);
         }
@@ -99,6 +123,12 @@ class VectorStoreService
                 'content_hash' => $i === 0 ? $contentHash : null,
                 'index_tree'   => $i === 0 ? $indexTree : null,
                 'node_id'      => $nodeId,
+                // Explicit, not left to the creating() auto-stamp — that
+                // only fires from auth(), which queue-worker callers never
+                // have. Passing null here is honoured as "deliberately
+                // shared" (KnowledgeBase's own documented contract), not
+                // "forgot to scope it".
+                'business_id'  => $businessId,
             ]);
 
             if ($i === 0) {

@@ -1296,11 +1296,16 @@ PROMPT;
 
             $content = implode("\n", array_map(fn($l, $i) => ($i + 1) . ". {$l}", $learnings, array_keys($learnings)));
             $this->knowledge->store(
-                title:    "Agent Learning: {$this->agentType} — " . now()->toDateString(),
-                content:  $content,
-                tags:     [$this->agentType, 'auto-learned', "job:{$job->id}"],
-                category: 'agent-skills',
-                source:   "agent_job:{$job->id}",
+                title:      "Agent Learning: {$this->agentType} — " . now()->toDateString(),
+                content:    $content,
+                tags:       [$this->agentType, 'auto-learned', "job:{$job->id}"],
+                category:   'agent-skills',
+                source:     "agent_job:{$job->id}",
+                // Tenant-scoped — a learning distilled from one client's job
+                // outcomes is not automatically true for another client. Same
+                // leak class the P2.7 audit fixed for LearnedPattern, but that
+                // fix never reached this separate KnowledgeBase write path.
+                businessId: $job->business_id,
             );
 
             Log::debug('BaseAgent: session learnings persisted', [

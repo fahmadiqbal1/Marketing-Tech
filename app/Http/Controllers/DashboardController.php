@@ -693,10 +693,11 @@ class DashboardController extends Controller
         try {
             $vectorStore = app(VectorStoreService::class);
             $id = $vectorStore->store(
-                $validated['title'],
-                $validated['content'],
-                $validated['tags'] ?? [],
-                $validated['category'] ?? 'general',
+                title:      $validated['title'],
+                content:    $validated['content'],
+                tags:       $validated['tags'] ?? [],
+                category:   $validated['category'] ?? 'general',
+                businessId: \Illuminate\Support\Facades\Auth::user()->business_id,
             );
             return response()->json(['id' => $id, 'message' => 'Knowledge stored successfully.'], 201);
         } catch (\Throwable $e) {
@@ -2444,7 +2445,14 @@ class DashboardController extends Controller
 
     public function apiTestSocialAccount(string $id): JsonResponse
     {
-        $account = \App\Models\SocialAccount::withoutGlobalScopes()->findOrFail($id);
+        // NEVER withoutGlobalScopes() here — this is an authenticated
+        // dashboard endpoint, and SocialAccount's BusinessScope is exactly
+        // what's supposed to stop one tenant from testing (and, via the
+        // update() below, mutating connection_healthy/last_error on) another
+        // tenant's connected account. Found live 2026-08-20 via adversarial
+        // audit — confirmed reachable at POST /dashboard/api/social-accounts/{id}/test
+        // with only `auth` middleware, no ownership check of its own.
+        $account = \App\Models\SocialAccount::findOrFail($id);
 
         try {
             $result = app(\App\Services\Social\SocialPlatformService::class)

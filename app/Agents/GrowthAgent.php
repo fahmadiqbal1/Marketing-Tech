@@ -334,7 +334,7 @@ class GrowthAgent extends BaseAgent
     private function toolNextHypothesis(array $args): string
     {
         try {
-            $result = $this->experiments->generateNextVariant($args['category'] ?? 'growth');
+            $result = $this->experiments->generateNextVariant($args['category'] ?? 'growth', $this->currentBusinessId);
             return $this->toolResult(true, $result);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());

@@ -137,26 +137,20 @@ class IngestGitHubRepo implements ShouldQueue
                     $tags[]   = 'skills';
                 }
 
-                $kbId = $vectorStore->store(
-                    title:    $title,
-                    content:  $content,
-                    tags:     $tags,
-                    category: $category,
-                    source:   $rawUrl,
+                // Unlike IngestUrlJob's 'research' category (deliberately
+                // shared — generic content patterns), an imported repo is
+                // whatever the importing tenant chose to bring in (possibly
+                // private, via their own GitHub token) — $this->businessId
+                // is nullable and null IS honoured as "deliberately shared"
+                // by store() itself, not left to a fragile follow-up patch.
+                $vectorStore->store(
+                    title:      $title,
+                    content:    $content,
+                    tags:       $tags,
+                    category:   $category,
+                    source:     $rawUrl,
+                    businessId: $this->businessId,
                 );
-
-                // store() has no tenant param (queue context has no auth) — scope
-                // the entry + its chunks explicitly, same pattern as
-                // UnderstandBusinessJob. Unlike IngestUrlJob's 'research' category
-                // (deliberately shared — generic content patterns), an imported
-                // repo is whatever the importing tenant chose to bring in
-                // (possibly private, via their own GitHub token), so it defaults
-                // private rather than leaking to every other tenant.
-                if ($this->businessId) {
-                    \App\Models\KnowledgeBase::withoutGlobalScopes()
-                        ->where('id', $kbId)->orWhere('parent_id', $kbId)
-                        ->update(['business_id' => $this->businessId]);
-                }
 
                 $totalChars += strlen($content);
                 $ingested++;

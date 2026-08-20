@@ -20,27 +20,29 @@ class ContextGraphService
      * Stage 10: Create a new node in the context graph with embedding.
      */
     public function createNode(
-        string $type,
-        string $title,
-        string $content,
-        array  $attributes = [],
-        array  $tags       = [],
-        string $category   = 'general',
-        int    $importance = 5,
+        string  $type,
+        string  $title,
+        string  $content,
+        array   $attributes = [],
+        array   $tags       = [],
+        string  $category   = 'general',
+        int     $importance = 5,
+        ?string $businessId = null,
     ): ContextGraphNode {
         $embeddingText = "{$title}\n{$content}";
         $embedding     = $this->aiRouter->embed($embeddingText);
 
         $node = ContextGraphNode::create([
-            'id'         => (string) Str::uuid(),
-            'type'       => $type,
-            'title'      => $title,
-            'content'    => $content,
-            'attributes' => $attributes,
-            'tags'       => $tags,
-            'category'   => $category,
-            'importance' => $importance,
-            'embedding'  => '[' . implode(',', $embedding) . ']',
+            'id'          => (string) Str::uuid(),
+            'business_id' => $businessId,
+            'type'        => $type,
+            'title'       => $title,
+            'content'     => $content,
+            'attributes'  => $attributes,
+            'tags'        => $tags,
+            'category'    => $category,
+            'importance'  => $importance,
+            'embedding'   => '[' . implode(',', $embedding) . ']',
         ]);
 
         Log::debug("Context graph node created", ['id' => $node->id, 'type' => $type]);
@@ -68,18 +70,19 @@ class ContextGraphService
      * Retrieve relevant context for a workflow via semantic search + graph traversal.
      */
     public function retrieveForWorkflow(
-        string $instruction,
-        string $workflowType,
-        int    $topK = 8,
+        string  $instruction,
+        string  $workflowType,
+        int     $topK       = 8,
+        ?string $businessId = null,
     ): array {
         $embedding = $this->aiRouter->embed($instruction);
 
         // Semantic search for most relevant nodes
-        $nodes = ContextGraphNode::semanticSearch($embedding, $topK, null, $workflowType);
+        $nodes = ContextGraphNode::semanticSearch($embedding, $topK, null, $workflowType, $businessId);
 
         if ($nodes->isEmpty()) {
             // Fall back to broader search without category filter
-            $nodes = ContextGraphNode::semanticSearch($embedding, $topK);
+            $nodes = ContextGraphNode::semanticSearch($embedding, $topK, null, null, $businessId);
         }
 
         // Mark these nodes as accessed
@@ -131,10 +134,10 @@ class ContextGraphService
     /**
      * Stage 10: Semantic search across all graph nodes.
      */
-    public function search(string $query, int $topK = 5, ?string $category = null): array
+    public function search(string $query, int $topK = 5, ?string $category = null, ?string $businessId = null): array
     {
         $embedding = $this->aiRouter->embed($query);
-        $nodes     = ContextGraphNode::semanticSearch($embedding, $topK, null, $category);
+        $nodes     = ContextGraphNode::semanticSearch($embedding, $topK, null, $category, $businessId);
 
         return $nodes->map(fn($n) => [
             'id'         => $n->id,
@@ -156,6 +159,13 @@ class ContextGraphService
                 return;
             }
 
+            // Tenant-scoped — this is one client's own request instruction
+            // and outcome, not generalisable platform doctrine. Was created
+            // with no business_id at all (the column didn't even exist),
+            // making it a genuinely shared row any tenant's later
+            // retrieveForWorkflow() search could surface. Found live via
+            // adversarial audit, 2026-08-20.
+
             // Create a "result" node for this workflow's outcome
             $resultNode = $this->createNode(
                 type:       'result',
@@ -171,6 +181,7 @@ class ContextGraphService
                 tags:       [$workflow->type, 'completed_workflow'],
                 category:   $workflow->type,
                 importance: 6,
+                businessId: $workflow->business_id,
             );
 
             // If input contained identifiable entities, link them
@@ -184,6 +195,7 @@ class ContextGraphService
                     tags:       [$workflow->type, 'learning'],
                     category:   $workflow->type,
                     importance: 4,
+                    businessId: $workflow->business_id,
                 );
             }
 
@@ -198,12 +210,13 @@ class ContextGraphService
      * Store an arbitrary fact or knowledge item.
      */
     public function storeFact(
-        string $title,
-        string $content,
-        array  $tags     = [],
-        string $category = 'general',
+        string  $title,
+        string  $content,
+        array   $tags       = [],
+        string  $category   = 'general',
+        ?string $businessId = null,
     ): ContextGraphNode {
-        return $this->createNode('fact', $title, $content, [], $tags, $category, 5);
+        return $this->createNode('fact', $title, $content, [], $tags, $category, 5, $businessId);
     }
 
     /**
@@ -257,8 +270,16 @@ PROMPT;
     /**
      * Traverse the graph from seed node IDs following typed edges.
      * Returns all reachable nodes within maxHops distance.
+     *
+     * $businessId gates every visited node (own or shared only) — the seed
+     * IDs come from a tool call argument (an LLM-supplied node_id), so
+     * without this check a caller who somehow had another tenant's node UUID
+     * (or an edge that happened to connect across tenants) could walk into
+     * and read that tenant's private nodes. Traversal also stops at a
+     * node's boundary rather than continuing through it, so a private node
+     * can't be used as a bridge to reach further private nodes either.
      */
-    public function traverse(array $startNodeIds, string $relationType = '', int $maxHops = 2): array
+    public function traverse(array $startNodeIds, string $relationType = '', int $maxHops = 2, ?string $businessId = null): array
     {
         if (empty($startNodeIds)) {
             return [];
@@ -283,19 +304,21 @@ PROMPT;
                 $targetId = $edge->target_node_id;
                 if (! isset($visited[$targetId])) {
                     $visited[$targetId] = true;
-                    $nextNodeIds[]      = $targetId;
 
                     $node = ContextGraphNode::find($targetId);
-                    if ($node) {
-                        $results[] = [
-                            'id'           => $node->id,
-                            'type'         => $node->type,
-                            'title'        => $node->title,
-                            'content'      => $node->content,
-                            'relation'     => $edge->relation_type,
-                            'hop_distance' => $hop + 1,
-                        ];
+                    if (! $node || ($node->business_id !== null && $node->business_id !== $businessId)) {
+                        continue;
                     }
+
+                    $nextNodeIds[] = $targetId;
+                    $results[] = [
+                        'id'           => $node->id,
+                        'type'         => $node->type,
+                        'title'        => $node->title,
+                        'content'      => $node->content,
+                        'relation'     => $edge->relation_type,
+                        'hop_distance' => $hop + 1,
+                    ];
                 }
             }
 

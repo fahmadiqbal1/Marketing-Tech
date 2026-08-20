@@ -36,23 +36,26 @@ class AnthropicService
     /**
      * Resolve the API key at call-time:
      *   1) per-business saved key (most specific)
-     *   2) ANY business's saved key (`retrieveAnyStored` — newest valid stored
-     *      key across tenants, never env) — mirrors OpenAIService so a tenant
-     *      who hasn't entered their own key inherits one from the platform's
-     *      owner-controlled vault. Keeps the UI-managed-credentials policy
-     *      intact while letting newer tenants work out-of-the-box.
+     *   2) platform default (business_id IS NULL — the operator's own vault key)
      *   3) env-level default (legacy fallback)
      *   4) throw
+     *
+     * Previously step 2 was `retrieveAnyStored()` — the newest valid key
+     * saved by ANY tenant, not specifically the platform default. retrieve()
+     * already checks the real platform default (business_id IS NULL) as its
+     * own second step, so retrieveAnyStored() only ever added value in the
+     * dangerous case where no platform default existed but some OTHER
+     * tenant's individual key did — silently billing that tenant's Anthropic
+     * account for a different tenant's usage. If the platform needs a shared
+     * default, the operator should save one with business_id=null (which
+     * retrieve() already finds), not reach into another tenant's credential.
+     * Found live via adversarial audit, 2026-08-20.
      */
     private function apiKey(): string
     {
         $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
 
         $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', $businessId);
-
-        if (empty($key) || str_contains($key, 'CHANGE_ME')) {
-            $key = $this->credentials->retrieveAnyStored('ANTHROPIC_API_KEY');
-        }
 
         if (empty($key) || str_contains($key, 'CHANGE_ME')) {
             $key = config('agents.anthropic.api_key') ?? '';

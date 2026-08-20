@@ -152,9 +152,14 @@ SYS;
         //    but only once per source. Re-ingesting the same URL replaces the
         //    prior copy instead of piling up duplicates.
         try {
+            // Business-scoped — was matching by category+source alone across
+            // ALL tenants, so two clients ingesting the same URL (e.g. a
+            // shared competitor page) would each delete the other's prior
+            // research entry. Found live via adversarial audit, 2026-08-20.
             \App\Models\KnowledgeBase::withoutGlobalScopes()
                 ->where('category', 'research')
                 ->where('source', $this->url)
+                ->where('business_id', $this->businessId)
                 ->get(['id'])
                 ->each(function ($r) {
                     \App\Models\KnowledgeBase::withoutGlobalScopes()
@@ -162,11 +167,12 @@ SYS;
                 });
 
             $vectorStore->store(
-                title:    'Research: ' . ($extracted['title'] ?: parse_url($this->url, PHP_URL_HOST)),
-                content:  "Source: {$this->url}\n\n{$summary}\n\nContent patterns observed:\n- " . implode("\n- ", $patterns),
-                tags:     ['research', 'social_media', 'competitor_or_reference'],
-                category: 'research',
-                source:   $this->url,
+                title:      'Research: ' . ($extracted['title'] ?: parse_url($this->url, PHP_URL_HOST)),
+                content:    "Source: {$this->url}\n\n{$summary}\n\nContent patterns observed:\n- " . implode("\n- ", $patterns),
+                tags:       ['research', 'social_media', 'competitor_or_reference'],
+                category:   'research',
+                source:     $this->url,
+                businessId: $this->businessId,
             );
         } catch (\Throwable $e) {
             Log::info('[IngestUrl] vectorStore.store skipped: ' . $e->getMessage());

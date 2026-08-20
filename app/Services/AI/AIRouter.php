@@ -305,13 +305,15 @@ class AIRouter
             throw new \RuntimeException("Provider {$platform->name} temporarily disabled (circuit breaker open after {$failures} failures)");
         }
 
-        // Resolve key: per-business (auth-scoped) → any-stored (any tenant's
-        // saved key) → config/env. The dashboard saves credentials via
-        // ApiCredentialService, so that must be the primary source of truth —
-        // not env. Env stays as a legacy fallback for CI / dev.
+        // Resolve key: per-business → platform default (business_id IS NULL,
+        // already retrieve()'s own second step) → config/env. Previously
+        // also tried retrieveAnyStored() (any tenant's individually saved
+        // key) between those — the one case that activates is exactly the
+        // dangerous one: no platform default configured, but some OTHER
+        // tenant's own key exists, silently billing them. Found live via
+        // adversarial audit, 2026-08-20.
         $creds  = app(\App\Services\ApiCredentialService::class);
         $apiKey = $creds->retrieve($platform->api_key_env)
-            ?? $creds->retrieveAnyStored($platform->api_key_env)
             ?? config($platform->api_key_env)
             ?? env($platform->api_key_env, '');
 
