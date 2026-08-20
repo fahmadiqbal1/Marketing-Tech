@@ -94,6 +94,27 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Executable skills (skill_exec) — DISABLED
+    |--------------------------------------------------------------------------
+    | The legacy executable skills system (SkillExecutorService / skills_registry
+    | / App\Skills\*) was retired in favour of the RAG-retrieved manifests the
+    | six agents actually use (AgentSkillsSeeder, category='agent-skills').
+    |
+    | It was believed unreachable because its only producer,
+    | WorkflowDispatcher::dispatch(), has no callers. An adversarial audit
+    | (2026-08-21) found that reasoning was incomplete: WorkflowStateMachine's
+    | LLM planner prompt explicitly OFFERS skill_exec as a task type, so the
+    | planner could emit one and WorkflowTaskRunner would happily run it —
+    | a second, ungoverned skills system executing alongside the proven one.
+    |
+    | Kept OFF until the governed skill framework exists (stable ID + version,
+    | input/output schemas, allowed tools, validator, eval cases). Turning this
+    | on without that is exactly what the retirement decision ruled out.
+    */
+    'executable_skills_enabled' => (bool) env('EXECUTABLE_SKILLS_ENABLED', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Agent Definitions
     |--------------------------------------------------------------------------
     | Each agent has: class, queue, model preference, system_prompt, tools

@@ -384,7 +384,6 @@ Available context: {$context}
 
 Available task types:
 - agent_run: run an AI agent (specify agent_type: marketing|content|hiring|growth|media|knowledge)
-- skill_exec: execute a registered skill (specify skill: skill_name)
 - media_process: process media through the pipeline
 
 Return ONLY valid JSON:
@@ -392,9 +391,8 @@ Return ONLY valid JSON:
   "tasks": [
     {
       "name": "task_name",
-      "type": "agent_run|skill_exec|media_process",
+      "type": "agent_run|media_process",
       "agent_type": "agent_name_if_agent_run",
-      "skill": "skill_name_if_skill_exec",
       "input": {"key": "value"},
       "timeout": 300,
       "depends_on": null

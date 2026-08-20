@@ -156,6 +156,21 @@ class WorkflowTaskRunner
 
     private function runSkillTask(WorkflowTask $task, Workflow $workflow): array
     {
+        // Enforcement, not convention (MEMORY lesson 77). The legacy
+        // executable skills system is retired, but it was reachable: the
+        // planner prompt used to OFFER skill_exec to the LLM, and this
+        // method would then run it — a second, ungoverned skills system
+        // alongside the proven RAG-manifest one. The prompt no longer
+        // mentions it; this refuses it even if a task arrives from a stored
+        // plan, a legacy row, or any future producer.
+        if (! config('agents.executable_skills_enabled', false)) {
+            throw new \RuntimeException(
+                'skill_exec is disabled: the legacy executable skills system is retired pending a '
+                . 'governed skill framework (stable ID/version, schemas, validator, eval cases). '
+                . 'Set EXECUTABLE_SKILLS_ENABLED=true only once that exists.'
+            );
+        }
+
         $skillName = $task->skill_name;
         if (! $skillName) {
             throw new \RuntimeException('Skill task missing skill_name');

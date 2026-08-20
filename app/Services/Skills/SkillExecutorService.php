@@ -30,6 +30,20 @@ class SkillExecutorService
      */
     public function execute(string $skillName, array $params, ?string $workflowId = null): array
     {
+        // Second, independent guard (the first is in WorkflowTaskRunner).
+        // The class docblock above reasoned this was unreachable because
+        // WorkflowDispatcher has no callers — an adversarial audit
+        // (2026-08-21) showed that was incomplete: the LLM planner prompt
+        // offered skill_exec as a task type, giving a live path in. Guarding
+        // at the service boundary means ANY caller, present or future, hits
+        // the retirement decision rather than relying on it being unreachable.
+        if (! config('agents.executable_skills_enabled', false)) {
+            throw new \RuntimeException(
+                "Executable skills are disabled (attempted: {$skillName}). This system is retired "
+                . 'pending a governed skill framework; see config/agents.php executable_skills_enabled.'
+            );
+        }
+
         $registry = SkillRegistry::where('name', $skillName)->where('is_active', true)->first();
 
         if (! $registry) {
