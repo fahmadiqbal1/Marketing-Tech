@@ -74,7 +74,9 @@ jobs:
         run: composer validate --strict --no-check-publish
 
       - name: Static checks
-        run: php deploy/check-no-level-key.php
+        run: |
+          php deploy/check-no-level-key.php
+          php deploy/check-tenant-scoping.php
 
       # Supply-chain gates (adversarial audit, 2026-08-21). Advisories that
       # cannot be patched are recorded, with mitigation and a review trigger,
