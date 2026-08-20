@@ -123,6 +123,15 @@ class DashboardStatsService
         }, $perPage);
     }
 
+    /**
+     * Gate 7, G7-2: "distributed tracing connecting operator action → workflow
+     * → agent run → provider call" turned out to already exist as real,
+     * populated foreign keys (agent_jobs.workflow_id; ai_requests.workflow_id
+     * / agent_run_id, threaded through AIRouter::chat() from
+     * BaseAgent::callAI() since before this gate) — nothing had ever queried
+     * that chain and presented it as one trace. Extends the existing
+     * workflow-detail payload rather than building a separate trace page.
+     */
     public function getWorkflowDetail(string $id): array
     {
         return $this->rescueArray(function () use ($id): array {
@@ -132,12 +141,20 @@ class DashboardStatsService
                 'workflow' => $workflow,
                 'logs' => $workflow->logs()->latest('logged_at')->limit(50)->get(),
                 'tasks' => $workflow->tasks()->get(),
+                'agent_jobs' => AgentJob::where('workflow_id', $id)
+                    ->orderBy('created_at')
+                    ->get(['id', 'agent_type', 'status', 'steps_taken', 'started_at', 'completed_at', 'error_message']),
+                'ai_requests' => AiRequest::where('workflow_id', $id)
+                    ->orderBy('requested_at')
+                    ->get(['id', 'provider', 'model', 'request_type', 'tokens_in', 'tokens_out', 'cost_usd', 'duration_ms', 'status', 'requested_at']),
                 'meta' => $this->meta(),
             ];
         }, [
             'workflow' => null,
             'logs' => [],
             'tasks' => [],
+            'agent_jobs' => [],
+            'ai_requests' => [],
         ]);
     }
 

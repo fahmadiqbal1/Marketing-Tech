@@ -165,6 +165,45 @@
                                             </div>
                                         </template>
 
+                                        {{-- Trace: agent runs (Gate 7, G7-2) --}}
+                                        <template x-if="detail?.agent_jobs?.length">
+                                            <div class="mb-4">
+                                                <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Agent Runs</p>
+                                                <div class="flex gap-2 flex-wrap">
+                                                    <template x-for="j in detail.agent_jobs" :key="j.id">
+                                                        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs"
+                                                             :class="statusBadge(j.status)"
+                                                             :title="j.error_message || ''">
+                                                            <span x-text="j.agent_type"></span>
+                                                            <span class="text-slate-500" x-text="'· ' + j.steps_taken + ' steps'"></span>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </div>
+                                        </template>
+
+                                        {{-- Trace: provider calls (Gate 7, G7-2) --}}
+                                        <template x-if="detail?.ai_requests?.length">
+                                            <div class="mb-4">
+                                                <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Provider Calls</p>
+                                                <div class="bg-slate-950/60 rounded-lg border border-slate-700/40 max-h-40 overflow-y-auto">
+                                                    <table class="w-full text-xs">
+                                                        <tbody>
+                                                            <template x-for="r in detail.ai_requests" :key="r.id">
+                                                                <tr class="border-b border-slate-800/60 last:border-0">
+                                                                    <td class="px-2 py-1.5 text-slate-400" x-text="r.provider"></td>
+                                                                    <td class="px-2 py-1.5 text-slate-300" x-text="r.model"></td>
+                                                                    <td class="px-2 py-1.5 text-slate-500" x-text="(r.tokens_in ?? 0) + ' in / ' + (r.tokens_out ?? 0) + ' out'"></td>
+                                                                    <td class="px-2 py-1.5 text-slate-500" x-text="'$' + Number(r.cost_usd ?? 0).toFixed(4)"></td>
+                                                                    <td class="px-2 py-1.5" :class="r.status === 'success' ? 'text-emerald-400' : 'text-red-400'" x-text="r.status"></td>
+                                                                </tr>
+                                                            </template>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </template>
+
                                         {{-- Logs --}}
                                         <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Activity Log</p>
                                         <div class="bg-slate-950/60 rounded-lg border border-slate-700/40 max-h-48 overflow-y-auto p-3 space-y-1 font-mono">

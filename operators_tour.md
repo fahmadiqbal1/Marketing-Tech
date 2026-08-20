@@ -3,6 +3,20 @@
 > Audit date: 2026-08-03  
 > Perspective: a senior head of marketing operating several client businesses with minimal staff  
 > Purpose: explain how the platform actually works, show how modules connect, assess its agent harness, and define the shortest route to launch readiness
+>
+> **Status note (2026-08-20, Gate 7/G7-7):** this document is the original audit that drove the
+> 8-gate remediation plan — it is a **historical snapshot**, not current state. The "6.1/10,
+> strong controlled beta" verdict and the specific blockers below (two orchestration paths,
+> inconsistent tenant identity, placeholder execution adapter, `sleep(3)` polling, fragmented
+> verification, a global-per-tool circuit breaker, Docker-only tests) have all been addressed by
+> Gates 0-7 of `docs/readiness-register.md` (`docs/adr/0001`-`0005`) — see that register for the
+> current, itemized, DONE/PARTIAL/OPEN state of every finding, including this document's own.
+> A full narrative rewrite of this tour reflecting post-remediation state is deliberately **not**
+> done in this pass — it is a genuinely separate writing task, on the order of the original
+> audit's own size, not a quick edit, and is better done with its own dedicated attention than
+> appended hastily at
+> the end of an already-large session. Read the register for truth; read this file for the
+> reasoning that led here.
 
 ## Executive verdict
 
