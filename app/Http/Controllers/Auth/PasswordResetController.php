@@ -25,7 +25,7 @@ class PasswordResetController extends Controller
 
     public function sendLink(Request $request)
     {
-        $request->validate(['email' => 'required|email']);
+        $request->validate(['email' => 'required|email:rfc,strict']);
 
         $status = Password::sendResetLink($request->only('email'));
 
@@ -51,7 +51,7 @@ class PasswordResetController extends Controller
     {
         $request->validate([
             'token'    => 'required',
-            'email'    => 'required|email',
+            'email'    => 'required|email:rfc,strict',
             'password' => ['required', 'confirmed', PasswordRule::min(8)],
         ]);
 

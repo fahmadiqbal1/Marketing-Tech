@@ -70,8 +70,32 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Validate composer manifest
+        run: composer validate --strict --no-check-publish
+
       - name: Static checks
         run: php deploy/check-no-level-key.php
+
+      # Supply-chain gates (adversarial audit, 2026-08-21). Advisories that
+      # cannot be patched are recorded, with mitigation and a review trigger,
+      # in docs/security-advisories.md — the audit register is what makes an
+      # unpatched finding "accepted" rather than merely open.
+      #
+      # These do not fail the build yet: laravel/framework carries 3
+      # advisories with NO fix in the 11.x line (see register entry A-1), so a
+      # hard gate would block every build until a major-version upgrade lands.
+      # They run and report on every push so a NEW advisory is visible
+      # immediately instead of accumulating silently.
+      - name: Composer security audit (report-only — see docs/security-advisories.md)
+        run: composer audit || true
+
+      # The PRODUCTION npm graph must stay clean. @claude-flow/cli is developer
+      # tooling and lives in devDependencies precisely so it cannot contribute
+      # to this. Unlike the Composer gate above, this one DOES fail the build:
+      # there is currently nothing accepted here, so any finding is a real
+      # regression.
+      - name: npm production dependency audit (hard gate)
+        run: npm audit --omit=dev --audit-level=low
 
       - name: Run test suite
         run: vendor/bin/phpunit --colors=never

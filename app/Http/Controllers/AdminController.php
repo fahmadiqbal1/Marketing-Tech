@@ -28,7 +28,7 @@ class AdminController extends Controller
     {
         $validated = $request->validate([
             'business_name' => 'required|string|max:255',
-            'owner_email'   => 'nullable|email|unique:users,email',
+            'owner_email'   => 'nullable|email:rfc,strict|unique:users,email',
             'owner_name'    => 'nullable|string|max:255',
             'owner_password'=> 'nullable|string|min:8',
             'plan'          => 'nullable|string|exists:plans,slug',
@@ -39,7 +39,7 @@ class AdminController extends Controller
             'facebook_url'  => 'nullable|url|max:255',
             'instagram_url' => 'nullable|url|max:255',
             'careers_domain'=> 'nullable|string|max:255',
-            'intake_email'  => 'nullable|email|max:255',
+            'intake_email'  => 'nullable|email:rfc,strict|max:255',
         ]);
 
         $trialDays = $validated['trial_days'] ?? (int) config('billing.trial_days', 14);
@@ -114,7 +114,7 @@ class AdminController extends Controller
     {
         $validated = $request->validate([
             'name'     => 'required|string|max:255',
-            'email'    => 'required|email|unique:users,email',
+            'email'    => 'required|email:rfc,strict|unique:users,email',
             'password' => 'required|string|min:8',
         ]);
 

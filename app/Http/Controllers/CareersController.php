@@ -116,7 +116,7 @@ class CareersController extends Controller
 
         $validated = $request->validate([
             'name'    => 'required|string|max:255',
-            'email'   => 'required|email|max:255',
+            'email'   => 'required|email:rfc,strict|max:255',
             'cv_text' => 'nullable|string|max:50000',
             'resume'  => 'nullable|file|mimes:txt,docx,pdf|max:5120',
         ]);
