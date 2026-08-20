@@ -253,6 +253,7 @@ class SocialPublisher
 
         if (str_starts_with($message, 'RATE_LIMITED:')) {
             $receipt->fail($message, releaseKey: true);
+            $this->releaseForRetry($entry, $message);
 
             return [
                 'outcome'     => self::OUTCOME_RATE_LIMIT,
@@ -263,6 +264,7 @@ class SocialPublisher
 
         if (str_starts_with($message, 'DAILY_QUOTA_EXCEEDED:')) {
             $receipt->fail($message, releaseKey: true);
+            $this->releaseForRetry($entry, $message);
 
             return ['outcome' => self::OUTCOME_QUOTA, 'reason' => $message];
         }
@@ -271,6 +273,36 @@ class SocialPublisher
         $this->markForReconciliation($entry, $message);
 
         return ['outcome' => self::OUTCOME_FAILED, 'reason' => $message, 'receipt_id' => $receipt->id];
+    }
+
+    /**
+     * Restore a calendar entry to schedulable state after a publish attempt
+     * that should be RETRIED, not treated as permanently failed. CAS-guarded
+     * — only transitions FROM 'publishing'; a row already moved on to a
+     * different state (reconciliation found it live, or a separate attempt
+     * already advanced it) is left alone rather than clobbered.
+     *
+     * publishEntry() sets status='publishing' the instant it holds a claim
+     * (ADR-0002's honest intermediate state) — but 3 separate call sites
+     * released the ExecutionReceipt claim on a "retry this" decision
+     * WITHOUT ever restoring this column: this method (rate-limit/quota
+     * here), ReconcileSocialPublishes's not-found-on-platform path, and
+     * OperationsController's manual operator release. Since
+     * scopeScheduledNow() requires status='scheduled' strictly, a
+     * rate-limited or quota-blocked post stayed stuck at 'publishing'
+     * forever, silently — retry_count/last_error kept updating as if a
+     * retry were imminent that could never actually fire, because the row
+     * had permanently fallen out of the scheduler's own query. Found live
+     * via adversarial audit, 2026-08-20.
+     */
+    public function releaseForRetry(ContentCalendar $entry, string $reason): bool
+    {
+        $affected = ContentCalendar::withoutGlobalScopes()
+            ->where('id', $entry->id)
+            ->where('status', 'publishing')
+            ->update(['status' => 'scheduled', 'last_error' => substr($reason, 0, 500)]);
+
+        return $affected > 0;
     }
 
     private function markForReconciliation(ContentCalendar $entry, string $reason): void

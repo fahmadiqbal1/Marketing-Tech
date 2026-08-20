@@ -284,6 +284,15 @@ class OperationsController extends Controller
         if ($subjectId) {
             $entry = ContentCalendar::find($subjectId);
             if ($entry) {
+                // Restore status='scheduled' too, or a rate-limited/quota-
+                // stuck entry stays permanently invisible to
+                // scopeScheduledNow() even after the operator explicitly
+                // released it for retry. Found live via adversarial audit,
+                // 2026-08-20.
+                app(\App\Services\Social\SocialPublisher::class)->releaseForRetry(
+                    $entry, 'Claim released by operator for retry.'
+                );
+
                 $meta = $entry->metadata ?? [];
                 unset($meta['needs_reconciliation']);
                 $entry->update(['metadata' => $meta, 'last_error' => null]);

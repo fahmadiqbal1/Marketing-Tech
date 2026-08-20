@@ -113,8 +113,15 @@ class ReconcileSocialPublishes implements ShouldQueue
         }
 
         // Not on the platform → the attempt genuinely did not land. Release the
-        // idempotency key so DispatchScheduledPosts can try again cleanly.
+        // idempotency key so DispatchScheduledPosts can try again cleanly —
+        // AND restore status='scheduled' (SocialPublisher::releaseForRetry()),
+        // or the row can never match scopeScheduledNow() again and stays
+        // stuck at 'publishing' forever despite this "retry" decision. Found
+        // live via adversarial audit, 2026-08-20.
         $receipt->fail('Reconciliation: post not found on platform; releasing claim for retry.', releaseKey: true);
+        app(\App\Services\Social\SocialPublisher::class)->releaseForRetry(
+            $entry, 'Reconciliation: post not found on platform; releasing claim for retry.'
+        );
 
         $meta = $entry->metadata ?? [];
         unset($meta['needs_reconciliation']);

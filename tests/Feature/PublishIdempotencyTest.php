@@ -172,6 +172,70 @@ class PublishIdempotencyTest extends TestCase
         );
     }
 
+    // ── Publish-retry stranding (adversarial audit, 2026-08-20) ──────────
+    //
+    // publishEntry() sets status='publishing' the instant it holds a claim.
+    // Three paths released the ExecutionReceipt on a "retry this" decision
+    // WITHOUT restoring that column: rate-limit/quota in
+    // handlePublishException(), ReconcileSocialPublishes' not-found path, and
+    // OperationsController's manual operator release. Since
+    // scopeScheduledNow() requires status='scheduled' strictly, the entry
+    // fell permanently out of the scheduler's own query — a released claim
+    // that could never actually be retried. The test above proves the RECEIPT
+    // is reusable; these prove the ENTRY is too, which is what actually
+    // decides whether the post ever goes out.
+
+    public function test_releasing_for_retry_restores_a_publishing_entry_to_schedulable(): void
+    {
+        $entry = $this->makeEntry();
+        $entry->update(['status' => 'publishing']);
+
+        $this->assertCount(0, ContentCalendar::scheduledNow()->get(), 'sanity: publishing is not schedulable');
+
+        $released = app(SocialPublisher::class)->releaseForRetry($entry, 'RATE_LIMITED:60');
+
+        $this->assertTrue($released);
+        $this->assertSame('scheduled', $entry->fresh()->status);
+        $this->assertCount(1, ContentCalendar::scheduledNow()->get(), 'entry must be back in the scheduler queue');
+    }
+
+    public function test_releasing_for_retry_never_clobbers_an_entry_that_already_moved_on(): void
+    {
+        // CAS guard: reconciliation may have already found the post live and
+        // marked it published. A late "release for retry" must not drag that
+        // back to scheduled and cause a duplicate post.
+        $entry = $this->makeEntry();
+        $entry->update(['status' => 'published']);
+
+        $released = app(SocialPublisher::class)->releaseForRetry($entry, 'late release');
+
+        $this->assertFalse($released);
+        $this->assertSame('published', $entry->fresh()->status);
+    }
+
+    public function test_operator_claim_release_returns_the_entry_to_the_scheduler(): void
+    {
+        $entry = $this->makeEntry();
+        $entry->update(['status' => 'publishing']);
+
+        $receipt = ExecutionReceipt::claim(
+            'op-release-key',
+            ExecutionReceipt::KIND_SOCIAL_PUBLISH,
+            $this->business->id,
+            ContentCalendar::class,
+            $entry->id,
+        );
+
+        $admin = User::factory()->create(['business_id' => $this->business->id]);
+
+        $this->actingAs($admin)
+            ->postJson("/dashboard/api/exceptions/receipts/{$receipt->id}/release")
+            ->assertSuccessful();
+
+        $this->assertSame('scheduled', $entry->fresh()->status);
+        $this->assertCount(1, ContentCalendar::scheduledNow()->get());
+    }
+
     public function test_auto_post_disabled_never_claims_a_receipt(): void
     {
         config(['services.social.auto_post_enabled' => false]);
