@@ -257,27 +257,55 @@ class SupervisorService
                 continue;
             }
 
-            try {
-                $tenantBot = $this->telegram->forBusiness($business, $this->credentials);
-            } catch (\Throwable $e) {
-                Log::warning('sendPendingAlerts: could not bind bot for business', [
-                    'business' => $business->slug,
-                    'error'    => $e->getMessage(),
-                ]);
-                continue;
-            }
+            // No bot binding here any more: TelegramOutboxService resolves the
+            // tenant bot at DELIVERY time. Binding up front meant a business
+            // whose token was temporarily unreadable had its alerts skipped
+            // entirely (and, since the events stayed notified=false, re-tried
+            // from scratch every tick with no durable record). Enqueueing
+            // regardless means a token problem becomes a recorded, retried
+            // outbox failure instead of a silent skip.
+
+            // Enqueue rather than send directly (adversarial audit roadmap,
+            // Gate 3 — "no critical notification is considered delivered
+            // merely because an API call did not throw").
+            //
+            // The previous loop called sendMessage() and set $sentAny = true
+            // on anything that didn't throw — but sendMessage() RETURNS
+            // ['ok' => false, ...] for a Telegram API rejection rather than
+            // throwing, so a refused send counted as delivered and the event
+            // was permanently marked notified. A transient outage lost the
+            // alert outright, with no retry. This is the generic error ->
+            // owner bridge, so a silently dropped message here is exactly the
+            // failure mode the whole supervisor exists to prevent.
+            //
+            // The outbox validates the response, retries with backoff, and
+            // records a durable failure state; marking notified now means
+            // "handed to durable delivery", which is a claim we can actually
+            // stand behind.
+            $outbox = app(\App\Services\Telegram\TelegramOutboxService::class);
 
             foreach ($events as $event) {
-                $sentAny = false;
+                $enqueuedAny = false;
+
                 foreach ($allowed as $chatId) {
                     try {
-                        $tenantBot->sendMessage((int) $chatId, "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}");
-                        $sentAny = true;
+                        $outbox->enqueue(
+                            businessId:     (string) $business->id,
+                            chatId:         (int) $chatId,
+                            kind:           'text',
+                            payload:        ['text' => "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}"],
+                            idempotencyKey: "system_event:{$event->id}:{$chatId}",
+                        );
+                        $enqueuedAny = true;
                     } catch (\Throwable $e) {
-                        Log::warning("Failed to send alert notification", ['error' => $e->getMessage()]);
+                        Log::warning('Failed to enqueue alert notification', [
+                            'event_id' => $event->id,
+                            'error'    => $e->getMessage(),
+                        ]);
                     }
                 }
-                if ($sentAny) {
+
+                if ($enqueuedAny) {
                     $event->update(['notified' => true]);
                 }
             }

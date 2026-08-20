@@ -33,6 +33,7 @@ class TelegramOutboxMessage extends Model
         'last_error',
         'next_attempt_at',
         'sent_at',
+        'claimed_at',
         'idempotency_key',
     ];
 
@@ -42,5 +43,14 @@ class TelegramOutboxMessage extends Model
         'max_attempts'     => 'integer',
         'next_attempt_at'  => 'datetime',
         'sent_at'          => 'datetime',
+        'claimed_at'       => 'datetime',
     ];
+
+    /** End-to-end delivery latency, or null while still undelivered. */
+    public function deliveryLatencySeconds(): ?int
+    {
+        return $this->sent_at
+            ? (int) $this->created_at->diffInSeconds($this->sent_at)
+            : null;
+    }
 }

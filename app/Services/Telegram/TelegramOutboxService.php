@@ -66,10 +66,24 @@ class TelegramOutboxService
      * Attempt delivery of every due row. Called every minute by
      * DispatchTelegramOutbox — see routes/console.php.
      */
+    /**
+     * How long a claim is honoured before another worker may reclaim the row.
+     * Longer than a single delivery attempt, short enough that a worker killed
+     * mid-flight doesn't strand a notification for long.
+     */
+    private const CLAIM_LEASE_SECONDS = 300;
+
     public function dispatchPending(int $limit = 100): void
     {
         $rows = TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
-            ->where('status', 'pending')
+            ->where(function ($q) {
+                $q->where('status', 'pending')
+                  ->orWhere(function ($stale) {
+                      // Reclaim a lease abandoned by a dead worker.
+                      $stale->where('status', 'claimed')
+                            ->where('claimed_at', '<', now()->subSeconds(self::CLAIM_LEASE_SECONDS));
+                  });
+            })
             ->where(function ($q) {
                 $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
             })
@@ -78,8 +92,43 @@ class TelegramOutboxService
             ->get();
 
         foreach ($rows as $row) {
+            // ATOMIC CLAIM. This command runs every minute; a run that takes
+            // longer than a minute overlaps the next, and without a claim both
+            // workers see the same pending rows and both send — the owner gets
+            // the same approval card twice. Same duplicate-delivery shape
+            // already fixed for agent jobs and workflow tasks.
+            if (! $this->claim($row)) {
+                continue;
+            }
+
             $this->attemptDelivery($row);
         }
+    }
+
+    /**
+     * Move one row pending|stale-claimed -> claimed. Exactly one racing worker
+     * gets affected-rows=1.
+     */
+    private function claim(TelegramOutboxMessage $row): bool
+    {
+        $affected = TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
+            ->where('id', $row->id)
+            ->where(function ($q) {
+                $q->where('status', 'pending')
+                  ->orWhere(function ($stale) {
+                      $stale->where('status', 'claimed')
+                            ->where('claimed_at', '<', now()->subSeconds(self::CLAIM_LEASE_SECONDS));
+                  });
+            })
+            ->update(['status' => 'claimed', 'claimed_at' => now()]);
+
+        if ($affected === 0) {
+            return false;
+        }
+
+        $row->refresh();
+
+        return true;
     }
 
     private function attemptDelivery(TelegramOutboxMessage $row): void
@@ -113,7 +162,16 @@ class TelegramOutboxService
             return;
         }
 
-        $this->recordFailure($row, (string) ($result['description'] ?? 'Unknown Telegram API error'));
+        // Telegram reports the reason as `description`; TelegramBotService::apiCall()
+        // reports a transport/exception failure as `error`. Reading only the
+        // former meant every exception-path failure was recorded as "Unknown
+        // Telegram API error" — a durable failure state that tells the
+        // operator nothing is only half the point of having one.
+        $this->recordFailure($row, (string) (
+            $result['description']
+            ?? $result['error']
+            ?? 'Unknown Telegram API error'
+        ));
     }
 
     private function deliverApprovalCard(TelegramBotService $tenantBot, TelegramOutboxMessage $row): array
@@ -154,7 +212,14 @@ class TelegramOutboxService
 
         // 2, 4, 8, 16 minutes — bounded by max_attempts (default 5), so the
         // longest possible wait before giving up is well under an hour.
+        //
+        // status returns to 'pending': this attempt is over, so the claim must
+        // be released now rather than left to expire with the lease. Without
+        // this the row would sit 'claimed' and be skipped until
+        // CLAIM_LEASE_SECONDS elapsed, silently delaying every retry.
         $row->update([
+            'status'          => 'pending',
+            'claimed_at'      => null,
             'attempts'        => $attempts,
             'last_error'      => $error,
             'next_attempt_at' => now()->addMinutes(self::BACKOFF_BASE_MINUTES ** $attempts),
