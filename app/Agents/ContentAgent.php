@@ -710,15 +710,21 @@ PROMPT;
         $platform = $args['platform'];
         $niche = $args['niche'] ?? '';
 
-        $platformRules = [
-            'tiktok' => '3-5 hashtags total: 1 niche (<100k), 1 medium (100k-1M), 1 broad (1M+)',
-            'instagram' => '5-10 hashtags: 60% niche, 30% medium, 10% broad',
-            'linkedin' => '3-5 professional hashtags only, no personal/generic',
-            'twitter' => '2-3 hashtags maximum; more reduces engagement',
-            'facebook' => '3-5 hashtags; focus on community/group-relevant tags',
+        // Gate 5, G5-5/ADR-0005 decision 6 — counts come from the single
+        // canonical config('agents.platform_content_rules'), not a 4th
+        // hardcoded copy (this file previously had three of its own,
+        // independently drifted from each other and from config/agents.php's
+        // prose). Tier/mix guidance stays here since it isn't duplicated
+        // elsewhere.
+        $tierGuidance = [
+            'tiktok'    => '1 niche (<100k), 1 medium (100k-1M), 1 broad (1M+)',
+            'instagram' => '60% niche, 30% medium, 10% broad',
+            'linkedin'  => 'professional only, no personal/generic',
+            'twitter'   => 'maximum; more reduces engagement',
+            'facebook'  => 'focus on community/group-relevant tags',
         ];
-
-        $rules = $platformRules[$platform] ?? '5-10 relevant hashtags';
+        $rule = $this->platformRule($platform);
+        $rules = "{$rule['hashtags_min']}-{$rule['hashtags_max']} hashtags — " . ($tierGuidance[$platform] ?? 'relevant tags only');
 
         $prompt = <<<PROMPT
 Generate a hashtag strategy for {$platform}. Return ONLY valid JSON.
@@ -744,6 +750,13 @@ PROMPT;
             $raw = $this->anthropic->complete($prompt, config('agents.anthropic.default_model', 'claude-haiku-4-5-20251001'), 1024, 0.3);
             $result = json_decode(trim($raw), true) ?? ['raw' => $raw];
 
+            // ADR-0005 decision 7 — enforce the cap in code, don't trust the
+            // prompt's "Platform rule" line to have been followed.
+            if (is_array($result['hashtags'] ?? null)) {
+                $result['hashtags']    = $this->enforceHashtagCap($result['hashtags'], $platform);
+                $result['total_count'] = count($result['hashtags']);
+            }
+
             // Optionally save to hashtag_sets library
             if (! empty($args['save_set']) && $args['save_set'] && ! empty($args['set_name']) && is_array($result['hashtags'] ?? null)) {
                 $tags = array_column($result['hashtags'], 'tag');
@@ -762,6 +775,28 @@ PROMPT;
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
         }
+    }
+
+    /**
+     * Single source of truth for platform char/hashtag limits — see
+     * config('agents.platform_content_rules') (Gate 5, ADR-0005 decision 6).
+     */
+    private function platformRule(string $platform): array
+    {
+        return config("agents.platform_content_rules.{$platform}")
+            ?? ['char_limit' => 2200, 'hashtags_min' => 3, 'hashtags_max' => 5, 'hashtag_cap' => 5];
+    }
+
+    /**
+     * Deterministic enforcement (ADR-0005 decision 7): a hashtag count is a
+     * hard, mechanically-checkable fact, not something to leave to the LLM's
+     * self-discipline from prose alone. Truncates rather than errors — an
+     * over-generated list is still usable content once trimmed.
+     */
+    private function enforceHashtagCap(array $hashtags, string $platform): array
+    {
+        $cap = $this->platformRule($platform)['hashtag_cap'] ?? 10;
+        return array_slice(array_values($hashtags), 0, $cap);
     }
 
     private function toolTrendAnalysis(array $args): string
@@ -825,17 +860,26 @@ PROMPT;
         $sourcePlatform = $args['source_platform'] ?? 'general';
         $targetPlatforms = $args['target_platforms'] ?? [];
 
-        $constraints = [
-            'tiktok' => 'Max 150 chars caption + 3-5 hashtags. Hook in first line. Vertical video cue.',
-            'instagram' => 'Max 2200 chars. 5-10 hashtags at end. First line must hook before "more" truncation.',
-            'linkedin' => 'Max 3000 chars. No hashtags in body — add 3-5 at very end. Professional tone.',
-            'twitter' => 'Max 280 chars per tweet. Thread of 3-5 tweets. No more than 2-3 hashtags.',
-            'facebook' => 'Max 500 chars for best reach. Conversational tone. No more than 3 hashtags.',
+        // Gate 5, G5-5/ADR-0005 decision 6 — char/hashtag counts come from
+        // config('agents.platform_content_rules'); only the qualitative
+        // style guidance (hook placement, tone, thread structure) stays
+        // hardcoded here, since it's genuinely unique to this tool and isn't
+        // duplicated elsewhere.
+        $styleNotes = [
+            'tiktok'    => 'Hook in first line. Vertical video cue.',
+            'instagram' => 'Hashtags at end. First line must hook before "more" truncation.',
+            'linkedin'  => 'No hashtags in body — add at very end. Professional tone.',
+            'twitter'   => 'Thread if needed. Hook in the first tweet.',
+            'facebook'  => 'Conversational tone; keep it tight for best reach even though the platform allows far more.',
         ];
 
         $platformList = implode(', ', $targetPlatforms);
         $constraintText = collect($targetPlatforms)
-            ->map(fn ($p) => "{$p}: ".($constraints[$p] ?? 'standard format'))
+            ->map(function ($p) use ($styleNotes) {
+                $rule = $this->platformRule($p);
+                return "{$p}: max {$rule['char_limit']} chars, {$rule['hashtags_min']}-{$rule['hashtags_max']} hashtags. "
+                    . ($styleNotes[$p] ?? 'Standard format.');
+            })
             ->implode("\n");
 
         $prompt = <<<PROMPT
@@ -1043,16 +1087,19 @@ PROMPT;
 
     private function toolGeneratePlatformVariants(array $args, AgentJob $job): string
     {
-        $platformLimits = [
-            'instagram' => ['chars' => 2200, 'hashtags' => 10, 'format' => 'Reel or Carousel caption'],
-            'tiktok'    => ['chars' => 2200, 'hashtags' => 5,  'format' => 'Short video caption'],
-            'linkedin'  => ['chars' => 3000, 'hashtags' => 5,  'format' => 'Professional post'],
-            'facebook'  => ['chars' => 63206,'hashtags' => 3,  'format' => 'Feed post or Reel'],
-            'twitter'   => ['chars' => 280,  'hashtags' => 2,  'format' => 'Tweet or thread start'],
-            'youtube'   => ['chars' => 5000, 'hashtags' => 5,  'format' => 'Video description'],
+        // Gate 5, G5-5/ADR-0005 decision 6 — chars/hashtags come from the
+        // canonical config('agents.platform_content_rules'); 'format' is the
+        // only thing genuinely unique to this tool.
+        $formats = [
+            'instagram' => 'Reel or Carousel caption',
+            'tiktok'    => 'Short video caption',
+            'linkedin'  => 'Professional post',
+            'facebook'  => 'Feed post or Reel',
+            'twitter'   => 'Tweet or thread start',
+            'youtube'   => 'Video description',
         ];
 
-        $targets   = $args['platforms'] ?? array_keys($platformLimits);
+        $targets   = $args['platforms'] ?? array_keys($formats);
         $message   = $args['key_message'] ?? '';
         $tone      = $args['tone']        ?? 'exciting';
         $cta       = $args['cta']         ?? '';
@@ -1060,8 +1107,9 @@ PROMPT;
 
         $platformDetails = '';
         foreach ($targets as $p) {
-            $spec = $platformLimits[$p] ?? ['chars' => 280, 'hashtags' => 3, 'format' => 'post'];
-            $platformDetails .= "- {$p}: max {$spec['chars']} chars, {$spec['hashtags']} hashtags, format={$spec['format']}\n";
+            $rule = $this->platformRule($p);
+            $format = $formats[$p] ?? 'post';
+            $platformDetails .= "- {$p}: max {$rule['char_limit']} chars, {$rule['hashtags_min']}-{$rule['hashtags_max']} hashtags, format={$format}\n";
         }
 
         $prompt = <<<PROMPT
@@ -1097,6 +1145,16 @@ PROMPT;
             if (!$decoded) {
                 return $this->toolResult(false, null, 'LLM returned invalid JSON for platform variants');
             }
+
+            // ADR-0005 decision 7 — enforce per-platform hashtag caps in
+            // code rather than trusting "count within the limit" in the
+            // prompt to have been followed.
+            foreach ($decoded as $p => &$variant) {
+                if (is_array($variant['hashtags'] ?? null)) {
+                    $variant['hashtags'] = $this->enforceHashtagCap($variant['hashtags'], $p);
+                }
+            }
+            unset($variant);
 
             return $this->toolResult(true, ['variants' => $decoded]);
         } catch (\Throwable $e) {

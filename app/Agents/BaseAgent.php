@@ -167,6 +167,21 @@ abstract class BaseAgent
         $this->currentWorkflowId = $job->workflow_id ?? null;
         $this->currentBusinessId = $job->business_id ?? null;
 
+        // Gate 4/5, ADR-0003: AnthropicService/OpenAIService are container
+        // singletons — this binds tenant context ONCE for every direct
+        // ->complete()/->chat() call any tool implementation makes for the
+        // REST of this run (many agent subclasses call these services
+        // directly inside individual tool methods — toolHashtagStrategy,
+        // toolGenerateContent, etc. — 17+ call sites across 6 agent classes,
+        // none of which called forBusiness() themselves). Safe because a
+        // single Horizon worker processes one job fully to completion before
+        // starting the next — no interleaving within one run() call — so
+        // binding once here covers the whole run, not just the primary
+        // AIRouter::chat() loop (which also binds explicitly per-call as a
+        // second layer, in case that assumption ever changes).
+        $this->anthropic->forBusiness($this->currentBusinessId);
+        $this->openai->forBusiness($this->currentBusinessId);
+
         // Record exactly what this run ran with, so a later quality change can
         // be traced to what moved (model, prompt, tools, policy, schemas)
         // instead of being an unexplained regression. See RunManifest.
@@ -938,7 +953,17 @@ abstract class BaseAgent
 
             $usedChunks[] = $item;
             if (! empty($item['id'])) {
-                $knowledgeScores[] = ['id' => $item['id'], 'score' => $similarity !== null ? round((float) $similarity, 4) : 1.0];
+                // Gate 5, G5-3/ADR-0005 decision 3 — category is the closest
+                // proxy this codebase has today to "which skill was selected"
+                // (agent-skills manifests ARE category='agent-skills' rows):
+                // was previously dropped here, so AgentStep::knowledge_scores
+                // could prove WHAT was retrieved but not what KIND of
+                // guidance it was.
+                $knowledgeScores[] = [
+                    'id'       => $item['id'],
+                    'score'    => $similarity !== null ? round((float) $similarity, 4) : 1.0,
+                    'category' => $item['category'] ?? null,
+                ];
             }
         }
 

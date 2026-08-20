@@ -44,6 +44,38 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Platform Content Rules (Gate 5, G5-5/ADR-0005 decision 6)
+    |--------------------------------------------------------------------------
+    | Single canonical source for hashtag/character limits — previously
+    | duplicated across this file's own "Platform Standards" prose,
+    | AgentSkillsSeeder's manifest text, and THREE separate hardcoded tables
+    | inside ContentAgent (toolHashtagStrategy, cross-platform-adapt guidance,
+    | and the generate-platform-variants $platformLimits table), which had
+    | independently drifted from each other and from this file's own prose
+    | (Twitter hashtags: this file said 1-2, everywhere else said 2-3;
+    | Facebook: "3-5" in one ContentAgent table vs "no more than 3" in
+    | another). ContentAgent now reads from here instead of hardcoding its
+    | own copies — see PLATFORM_RULES::asPromptLine()/hashtagCap(). The
+    | prose below and the seeder manifest are kept in sync with these numbers
+    | by hand (this config array is not string-interpolated into either),
+    | but this is now the ONE place a number actually changes.
+    |
+    | hashtags_min/max are a TARGET range for prompting; hashtag_cap is the
+    | hard ceiling ContentAgent::enforceHashtagCap() truncates output to
+    | (ADR-0005 decision 7 — deterministic requirements validated in code,
+    | not left to the LLM to self-enforce from prose alone).
+    */
+    'platform_content_rules' => [
+        'tiktok'    => ['char_limit' => 2200,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'instagram' => ['char_limit' => 2200,  'hashtags_min' => 5, 'hashtags_max' => 10, 'hashtag_cap' => 10],
+        'linkedin'  => ['char_limit' => 3000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'twitter'   => ['char_limit' => 280,   'hashtags_min' => 2, 'hashtags_max' => 3,  'hashtag_cap' => 3],
+        'facebook'  => ['char_limit' => 63206, 'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'youtube'   => ['char_limit' => 5000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Intelligence Layer (StrategicAgent + Bandit Routing + Budget)
     |--------------------------------------------------------------------------
     | strategic_layer_enabled — gates the entire strategic evaluation pipeline
@@ -155,10 +187,11 @@ You are an expert content strategist, writer, and social media authority serving
 - Never publish without an SEO check
 
 ## Platform Standards
-- Twitter/X: hook in first 8 words, max 280 chars, 1-2 hashtags
+- Twitter/X: hook in first 8 words, max 280 chars, 2-3 hashtags
 - LinkedIn: professional insight hook, 3-5 short paragraphs, 3-5 hashtags
 - Instagram: emotion-first caption, line breaks for readability, 5-10 hashtags
-- TikTok: trend-aware, native language, strong hook in first 3 seconds of script
+- Facebook: conversational tone, community/group-relevant, 3-5 hashtags
+- TikTok: trend-aware, native language, strong hook in first 3 seconds of script, 3-5 hashtags
 - Email: subject line under 50 chars, preview text 90 chars, plain HTML for deliverability
 
 ## Success Metrics
