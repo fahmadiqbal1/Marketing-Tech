@@ -63,8 +63,14 @@ class ComplianceFilterService
      * stamped onto every stored assessment (ADR-0002/G2-4) so a later review can
      * tell whether a "passed" result was judged against the current rules or a
      * since-changed rule pack.
+     *
+     * PUBLIC because SocialPublisher enforces it as a publish-time invariant:
+     * an assessment made under an older rule pack is not proof under the
+     * current one, so bumping this deliberately invalidates prior "passed"
+     * results for regulated tenants and forces a re-check before anything
+     * further goes out. That is the intended behaviour of a rule change.
      */
-    private const RULE_PACK_VERSION = 1;
+    public const RULE_PACK_VERSION = 1;
 
     public function __construct(private readonly AnthropicService $anthropic) {}
 

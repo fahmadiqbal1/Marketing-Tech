@@ -40,6 +40,7 @@ class SocialPublisher
     public const OUTCOME_DISABLED    = 'auto_post_disabled';
     public const OUTCOME_POLICY_BLOCKED = 'policy_blocked';
     public const OUTCOME_NOT_APPROVED   = 'not_approved';
+    public const OUTCOME_COMPLIANCE_BLOCKED = 'compliance_blocked';
     public const OUTCOME_FAILED      = 'failed';
 
     public function __construct(
@@ -105,8 +106,35 @@ class SocialPublisher
             entityType: 'ContentCalendar',
         );
 
+        // isDenied() — deliberately NOT blocksAutonomousExecution().
+        //
+        // An adversarial audit (2026-08-20) flagged this as a bypass: "blocks
+        // only a policy denial, not every policy result that requires human
+        // approval". Investigated and REJECTED, with tests proving it. For a
+        // client on Approval Required, AutonomyPolicy returns
+        // requires_approval with reason "this client is set to Approval
+        // Required" — i.e. the CONTENT needs a human sign-off. That sign-off
+        // is exactly what the moderation gate ~30 lines above already proves
+        // happened (moderation_status IN approved/auto_approved, written only
+        // by CalendarApprovalService). Treating requires_approval as a block
+        // here would mean an Approval Required client could never publish on
+        // schedule even after their operator approved the post — collapsing
+        // the autonomy ladder so only Guarded Auto clients can ship anything.
+        // Draft Only and Suspended are DENY and are correctly blocked here.
         if ($decision->isDenied()) {
             return ['outcome' => self::OUTCOME_POLICY_BLOCKED, 'reason' => $decision->reason, 'policy' => $decision->toArray()];
+        }
+
+        // Compliance must be PROVEN for the content actually about to go out,
+        // not assumed from an approval that may predate the current text.
+        // ContentComplianceAssessment recorded evidence (ADR-0002/G2-4) but
+        // nothing ever read it back at publish time, so an entry could reach
+        // a platform with a failed assessment, or none at all. Enforced only
+        // for businesses on a real regulated rule pack — for the 'general'
+        // domain every regex list is empty, so demanding an assessment there
+        // would block existing entries while proving nothing about safety.
+        if ($blocked = $this->complianceBlock($entry)) {
+            return $blocked;
         }
 
         $account = $this->resolveAccount($entry);
@@ -273,6 +301,70 @@ class SocialPublisher
         $this->markForReconciliation($entry, $message);
 
         return ['outcome' => self::OUTCOME_FAILED, 'reason' => $message, 'receipt_id' => $receipt->id];
+    }
+
+    /**
+     * Refuse to publish regulated content without a current, passing
+     * compliance assessment for the EXACT text about to go out.
+     *
+     * Returns a refusal payload, or null when publishing may proceed.
+     *
+     * Scope: only businesses whose compliance_domain is a real regulated
+     * rule pack. The 'general' domain has empty regex lists and no LLM
+     * instructions — an assessment there proves nothing, and requiring one
+     * would block every pre-existing entry for no safety gain. For a
+     * regulated tenant (e.g. healthcare_pk / PMC) this fails CLOSED: no
+     * assessment, a stale one, a failed one, or an indeterminate one (the
+     * LLM-outage case ComplianceFilterService deliberately surfaces rather
+     * than silently degrading to regex-only) all stop the publish.
+     */
+    private function complianceBlock(ContentCalendar $entry): ?array
+    {
+        $domain = (string) ($entry->business?->settings['compliance_domain'] ?? 'general');
+
+        if ($domain === 'general') {
+            return null;
+        }
+
+        $hash = hash('sha256', (string) $entry->draft_content);
+
+        // Bound by BOTH the exact text (hash) and the current rule pack — an
+        // assessment judged against since-changed rules is not proof under
+        // the rules in force now.
+        $assessment = \App\Models\ContentComplianceAssessment::withoutGlobalScopes()
+            ->where('content_calendar_id', $entry->id)
+            ->where('content_hash', $hash)
+            ->where('rule_pack_version', \App\Services\ComplianceFilterService::RULE_PACK_VERSION)
+            ->latest('created_at')
+            ->first();
+
+        if (! $assessment) {
+            $reason = 'Cannot publish regulated content: no compliance assessment exists for the current text under the current rule pack.';
+        } elseif ($assessment->indeterminate) {
+            $reason = 'Cannot publish regulated content: the compliance check could not be completed (indeterminate).';
+        } elseif (! $assessment->passed) {
+            $reason = "Cannot publish regulated content: compliance assessment failed (severity: {$assessment->severity}).";
+        } else {
+            return null;
+        }
+
+        Log::warning('SocialPublisher refused on compliance', [
+            'entry_id' => $entry->id,
+            'domain'   => $domain,
+            'reason'   => $reason,
+        ]);
+
+        SystemEvent::emit(
+            type:       'social.compliance_blocked',
+            message:    "Publish blocked for \"{$entry->title}\" — {$reason}",
+            severity:   'error',
+            source:     'social',
+            entityId:   $entry->id,
+            entityType: 'ContentCalendar',
+            businessId: $entry->business_id,
+        );
+
+        return ['outcome' => self::OUTCOME_COMPLIANCE_BLOCKED, 'reason' => $reason];
     }
 
     /**

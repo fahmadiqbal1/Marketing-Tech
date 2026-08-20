@@ -75,6 +75,8 @@ class DispatchScheduledPosts implements ShouldQueue
 
                     SocialPublisher::OUTCOME_NO_ACCOUNT,
                     SocialPublisher::OUTCOME_POLICY_BLOCKED,
+                    SocialPublisher::OUTCOME_NOT_APPROVED,
+                    SocialPublisher::OUTCOME_COMPLIANCE_BLOCKED,
                     SocialPublisher::OUTCOME_DISABLED => $this->onSkipped($entry, $outcome),
 
                     // NO_TENANT / FAILED already recorded by the publisher.
