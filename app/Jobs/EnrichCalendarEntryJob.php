@@ -3,11 +3,14 @@
 namespace App\Jobs;
 
 use App\Models\Business;
+use App\Models\BusinessMediaAsset;
 use App\Models\ContentCalendar;
 use App\Services\AI\AiTierService;
 use App\Services\AiCostTrackerService;
 use App\Services\BusinessProfileService;
 use App\Services\ComplianceFilterService;
+use App\Services\Content\CalendarApprovalService;
+use App\Services\LessonService;
 use App\Services\LocalizationService;
 use App\Services\Media\MediaGenerationService;
 use Illuminate\Bus\Queueable;
@@ -16,6 +19,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * AI-enrich a calendar entry that was created manually (or by another path):
@@ -31,7 +35,8 @@ class EnrichCalendarEntryJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries   = 2;
+    public int $tries = 2;
+
     public int $timeout = 120;
 
     public function __construct(public readonly string $entryId)
@@ -40,13 +45,13 @@ class EnrichCalendarEntryJob implements ShouldQueue
     }
 
     public function handle(
-        AiTierService           $ai,
-        LocalizationService     $localization,
+        AiTierService $ai,
+        LocalizationService $localization,
         ComplianceFilterService $compliance,
-        AiCostTrackerService    $costs,
-        MediaGenerationService  $media,
-        BusinessProfileService  $profileSvc,
-        \App\Services\Content\CalendarApprovalService $calendarApproval,
+        AiCostTrackerService $costs,
+        MediaGenerationService $media,
+        BusinessProfileService $profileSvc,
+        CalendarApprovalService $calendarApproval,
     ): void {
         $entry = ContentCalendar::withoutGlobalScopes()->find($this->entryId);
         if (! $entry) {
@@ -60,12 +65,13 @@ class EnrichCalendarEntryJob implements ShouldQueue
         $costs->notifyIfNeeded($business, $verdict, 'Content enrichment');
         if ($verdict === 'capped') {
             Log::warning('[EnrichCalendarEntry] skipped — AI cap reached', ['entry' => $entry->id]);
+
             return;
         }
 
-        $directive    = $localization->directiveFor($business, $entry->platform);
+        $directive = $localization->directiveFor($business, $entry->platform);
         $businessName = $business?->name ?? 'this business';
-        $platform     = $entry->platform;
+        $platform = $entry->platform;
 
         // Use whatever the user provided as the topic. Draft text takes priority;
         // otherwise the title (people often type the brief into the title field).
@@ -75,6 +81,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
         }
         if ($topic === '') {
             Log::warning('[EnrichCalendarEntry] no topic in draft_content or title', ['entry' => $entry->id]);
+
             return;
         }
         $hasDraft = trim((string) $entry->draft_content) !== '';
@@ -99,23 +106,23 @@ class EnrichCalendarEntryJob implements ShouldQueue
         $profileBlock = trim($richProfile) !== ''
             ? $richProfile
             : "Business profile:\n"
-              . "- Name: {$businessName}\n"
-              . "- Location: {$location}\n"
-              . "- Services: {$services}\n"
-              . "- Audience: {$audience}";
+              ."- Name: {$businessName}\n"
+              ."- Location: {$location}\n"
+              ."- Services: {$services}\n"
+              ."- Audience: {$audience}";
 
         // ReasoningBank — inject lessons learned (from past results, the owner's
         // own corrections, and shared cross-business skills) so each post applies
         // what the system has learned instead of repeating mistakes.
         $lessonsBlock = '';
         try {
-            $lessonsBlock = app(\App\Services\LessonService::class)
+            $lessonsBlock = app(LessonService::class)
                 ->recallBlock($business?->id, "{$platform} {$topic}", 6);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::info('[EnrichCalendarEntry] lesson recall skipped: ' . $e->getMessage());
+            Log::info('[EnrichCalendarEntry] lesson recall skipped: '.$e->getMessage());
         }
         $profileBlock = trim($lessonsBlock) !== ''
-            ? $profileBlock . "\n\n" . $lessonsBlock
+            ? $profileBlock."\n\n".$lessonsBlock
             : $profileBlock;
 
         // Cross-job rejection memory — surface drafts the owner recently rejected
@@ -123,7 +130,7 @@ class EnrichCalendarEntryJob implements ShouldQueue
         // down instead of repeating them blind.
         $rejectedBlock = $this->recentlyRejected($business?->id, $platform);
         if ($rejectedBlock !== '') {
-            $profileBlock .= "\n\n" . $rejectedBlock;
+            $profileBlock .= "\n\n".$rejectedBlock;
         }
 
         $instruction = $hasDraft
@@ -169,14 +176,14 @@ SYS;
                 maxTokens: 2000,
                 temperature: null,
                 jsonSchema: [
-                    'name'   => 'enriched_post',
+                    'name' => 'enriched_post',
                     'schema' => [
-                        'type'       => 'object',
+                        'type' => 'object',
                         'properties' => [
                             'refined_caption' => ['type' => 'string'],
-                            'hashtags'        => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'hashtags' => ['type' => 'array', 'items' => ['type' => 'string']],
                         ],
-                        'required'             => ['refined_caption', 'hashtags'],
+                        'required' => ['refined_caption', 'hashtags'],
                         'additionalProperties' => false,
                     ],
                 ],
@@ -186,14 +193,15 @@ SYS;
                 'entry' => $entry->id,
                 'error' => $e->getMessage(),
             ]);
+
             return;
         }
 
-        $refined  = $resp['refined_caption'] ?? $topic;
-        $hashtags = $resp['hashtags']        ?? [];
+        $refined = $resp['refined_caption'] ?? $topic;
+        $hashtags = $resp['hashtags'] ?? [];
 
         // Compliance evaluation
-        $complianceResult = $compliance->evaluateAndRecord($refined, $business, $entry->platform, $entry);
+        $complianceResult = $compliance->evaluate($refined, $business, $entry->platform);
 
         // Self-correction pass — a conservative editor reviews the draft against
         // brand voice, factual restraint, platform limits and the flagged issues,
@@ -205,7 +213,7 @@ SYS;
                 $ai, $compliance, $business, $entry->platform, $refined, $complianceResult, $directive, $costs, $entry
             );
         } catch (\Throwable $e) {
-            Log::info('[EnrichCalendarEntry] self-critique skipped: ' . $e->getMessage());
+            Log::info('[EnrichCalendarEntry] self-critique skipped: '.$e->getMessage());
         }
 
         // Image generation for image-friendly platforms. Skip for text-only ones
@@ -215,7 +223,7 @@ SYS;
         // approval card both surface it.
         $imageMetadata = null;
         $imageFriendly = in_array($platform, ['instagram', 'facebook', 'linkedin', 'twitter'], true);
-        $imageVerdict  = $imageFriendly ? $costs->canSpend($business, 0.05) : 'ok';
+        $imageVerdict = $imageFriendly ? $costs->canSpend($business, 0.05) : 'ok';
         $costs->notifyIfNeeded($business, $imageVerdict, 'Image generation');
         if ($imageFriendly && $imageVerdict !== 'capped') {
             try {
@@ -229,17 +237,17 @@ SYS;
                     $imageMetadata = $ownImage;
                 } else {
                     $visualPrompt = "Marketing visual for {$businessName} on {$platform}. "
-                                  . "Post about: " . mb_substr($refined, 0, 280) . " "
-                                  . "Style: clean, professional healthcare branding. "
-                                  . "Calm modern palette (teal, soft green, white). "
-                                  . "Faisalabad / South Asian audience. No text overlay.";
+                                  .'Post about: '.mb_substr($refined, 0, 280).' '
+                                  .'Style: clean, professional healthcare branding. '
+                                  .'Calm modern palette (teal, soft green, white). '
+                                  .'Faisalabad / South Asian audience. No text overlay.';
                     $imgResult = $media->forBusiness($business?->id)->generateAdCreative($visualPrompt, $platform);
                     if (! empty($imgResult['storage_key'])) {
                         $imageMetadata = [
                             'storage_key' => $imgResult['storage_key'],
-                            'size'        => $imgResult['size']        ?? null,
-                            'source'      => $imgResult['source']      ?? 'dall-e',
-                            'public_url'  => $imgResult['public_url']  ?? null,
+                            'size' => $imgResult['size'] ?? null,
+                            'source' => $imgResult['source'] ?? 'dall-e',
+                            'public_url' => $imgResult['public_url'] ?? null,
                         ];
                     }
                 }
@@ -259,19 +267,19 @@ SYS;
         // a finished mp4 (see OpenMontageService docblock); the cost gate still
         // applies since a future agent-driven run against that brief does spend.
         $videoMetadata = $entry->metadata['video'] ?? null;
-        $isVideoFirst  = $platform === 'tiktok'
+        $isVideoFirst = $platform === 'tiktok'
             || ($platform === 'instagram' && in_array($entry->content_type, ['reel', 'video'], true))
-            || ($platform === 'youtube'   && in_array($entry->content_type, ['short', 'video'], true));
+            || ($platform === 'youtube' && in_array($entry->content_type, ['short', 'video'], true));
 
         $videoVerdict = ($isVideoFirst && empty($videoMetadata['storage_key'])) ? $costs->canSpend($business, 0.10) : 'ok';
         $costs->notifyIfNeeded($business, $videoVerdict, 'Video generation');
         if ($isVideoFirst && empty($videoMetadata['storage_key']) && $videoVerdict !== 'capped') {
             try {
                 $videoPrompt = "Vertical 9:16 social video for {$businessName} in {$location}. "
-                             . "Topic: " . mb_substr($refined, 0, 240) . " "
-                             . "Visual style: warm professional healthcare setting, calm teal and soft green palette, "
-                             . "natural lighting, smooth slow camera movement, clean modern clinic environment. "
-                             . "South Asian / Pakistani context. No text overlay, no logos, no on-screen captions.";
+                             .'Topic: '.mb_substr($refined, 0, 240).' '
+                             .'Visual style: warm professional healthcare setting, calm teal and soft green palette, '
+                             .'natural lighting, smooth slow camera movement, clean modern clinic environment. '
+                             .'South Asian / Pakistani context. No text overlay, no logos, no on-screen captions.';
                 $vidResult = $media->forBusiness($business?->id)->generateVideo($videoPrompt, [
                     'duration_sec' => 5,
                     'aspect_ratio' => '9:16',
@@ -279,8 +287,8 @@ SYS;
                 if (! empty($vidResult['storage_key'])) {
                     $videoMetadata = [
                         'storage_key' => $vidResult['storage_key'],
-                        'source'      => $vidResult['source'] ?? 'openmontage',
-                        'duration'    => 5,
+                        'source' => $vidResult['source'] ?? 'openmontage',
+                        'duration' => 5,
                     ];
                 }
             } catch (\Throwable $e) {
@@ -291,13 +299,17 @@ SYS;
             }
         }
 
-        $entry->draft_content     = $refined;
-        $entry->hashtags          = array_values(array_unique(array_filter($hashtags)));
-        $entry->metadata          = array_merge((array) $entry->metadata, [
+        $entry->draft_content = $refined;
+        $entry->hashtags = array_values(array_unique(array_filter($hashtags)));
+        $compliancePayload = ComplianceFilterService::publicationText($refined, $entry->hashtags);
+        $complianceResult = $compliance->evaluateAndRecord(
+            $compliancePayload, $business, $entry->platform, $entry
+        );
+        $entry->metadata = array_merge((array) $entry->metadata, [
             'enriched_at' => now()->toIso8601String(),
-            'compliance'  => $complianceResult,
-            'image'       => $imageMetadata,
-            'video'       => $videoMetadata,
+            'compliance' => $complianceResult,
+            'image' => $imageMetadata,
+            'video' => $videoMetadata,
         ]);
 
         // Whether this needs a human is a POLICY decision, not a constant. It
@@ -318,11 +330,11 @@ SYS;
         [$moderationStatus, $decision] = $calendarApproval->applyInitialModeration(
             $entry,
             [
-                'text'             => $refined,
-                'platform'         => $entry->platform,
-                'compliance'       => $complianceSeverity,
-                'regulated_claim'  => in_array($complianceSeverity, ['high', 'critical'], true),
-                'new_creative'     => ! in_array($complianceSeverity, ['none', 'low'], true),
+                'text' => $refined,
+                'platform' => $entry->platform,
+                'compliance' => $complianceSeverity,
+                'regulated_claim' => in_array($complianceSeverity, ['high', 'critical'], true),
+                'new_creative' => ! in_array($complianceSeverity, ['none', 'low'], true),
             ],
             forcePending: (bool) ($complianceResult['indeterminate'] ?? false),
         );
@@ -334,10 +346,10 @@ SYS;
         // field to its current value (entry was already 'pending' before).
         // The job is idempotent: re-running it just sends another card,
         // which is the correct behavior after enrichment.
-        \App\Jobs\SendCalendarApprovalCardJob::dispatch($entry->id);
+        SendCalendarApprovalCardJob::dispatch($entry->id);
 
         Log::info('[EnrichCalendarEntry] done', [
-            'entry'    => $entry->id,
+            'entry' => $entry->id,
             'platform' => $entry->platform,
             'hashtags' => count($hashtags),
             'draft_len' => strlen($refined),
@@ -354,15 +366,19 @@ SYS;
      */
     private function selectOwnPhoto(?string $businessId, string $topic, string $platform, MediaGenerationService $media): ?array
     {
-        if (! $businessId) return null;
+        if (! $businessId) {
+            return null;
+        }
 
-        $assets = \App\Models\BusinessMediaAsset::withoutGlobalScopes()
+        $assets = BusinessMediaAsset::withoutGlobalScopes()
             ->where('business_id', $businessId)
             ->where('media_type', 'image')
             ->latest()
             ->limit(20)
             ->get(['storage_key', 'ai_description', 'metadata']);
-        if ($assets->isEmpty()) return null;
+        if ($assets->isEmpty()) {
+            return null;
+        }
 
         // Prefer the enhanced copy when available.
         $resolved = fn ($a) => $a->metadata['enhanced_key'] ?? $a->storage_key;
@@ -379,10 +395,14 @@ SYS;
 
         // Topic-relevant single photo via token overlap on the description.
         $topicTokens = $this->tokens($topic);
-        $best = null; $bestSim = 0.0;
+        $best = null;
+        $bestSim = 0.0;
         foreach ($assets as $a) {
             $sim = $this->overlap($topicTokens, $this->tokens((string) $a->ai_description));
-            if ($sim > $bestSim) { $bestSim = $sim; $best = $a; }
+            if ($sim > $bestSim) {
+                $bestSim = $sim;
+                $best = $a;
+            }
         }
         if ($best && $bestSim >= 0.12) {
             return ['storage_key' => $resolved($best), 'size' => null, 'source' => 'owner_photo', 'public_url' => null];
@@ -394,12 +414,16 @@ SYS;
     private function tokens(string $t): array
     {
         $w = preg_split('/[^a-z0-9]+/', strtolower($t), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
         return array_values(array_unique(array_filter($w, fn ($x) => strlen($x) > 3)));
     }
 
     private function overlap(array $a, array $b): float
     {
-        if (empty($a) || empty($b)) return 0.0;
+        if (empty($a) || empty($b)) {
+            return 0.0;
+        }
+
         return count(array_intersect($a, $b)) / count($a);
     }
 
@@ -409,7 +433,9 @@ SYS;
      */
     private function recentlyRejected(?string $businessId, string $platform): string
     {
-        if (! $businessId) return '';
+        if (! $businessId) {
+            return '';
+        }
 
         $rejected = ContentCalendar::withoutGlobalScopes()
             ->where('business_id', $businessId)
@@ -420,14 +446,16 @@ SYS;
             ->limit(5)
             ->pluck('draft_content')
             ->filter()
-            ->map(fn ($d) => '- "' . \Illuminate\Support\Str::limit(trim(strip_tags((string) $d)), 160) . '"')
+            ->map(fn ($d) => '- "'.Str::limit(trim(strip_tags((string) $d)), 160).'"')
             ->all();
 
-        if (empty($rejected)) return '';
+        if (empty($rejected)) {
+            return '';
+        }
 
         return "[RECENTLY REJECTED BY THE OWNER — do NOT repeat these angles or phrasings]\n"
-            . implode("\n", $rejected)
-            . "\nLean toward a clearly different angle unless the brief explicitly asks otherwise.";
+            .implode("\n", $rejected)
+            ."\nLean toward a clearly different angle unless the brief explicitly asks otherwise.";
     }
 
     /**
@@ -436,15 +464,15 @@ SYS;
      * the originals unchanged. Never degrades already-good copy.
      */
     private function selfCritique(
-        AiTierService           $ai,
+        AiTierService $ai,
         ComplianceFilterService $compliance,
-        ?Business               $business,
-        string                  $platform,
-        string                  $caption,
-        array                   $complianceResult,
-        string                  $directive,
-        AiCostTrackerService    $costs,
-        ?ContentCalendar        $entry = null,
+        ?Business $business,
+        string $platform,
+        string $caption,
+        array $complianceResult,
+        string $directive,
+        AiCostTrackerService $costs,
+        ?ContentCalendar $entry = null,
     ): array {
         $selfCritiqueVerdict = $costs->canSpend($business, 0.03);
         $costs->notifyIfNeeded($business, $selfCritiqueVerdict, 'Self-critique pass');
@@ -452,13 +480,13 @@ SYS;
             return [$caption, $complianceResult];
         }
 
-        $bn       = $business?->name ?? 'this business';
+        $bn = $business?->name ?? 'this business';
         $severity = $complianceResult['severity'] ?? 'none';
 
         $issuesHint = '';
         if ($severity !== 'none') {
             $previews = collect($complianceResult['issues'] ?? [])->take(5)
-                ->map(fn ($i) => '- ' . ($i['why'] ?? ($i['matched'] ?? 'flagged')))
+                ->map(fn ($i) => '- '.($i['why'] ?? ($i['matched'] ?? 'flagged')))
                 ->implode("\n");
             $issuesHint .= "Compliance flagged ({$severity}):\n{$previews}\n";
         }
@@ -482,35 +510,36 @@ SYS;
         $user = "Draft:\n\"\"\"\n{$caption}\n\"\"\"\n\n{$issuesHint}\nReturn the final caption.";
 
         $resp = $ai->forBusiness($business?->id)->chat(
-            tier:         'standard',
-            messages:     [['role' => 'user', 'content' => $user]],
+            tier: 'standard',
+            messages: [['role' => 'user', 'content' => $user]],
             systemPrompt: $system,
-            maxTokens:    1200,
-            temperature:  null,
-            jsonSchema:   [
-                'name'   => 'critique',
+            maxTokens: 1200,
+            temperature: null,
+            jsonSchema: [
+                'name' => 'critique',
                 'schema' => [
-                    'type'                 => 'object',
-                    'properties'           => [
-                        'has_issues'       => ['type' => 'boolean'],
+                    'type' => 'object',
+                    'properties' => [
+                        'has_issues' => ['type' => 'boolean'],
                         'improved_caption' => ['type' => 'string'],
                     ],
-                    'required'             => ['has_issues', 'improved_caption'],
+                    'required' => ['has_issues', 'improved_caption'],
                     'additionalProperties' => false,
                 ],
             ],
         );
 
         $hasIssues = (bool) ($resp['has_issues'] ?? false);
-        $improved  = trim((string) ($resp['improved_caption'] ?? ''));
+        $improved = trim((string) ($resp['improved_caption'] ?? ''));
 
         if ($hasIssues && $improved !== '' && $improved !== trim($caption)) {
             $newCompliance = $compliance->evaluateAndRecord($improved, $business, $platform, $entry);
             Log::info('[EnrichCalendarEntry] self-critique revised draft', [
-                'platform'        => $platform,
+                'platform' => $platform,
                 'before_severity' => $severity,
-                'after_severity'  => $newCompliance['severity'] ?? 'none',
+                'after_severity' => $newCompliance['severity'] ?? 'none',
             ]);
+
             return [$improved, $newCompliance];
         }
 

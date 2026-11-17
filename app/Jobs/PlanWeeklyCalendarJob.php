@@ -2,10 +2,14 @@
 
 namespace App\Jobs;
 
+use App\Models\AgentJob;
 use App\Models\Business;
 use App\Models\ContentCalendar;
+use App\Models\ContentVariation;
 use App\Services\AI\AiTierService;
+use App\Services\AiCostTrackerService;
 use App\Services\BrandBrainService;
+use App\Services\ComplianceFilterService;
 use App\Services\LocalizationService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -39,11 +43,11 @@ class PlanWeeklyCalendarJob implements ShouldQueue
     }
 
     public function handle(
-        AiTierService                          $ai,
-        BrandBrainService                      $brandBrain,
-        LocalizationService                    $localization,
-        \App\Services\ComplianceFilterService  $compliance,
-        \App\Services\AiCostTrackerService     $costs,
+        AiTierService $ai,
+        BrandBrainService $brandBrain,
+        LocalizationService $localization,
+        ComplianceFilterService $compliance,
+        AiCostTrackerService $costs,
     ): void {
         $business = Business::find($this->businessId);
         if (! $business || ! $business->is_active) {
@@ -54,6 +58,7 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
         if (empty($allowed)) {
             Log::info('[PlanWeeklyCalendar] skipping — no telegram allowed chat ids', ['business' => $business->slug]);
+
             return;
         }
 
@@ -67,12 +72,13 @@ class PlanWeeklyCalendarJob implements ShouldQueue
 
         if (empty($platforms)) {
             Log::info('[PlanWeeklyCalendar] skipping — no connected platforms', ['business' => $business->slug]);
+
             return;
         }
 
         // Don't double-plan a week we already drafted (idempotency on weekly cadence).
         $windowStart = now()->startOfDay();
-        $windowEnd   = now()->addDays($this->daysAhead)->endOfDay();
+        $windowEnd = now()->addDays($this->daysAhead)->endOfDay();
         $alreadyDrafted = ContentCalendar::withoutGlobalScopes()
             ->where('business_id', $business->id)
             ->whereBetween('scheduled_at', [$windowStart, $windowEnd])
@@ -81,8 +87,9 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         if ($alreadyDrafted) {
             Log::info('[PlanWeeklyCalendar] already planned for window', [
                 'business' => $business->slug,
-                'window'   => [$windowStart->toIso8601String(), $windowEnd->toIso8601String()],
+                'window' => [$windowStart->toIso8601String(), $windowEnd->toIso8601String()],
             ]);
+
             return;
         }
 
@@ -92,67 +99,66 @@ class PlanWeeklyCalendarJob implements ShouldQueue
         if ($verdict === 'capped') {
             Log::warning('[PlanWeeklyCalendar] skipping — monthly AI cap reached', [
                 'business' => $business->slug,
-                'spent'    => $costs->currentMonthSpend($business->id),
-                'cap'      => $costs->monthlyCap($business),
+                'spent' => $costs->currentMonthSpend($business->id),
+                'cap' => $costs->monthlyCap($business),
             ]);
+
             return;
         }
 
         $context = $this->buildContext($business, $platforms, $localization);
         // Bind to this business so the tier service uses their saved key (queue worker has no auth).
-        $plan    = $this->callPlannerLLM($ai->forBusiness($business->id), $context);
+        $plan = $this->callPlannerLLM($ai->forBusiness($business->id), $context);
 
         if (empty($plan['posts'])) {
             Log::warning('[PlanWeeklyCalendar] LLM returned empty plan', ['business' => $business->slug]);
+
             return;
         }
 
         $createdCount = 0;
         foreach ($plan['posts'] as $post) {
             try {
-                $when    = Carbon::parse($post['scheduled_at'] ?? now()->addDay()->setTime(10, 0));
+                $when = Carbon::parse($post['scheduled_at'] ?? now()->addDay()->setTime(10, 0));
                 $caption = $post['draft_content'] ?? '';
-
-                // Compliance evaluation — surface results on the approval card.
-                $complianceResult = $compliance->evaluate($caption, $business, $post['platform']);
 
                 // Synthetic AgentJob (one per draft) so the variation has a
                 // real parent and IterationEngine can attribute real-world
                 // performance back to the planner's output.
-                $syntheticJob = \App\Models\AgentJob::create([
-                    'id'                => (string) Str::uuid(),
-                    'business_id'       => $business->id,
-                    'agent_type'        => 'planner',
-                    'agent_class'       => __CLASS__,
-                    'instruction'       => Str::limit("Weekly planner draft for {$post['platform']}: {$caption}", 200),
+                $syntheticJob = AgentJob::create([
+                    'id' => (string) Str::uuid(),
+                    'business_id' => $business->id,
+                    'agent_type' => 'planner',
+                    'agent_class' => __CLASS__,
+                    'instruction' => Str::limit("Weekly planner draft for {$post['platform']}: {$caption}", 200),
                     'short_description' => Str::limit("Planner draft: {$post['platform']} {$when->toDateString()}", 80),
-                    'status'            => 'completed',
-                    'started_at'        => now(),
-                    'completed_at'      => now(),
-                    'metadata'          => ['source' => 'weekly_planner'],
+                    'status' => 'completed',
+                    'started_at' => now(),
+                    'completed_at' => now(),
+                    'metadata' => ['source' => 'weekly_planner'],
                 ]);
 
-                $variation = \App\Models\ContentVariation::create([
-                    'id'              => (string) Str::uuid(),
-                    'agent_job_id'    => $syntheticJob->id,
+                $variation = ContentVariation::create([
+                    'id' => (string) Str::uuid(),
+                    'agent_job_id' => $syntheticJob->id,
                     'variation_label' => 'A',
-                    'content'         => $caption,
-                    'metadata'        => [
-                        'source'   => 'weekly_planner',
+                    'content' => $caption,
+                    'metadata' => [
+                        'source' => 'weekly_planner',
                         'platform' => $post['platform'],
                         'hashtags' => $post['hashtags'] ?? [],
                     ],
-                    'is_winner'       => true,   // single variation per job → winner by default
-                    'created_at'      => now(),
+                    'is_winner' => true,   // single variation per job → winner by default
+                    'created_at' => now(),
                 ]);
 
-                ContentCalendar::create([
-                    'id'                   => (string) Str::uuid(),
-                    'business_id'          => $business->id,
-                    'title'                => Str::limit($post['title'] ?? $caption ?: 'Untitled', 200),
-                    'platform'             => $post['platform'],
-                    'content_type'         => $post['content_type'] ?? 'post',
-                    'draft_content'        => $caption,
+                $entry = ContentCalendar::create([
+                    'id' => (string) Str::uuid(),
+                    'business_id' => $business->id,
+                    'title' => Str::limit($post['title'] ?? $caption ?: 'Untitled', 200),
+                    'platform' => $post['platform'],
+                    'content_type' => $post['content_type'] ?? 'post',
+                    'draft_content' => $caption,
                     // 'draft', not 'scheduled' — moderation_status is
                     // unconditionally 'pending' here (this job always wants a
                     // human's eyes before a weekly-planned post fires), and
@@ -160,55 +166,67 @@ class PlanWeeklyCalendarJob implements ShouldQueue
                     // this will actually publish" elsewhere in the state
                     // machine (CalendarApprovalService::approve()). Approving
                     // it via Telegram/dashboard performs the real transition.
-                    'status'               => 'draft',
-                    'moderation_status'    => 'pending',  // DB enum: pending|approved|rejected|auto_approved
-                    'scheduled_at'         => $when,
-                    'hashtags'             => $post['hashtags'] ?? [],
+                    'status' => 'draft',
+                    'moderation_status' => 'pending',  // DB enum: pending|approved|rejected|auto_approved
+                    'scheduled_at' => $when,
+                    'hashtags' => $post['hashtags'] ?? [],
                     'content_variation_id' => $variation->id,
-                    'metadata'             => [
-                        'source'      => 'weekly_planner',
+                    'metadata' => [
+                        'source' => 'weekly_planner',
                         'planner_run' => now()->toIso8601String(),
-                        'rationale'   => $post['rationale'] ?? null,
-                        'compliance'  => $complianceResult,
+                        'rationale' => $post['rationale'] ?? null,
+                        // Filled from the durable canonical-payload assessment
+                        // immediately after the entry has its final hashtags.
+                        'compliance' => null,
                     ],
                 ]);
+                $compliancePayload = ComplianceFilterService::publicationText(
+                    $entry->draft_content,
+                    $entry->hashtags,
+                );
+                $complianceResult = $compliance->evaluateAndRecord(
+                    $compliancePayload, $business, $entry->platform, $entry
+                );
+                $metadata = $entry->metadata ?? [];
+                $metadata['compliance'] = $complianceResult;
+                $entry->update(['metadata' => $metadata]);
                 $createdCount++;
             } catch (\Throwable $e) {
                 Log::warning('[PlanWeeklyCalendar] failed to insert one post', [
                     'business' => $business->slug,
-                    'post'     => $post,
-                    'error'    => $e->getMessage(),
+                    'post' => $post,
+                    'error' => $e->getMessage(),
                 ]);
             }
         }
 
         Log::info('[PlanWeeklyCalendar] done', [
-            'business'        => $business->slug,
-            'platforms'       => $platforms,
+            'business' => $business->slug,
+            'platforms' => $platforms,
             'posts_requested' => count($plan['posts']),
-            'posts_created'   => $createdCount,
+            'posts_created' => $createdCount,
         ]);
     }
 
     private function buildContext(Business $business, array $platforms, LocalizationService $localization): array
     {
         $brandFields = (array) ($business->settings['brand_brain'] ?? []);
-        $goals       = (string) ($business->settings['marketing_goals'] ?? 'brand awareness');
-        $services    = (string) ($business->settings['services'] ?? '');
-        $audience    = (string) ($business->settings['audience'] ?? '');
+        $goals = (string) ($business->settings['marketing_goals'] ?? 'brand awareness');
+        $services = (string) ($business->settings['services'] ?? '');
+        $audience = (string) ($business->settings['audience'] ?? '');
 
         return [
-            'business_name'      => $business->name,
-            'business_slug'      => $business->slug,
-            'goals'              => $goals,
-            'services'           => $services,
-            'audience'           => $audience,
-            'brand_fields'       => $brandFields,
-            'platforms'          => $platforms,
+            'business_name' => $business->name,
+            'business_slug' => $business->slug,
+            'goals' => $goals,
+            'services' => $services,
+            'audience' => $audience,
+            'brand_fields' => $brandFields,
+            'platforms' => $platforms,
             'language_directive' => $localization->combinedDirective($business, $platforms),
-            'window_start'       => now()->addDay()->startOfDay()->toDateString(),
-            'window_end'         => now()->addDays($this->daysAhead)->endOfDay()->toDateString(),
-            'days_ahead'         => $this->daysAhead,
+            'window_start' => now()->addDay()->startOfDay()->toDateString(),
+            'window_end' => now()->addDays($this->daysAhead)->endOfDay()->toDateString(),
+            'days_ahead' => $this->daysAhead,
         ];
     }
 
@@ -250,29 +268,29 @@ SYS;
             maxTokens: 6000,
             temperature: null,
             jsonSchema: [
-                'name'   => 'weekly_content_plan',
+                'name' => 'weekly_content_plan',
                 'schema' => [
-                    'type'       => 'object',
+                    'type' => 'object',
                     'properties' => [
                         'posts' => [
-                            'type'  => 'array',
+                            'type' => 'array',
                             'items' => [
-                                'type'       => 'object',
+                                'type' => 'object',
                                 'properties' => [
-                                    'platform'      => ['type' => 'string'],
-                                    'scheduled_at'  => ['type' => 'string', 'description' => 'ISO 8601 UTC datetime'],
-                                    'content_type'  => ['type' => 'string', 'enum' => ['post', 'reel', 'story', 'carousel', 'thread', 'video']],
-                                    'title'         => ['type' => 'string'],
+                                    'platform' => ['type' => 'string'],
+                                    'scheduled_at' => ['type' => 'string', 'description' => 'ISO 8601 UTC datetime'],
+                                    'content_type' => ['type' => 'string', 'enum' => ['post', 'reel', 'story', 'carousel', 'thread', 'video']],
+                                    'title' => ['type' => 'string'],
                                     'draft_content' => ['type' => 'string'],
-                                    'hashtags'      => ['type' => 'array', 'items' => ['type' => 'string']],
-                                    'rationale'     => ['type' => 'string'],
+                                    'hashtags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                                    'rationale' => ['type' => 'string'],
                                 ],
-                                'required'             => ['platform', 'scheduled_at', 'draft_content'],
+                                'required' => ['platform', 'scheduled_at', 'draft_content'],
                                 'additionalProperties' => false,
                             ],
                         ],
                     ],
-                    'required'             => ['posts'],
+                    'required' => ['posts'],
                     'additionalProperties' => false,
                 ],
             ],

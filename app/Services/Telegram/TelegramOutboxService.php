@@ -8,7 +8,6 @@ use App\Models\Scopes\BusinessScope;
 use App\Models\SystemEvent;
 use App\Models\TelegramOutboxMessage;
 use App\Services\ApiCredentialService;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -44,20 +43,21 @@ class TelegramOutboxService
      */
     public function enqueue(string $businessId, int $chatId, string $kind, array $payload, string $idempotencyKey): void
     {
-        try {
-            DB::transaction(fn () => TelegramOutboxMessage::create([
-                'id'              => (string) Str::uuid(),
-                'business_id'     => $businessId,
-                'chat_id'         => $chatId,
-                'kind'            => $kind,
-                'payload'         => $payload,
-                'status'          => 'pending',
-                'idempotency_key' => $idempotencyKey,
-            ]));
-        } catch (QueryException $e) {
-            if (($e->errorInfo[0] ?? null) !== '23505' && ! str_contains($e->getMessage(), 'Unique')) {
-                throw $e;
-            }
+        $inserted = DB::table('telegram_outbox')->insertOrIgnore([
+            'id' => (string) Str::uuid(),
+            'business_id' => $businessId,
+            'chat_id' => $chatId,
+            'kind' => $kind,
+            'payload' => json_encode($payload),
+            'status' => 'pending',
+            'attempts' => 0,
+            'max_attempts' => 5,
+            'idempotency_key' => $idempotencyKey,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        if ($inserted === 0) {
             Log::info('TelegramOutboxService: duplicate enqueue ignored', ['idempotency_key' => $idempotencyKey]);
         }
     }
@@ -78,11 +78,11 @@ class TelegramOutboxService
         $rows = TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
             ->where(function ($q) {
                 $q->where('status', 'pending')
-                  ->orWhere(function ($stale) {
-                      // Reclaim a lease abandoned by a dead worker.
-                      $stale->where('status', 'claimed')
+                    ->orWhere(function ($stale) {
+                        // Reclaim a lease abandoned by a dead worker.
+                        $stale->where('status', 'claimed')
                             ->where('claimed_at', '<', now()->subSeconds(self::CLAIM_LEASE_SECONDS));
-                  });
+                    });
             })
             ->where(function ($q) {
                 $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
@@ -111,16 +111,17 @@ class TelegramOutboxService
      */
     private function claim(TelegramOutboxMessage $row): bool
     {
+        $token = (string) Str::uuid();
         $affected = TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
             ->where('id', $row->id)
             ->where(function ($q) {
                 $q->where('status', 'pending')
-                  ->orWhere(function ($stale) {
-                      $stale->where('status', 'claimed')
+                    ->orWhere(function ($stale) {
+                        $stale->where('status', 'claimed')
                             ->where('claimed_at', '<', now()->subSeconds(self::CLAIM_LEASE_SECONDS));
-                  });
+                    });
             })
-            ->update(['status' => 'claimed', 'claimed_at' => now()]);
+            ->update(['status' => 'claimed', 'claimed_at' => now(), 'claim_token' => $token]);
 
         if ($affected === 0) {
             return false;
@@ -135,7 +136,17 @@ class TelegramOutboxService
     {
         $business = Business::find($row->business_id);
         if (! $business) {
-            $row->update(['status' => 'abandoned', 'last_error' => 'Business no longer exists']);
+            TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
+                ->where('id', $row->id)
+                ->where('status', 'claimed')
+                ->where('claim_token', $row->claim_token)
+                ->update([
+                    'status' => 'abandoned',
+                    'last_error' => 'Business no longer exists',
+                    'claim_token' => null,
+                    'claimed_at' => null,
+                ]);
+
             return;
         }
 
@@ -143,22 +154,31 @@ class TelegramOutboxService
             $tenantBot = $this->bot->forBusiness($business, $this->credentials);
         } catch (\Throwable $e) {
             $this->recordFailure($row, "No bot configured: {$e->getMessage()}");
+
             return;
         }
 
         $result = match ($row->kind) {
-            'text'           => $tenantBot->sendMessage(
+            'text' => $tenantBot->sendMessage(
                 (int) $row->chat_id,
                 (string) ($row->payload['text'] ?? ''),
-                [],
+                (array) ($row->payload['keyboard'] ?? []),
                 (string) ($row->payload['parse_mode'] ?? 'Markdown'),
             ),
-            'approval_card'  => $this->deliverApprovalCard($tenantBot, $row),
-            default          => ['ok' => false, 'description' => "unknown outbox kind: {$row->kind}"],
+            'approval_card' => $this->deliverApprovalCard($tenantBot, $row),
+            default => ['ok' => false, 'description' => "unknown outbox kind: {$row->kind}"],
         };
 
         if ($result['ok'] ?? false) {
-            $row->update(['status' => 'sent', 'sent_at' => now(), 'last_error' => null]);
+            TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
+                ->where('id', $row->id)
+                ->where('status', 'claimed')
+                ->where('claim_token', $row->claim_token)
+                ->update([
+                    'status' => 'sent', 'sent_at' => now(), 'last_error' => null,
+                    'claim_token' => null, 'claimed_at' => null,
+                ]);
+
             return;
         }
 
@@ -180,7 +200,7 @@ class TelegramOutboxService
         // snapshot — if the entry changed (or vanished) between enqueue and
         // this retry, the retry reflects reality.
         $entryId = $row->payload['entry_id'] ?? null;
-        $entry   = $entryId ? ContentCalendar::withoutGlobalScopes()->find($entryId) : null;
+        $entry = $entryId ? ContentCalendar::withoutGlobalScopes()->find($entryId) : null;
 
         if (! $entry) {
             return ['ok' => false, 'description' => 'Calendar entry no longer exists'];
@@ -192,21 +212,31 @@ class TelegramOutboxService
     private function recordFailure(TelegramOutboxMessage $row, string $error): void
     {
         $attempts = $row->attempts + 1;
+        $claim = TelegramOutboxMessage::withoutGlobalScope(BusinessScope::class)
+            ->where('id', $row->id)
+            ->where('status', 'claimed')
+            ->where('claim_token', $row->claim_token);
 
         if ($attempts >= $row->max_attempts) {
-            $row->update(['status' => 'failed', 'attempts' => $attempts, 'last_error' => $error]);
+            if ($claim->update([
+                'status' => 'failed', 'attempts' => $attempts, 'last_error' => $error,
+                'claim_token' => null, 'claimed_at' => null,
+            ]) === 0) {
+                return;
+            }
 
             SystemEvent::emit(
-                type:       'telegram_outbox.exhausted',
-                message:    "Telegram delivery to chat {$row->chat_id} failed after {$attempts} attempts and was abandoned: {$error}",
-                severity:   'error',
-                source:     'telegram',
-                entityId:   $row->id,
+                type: 'telegram_outbox.exhausted',
+                message: "Telegram delivery to chat {$row->chat_id} failed after {$attempts} attempts and was abandoned: {$error}",
+                severity: 'error',
+                source: 'telegram',
+                entityId: $row->id,
                 entityType: 'TelegramOutboxMessage',
                 businessId: $row->business_id,
             );
 
             Log::error('TelegramOutboxService: exhausted retries', ['id' => $row->id, 'error' => $error]);
+
             return;
         }
 
@@ -217,11 +247,12 @@ class TelegramOutboxService
         // be released now rather than left to expire with the lease. Without
         // this the row would sit 'claimed' and be skipped until
         // CLAIM_LEASE_SECONDS elapsed, silently delaying every retry.
-        $row->update([
-            'status'          => 'pending',
-            'claimed_at'      => null,
-            'attempts'        => $attempts,
-            'last_error'      => $error,
+        $claim->update([
+            'status' => 'pending',
+            'claimed_at' => null,
+            'claim_token' => null,
+            'attempts' => $attempts,
+            'last_error' => $error,
             'next_attempt_at' => now()->addMinutes(self::BACKOFF_BASE_MINUTES ** $attempts),
         ]);
     }

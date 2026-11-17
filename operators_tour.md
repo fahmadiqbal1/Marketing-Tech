@@ -1,461 +1,304 @@
 # Operator's Tour: Running a Multi-Client AI Marketing Agency
 
-> Audit date: 2026-08-03  
-> Perspective: a senior head of marketing operating several client businesses with minimal staff  
-> Purpose: explain how the platform actually works, show how modules connect, assess its agent harness, and define the shortest route to launch readiness
+> Updated: 2026-08-21
 >
-> **Status note (2026-08-20, Gate 7/G7-7):** this document is the original audit that drove the
-> 8-gate remediation plan — it is a **historical snapshot**, not current state. The "6.1/10,
-> strong controlled beta" verdict and the specific blockers below (two orchestration paths,
-> inconsistent tenant identity, placeholder execution adapter, `sleep(3)` polling, fragmented
-> verification, a global-per-tool circuit breaker, Docker-only tests) have all been addressed by
-> Gates 0-7 of `docs/readiness-register.md` (`docs/adr/0001`-`0005`) — see that register for the
-> current, itemized, DONE/PARTIAL/OPEN state of every finding, including this document's own.
-> A full narrative rewrite of this tour reflecting post-remediation state is deliberately **not**
-> done in this pass — it is a genuinely separate writing task, on the order of the original
-> audit's own size, not a quick edit, and is better done with its own dedicated attention than
-> appended hastily at
-> the end of an already-large session. Read the register for truth; read this file for the
-> reasoning that led here.
+> Perspective: a senior head of marketing operating several client businesses with minimal staff
+>
+> Purpose: explain the current operator journey, how the modules connect, and what still needs production evidence
+
+The original 2026-08-03 audit scored the platform at 6.1/10 and drove the Gate 0-7 remediation
+programme. That assessment is now historical. This tour describes the current implementation.
+The itemized audit trail and acceptance evidence remain in
+[`docs/readiness-register.md`](docs/readiness-register.md).
 
 ## Executive verdict
 
-Marketing Tech already contains most of the machinery of an AI-operated agency: multi-tenant client records, brand onboarding, specialist agents, queued work, campaign concepts, content calendars, human approvals, social publishing, hiring, knowledge retrieval, performance ingestion, learning, retries, supervision, and operator alerts.
+Marketing Tech now behaves as a tenant-aware agency operating system rather than a collection of
+loosely connected agent features. An operator can onboard clients, set readiness and autonomy,
+run campaigns and workflows, approve risky work, publish through governed social flows, inspect
+exceptions, record business outcomes, and generate client and portfolio reviews.
 
-The product is not yet one coherent operating system. It is a capable collection of three partially overlapping systems:
+```text
+operator request or portfolio signal
+    -> tenant identity + readiness + plan gate
+    -> policy and autonomy decision
+    -> context retrieval and workflow plan
+    -> asynchronous specialist tasks
+    -> typed artifacts and verification
+    -> approval where required
+    -> idempotent execution and durable receipt
+    -> reconciliation and outcome ledger
+    -> operating review, lesson, and next action
+```
 
-1. the **agency operating layer** — admin, client onboarding, dashboard, Telegram, campaigns, calendar, approvals, social accounts, and hiring;
-2. the **agent execution layer** — `AgentOrchestrator`, specialist agents, `BaseAgent`, tools, queues, memories, and outputs;
-3. the **workflow/intelligence layer** — two workflow paths, skills, context graph, iteration engine, supervisor, experiments, metrics, and lessons.
+The controls are launch-candidate quality. That does **not** make unattended operation proven.
+The lower evidence-readiness score governs release decisions: unattended publishing remains
+operator-gated until production SLO history, real multi-process race tests, representative
+agent-quality evaluations, and the remaining static-analysis work exist.
 
-The next-generational upgrade is not adding another agent. It is joining these layers into a single, observable client-goal loop:
+## The operator's week
 
-**client goal → strategy → portfolio plan → approved production → distribution → measured business outcome → diagnosis → next action**.
+### Monday: open the portfolio cockpit
 
-Current overall launch-readiness score: **6.1/10 — strong controlled beta, not yet safe for unattended multi-client operation**.
+The operator starts with the admin and portfolio views, not unrelated client logins. Every client
+is a `Business` tenant. The portfolio surface rolls up approvals, unhealthy integrations, failed
+work, client readiness, effective autonomy, AI spend, outcomes, and recommended next actions.
 
-The most important blockers are:
+The admin console remains the place to create or suspend a client, attach users and plans, seed
+the business profile, configure credentials, and impersonate the client when detailed work is
+needed. Cross-tenant admin queries are explicit; ordinary dashboard queries stay tenant-scoped.
 
-- two orchestration paths with different lifecycle guarantees;
-- tenant identity is not carried consistently through workflows and DAG jobs;
-- the full state machine's execution adapter is a placeholder, so “execution” can complete without performing the promised external action;
-- workflow task execution polls with `sleep(3)`, tying up queue workers;
-- verification is fragmented across prompts, tool schemas, moderation, tests, and approval screens rather than expressed as one policy-driven verification interface;
-- the circuit breaker exists, but it is global per tool, has no half-open probe, and can allow one client's failure to block every client;
-- tests require Docker service hostnames and two feature suites are quarantined, so the local release signal is incomplete.
+### Onboard a client and establish its autonomy ceiling
 
-## The operator's story
+Onboarding creates an operational contract: business facts, brand voice, website knowledge,
+objectives, social connections, credentials, approval expectations, and budget constraints.
 
-### Monday: open the agency, not six separate client accounts
+`ClientReadinessService` exposes a checklist, score, and autonomy ceiling in the admin UI. The
+configured level may be higher than the effective level, but policy caps behavior until readiness
+permits it:
 
-The operator starts at `/admin`. Every client is a `Business` tenant. From the operator console they create the business and owner, set the plan, add staff, configure the brand voice, rescan the client's website, set a careers domain, inspect onboarding readiness, and impersonate the client to enter its workspace.
+1. **Draft Only** — agents may prepare work but cannot execute it.
+2. **Approval Required** — material actions wait for an operator decision.
+3. **Guarded Auto** — eligible low-risk actions can proceed inside policy.
+4. **Suspended** — autonomous activity is stopped.
 
-This is the correct agency model: clients do not need to self-register, and staff are attached to a business. The working day should begin with a portfolio command centre answering five questions across all clients:
+Autonomy changes and promotions are written to the decision journal with actor, rationale,
+evidence, and the readiness ceiling. Promotions depend on observed reliability rather than a
+one-time checkbox.
 
-1. What needs approval today?
-2. What is scheduled in the next 24 hours?
-3. Which campaigns are underperforming or overspending?
-4. Which integrations, queues, or workflows are unhealthy?
-5. Which client needs a strategic decision from the operator?
+Telegram onboarding also fails closed. A client bot must be configured and paired with an
+expiring, single-use code, or an explicitly entered chat ID. Disconnecting a bot clears its old
+chat authorization so a replacement token cannot inherit an earlier trust relationship.
 
-The code has much of the underlying data, but the UI still makes the operator enter individual tenant workspaces for the full picture. `/admin` is primarily tenant administration, while `/dashboard` is primarily one-client execution. The missing product surface is an **agency portfolio cockpit** with cross-client priorities and exceptions.
+### Turn a request into governed work
 
-### Client onboarding: build a usable client brain
+Requests can enter through the dashboard, Telegram, schedules, or portfolio actions. Tenant
+identity is resolved at the boundary and required through dispatch, jobs, workflows, tools,
+retrieval, artifacts, costs, and notifications.
 
-For a new client, the operator should complete an onboarding contract, not merely fill a profile:
+Direct specialist jobs handle focused work. Larger work uses one lifecycle:
 
-- business identity, products, locations, audiences, differentiation, offers, prices, proof, and prohibited claims;
-- brand voice, visual rules, CTA policy, legal/compliance constraints, and approval authority;
-- connected social accounts and credentials;
-- website and knowledge ingestion;
-- objectives, KPIs, attribution rules, budget limits, and reporting cadence;
-- campaign calendar, channel roles, content pillars, and service-level expectations.
+```text
+intake -> context -> planning -> task execution -> review
+       -> owner approval (when policy requires it)
+       -> execution -> observation -> learning -> complete
+```
 
-Today, `BusinessProfileService`, website understanding jobs, `BrandBrainService`, `KnowledgeBase`, the context graph, vector retrieval, settings, social credential providers, and onboarding views cover substantial pieces of this. The important connection is that `BaseAgent::buildInitialMessages()` retrieves tenant-scoped memory and injects brand/business context before an agent acts.
+The state machine owns lifecycle and completion. Agent work is asynchronous and its completion
+resumes the workflow; queue workers no longer poll child jobs. Workflow executors return durable
+receipts, and post-execution approval is available when a final effect needs confirmation.
 
-What is missing is a formal **Client Readiness Gate**. A client should not enter autonomous mode until the system can prove that required facts, credentials, approval policy, KPI definitions, and budgets are present. “Onboarded” should be a versioned capability status, not a one-time form completion.
+Workflow processing uses optimistic versioning, leases, processing tokens, and attempt fencing.
+Stale or duplicate workers cannot advance an abandoned attempt after a retry. Separate-process
+barrier and crash-injection tests are still required production evidence.
 
-### Strategy: turn a request into a measurable campaign brief
+### Specialists operate as one department
 
-The operator can issue work from Telegram, the dashboard, or an agent API. Free text is classified by `AgentOrchestrator` into Marketing, Content, Media, Hiring, Growth, or Knowledge. For richer work, the full workflow engine can retrieve context, ask an AI planner for one to five tasks, execute agents/skills/media, review outputs, seek approval, observe, and learn.
+| Capability | Department role | Durable result |
+|---|---|---|
+| Marketing agent | campaign lead and strategist | campaign/strategy artifact |
+| Content agent | copy and content studio | drafts, variations, calendar items |
+| Media agent | creative production | media assets and processing receipts |
+| Growth agent | performance analyst | diagnoses, experiments, reports |
+| Knowledge agent | research librarian | tenant/shared knowledge with provenance |
+| Hiring agent | recruitment department | job and candidate workflow artifacts |
+| Skills manifests | versioned operating procedures | validated guidance selected into context |
+| MCP/native tools | external capability layer | traced result or side-effect receipt |
 
-A high-quality campaign request should produce a canonical `CampaignBrief`:
+`BaseAgent` supplies tenant context, prompt/model routing, bounded steps, pause/cancel checks, tool
+dispatch, retries, scoped circuit breakers, output validation, artifact recording, learning,
+usage accounting, and notification.
 
-- client and campaign identity;
-- business objective and measurable target;
-- audience and insight;
-- offer, promise, proof, and constraints;
-- channel plan and funnel stage;
-- content deliverables and creative hypothesis;
-- budget, dates, owner, approval policy, and stop conditions;
-- measurement plan and source-of-truth metrics.
+Skill manifests now require `ROLE`, `TOOLS`, `INPUTS`, `OUTPUTS`, `CONSTRAINTS`, priority
+knowledge, evaluation criteria, and `VERSION`, and are validated before seeding. The retired
+executable `skill_exec` path remains hard-disabled; skills are declarative, versioned guidance
+rather than an ungoverned second execution system.
 
-The current planner returns generic task JSON. Campaign, workflow, content, experiment, and agent-job records are linked in places, but there is no single typed brief that all modules consume. This is why modules can work individually while the overall strategic intent becomes diluted between prompts and records.
+### Review and approve exceptions
 
-### Production: specialists operate as one department
+Policy evaluates action risk and returns allow, require approval, or deny. Approval behavior is
+shared across workflow, campaign, content-calendar, and Telegram flows, and material decisions
+are auditable.
 
-The specialist model is sensible:
+- Low-risk, pre-authorized work may proceed under Guarded Auto.
+- New creative, offers, audiences, or uncertain claims require review.
+- Paid-budget, credential, permission, bulk, and irreversible actions require explicit control.
+- Prohibited or critical actions remain blocked regardless of agent confidence.
 
-| Module | Department role | Main input | Main output | Downstream consumer |
-|---|---|---|---|---|
-| Marketing agent | campaign lead | campaign brief + client context | strategy, campaign, ads/email actions | Content, Media, Campaign service |
-| Content agent | copy/content studio | brief + brand voice + platform rules | drafts and variations | Content calendar, approval queue |
-| Media agent | creative production | asset brief or upload | processed/generated assets | Content item/calendar, distribution |
-| Growth agent | performance analyst | metrics + experiments | diagnosis, experiment/report | operator, next campaign decision |
-| Knowledge agent | research librarian | sources and retrieval request | knowledge and graph records | every agent's context assembly |
-| Hiring agent | recruitment department | role brief + applicants | job post, scores, outreach, stages | careers site, candidate pipeline |
-| Skills registry | standard operating procedures | named skill + typed input | bounded specialist result | task runner or agent |
-| MCP registry | external capability bus | server, tool, arguments | external result | calling agent/task |
+Content moderation has one authoritative lifecycle. Generic CRUD endpoints cannot silently set a
+draft to approved or published, and compare-and-set transitions prevent concurrent approvals from
+winning twice. Simulated publication is labeled as simulated in state, events, and messages.
 
-`BaseAgent` supplies the common execution loop. It renders prompts, injects client context and proven patterns, calls the chosen model, executes tool calls, records every step, compresses history, enforces step limits, validates configured output contracts, saves results, persists learnings, and notifies the user.
+### Publish through the governed content supply chain
 
-The major operating weakness is that agents share tools but not a universal artifact contract. A strategy should create a typed brief; copy should create a typed draft; media should attach a typed asset; review should issue a verification report; publishing should create a receipt; measurement should create an observation. Free-form strings should be the display layer, not the system's internal handoff format.
+```text
+campaign idea -> calendar draft -> enrichment and compliance checks
+    -> platform variants -> policy/approval -> scheduled dispatcher
+    -> platform adapter -> publish receipt -> reconciliation -> metrics
+```
 
-### Approval: the operator manages exceptions, not every keystroke
+Each publish attempt carries idempotency and tenant/account context. Receipts normalize the
+provider result, external ID, URL, timestamps, status, and retry information. Partial or uncertain
+outcomes remain visible in operations instead of becoming false successes.
 
-Campaign concepts and content-calendar items can be accepted, improved, denied, approved, rejected, and published. Telegram approval cards and web actions are valuable because the operator can work from either channel. The social scheduler only publishes moderation statuses that are approved or auto-approved, and auto-posting/dry-run flags provide rollout control.
+Circuit breakers are scoped by tenant and relevant provider/account/tool dimensions, expose
+closed/open/half-open behavior, and are visible to the supervisor and operator. Reconciliation
+compares local state with provider truth before another irreversible attempt is allowed.
 
-Approval should become risk-based:
+Scheduled unattended publication remains disabled by default. Provider sandbox retry and
+reconciliation soaks, plus real SLO history, are still release evidence requirements.
 
-- **low risk**: pre-approved evergreen content inside brand and compliance rules can auto-approve;
-- **medium risk**: new creative, offer, or audience requires one operator approval;
-- **high risk**: paid budget changes, regulated claims, account permissions, bulk actions, or destructive changes require explicit preview and approval;
-- **critical risk**: never autonomous; require two-person approval or remain disabled.
+### Measure business outcomes, not only activity
 
-At present approval logic lives in several places (`WorkflowStateMachine`, campaign approval services, hiring approval, calendar moderation, Telegram callbacks). A single `PolicyDecision` should decide whether an action is allowed, requires approval, or is denied, and should record the reason and policy version.
+Social metrics feed creative learning, but the loop no longer stops at engagement.
+`OutcomeLedger` connects activity with leads, bookings, sales, revenue, spend, CAC, and ROAS while
+retaining source, attribution method, and confidence.
 
-### Distribution: the calendar is the operational source of truth
+AI usage is consolidated in the canonical `ai_requests` ledger. Provider calls carry tenant,
+workflow, run, model, token, and cost attribution. Model selection can use reliability, cost, and
+reward history, but shadow traffic and statistically useful rewards are still needed before
+adaptive routing is considered proven.
 
-The intended social loop is:
+### Friday: generate the operating review
 
-`Campaign concept` → accept → `ContentCalendar` drafts → enrich/self-check → approval card → approved calendar item → scheduled dispatcher → platform adapter → publish receipt → metrics fetch.
-
-`SocialPlatformService` acts as the platform factory and common rate-limit layer. Platform services cover Instagram, X/Twitter, LinkedIn, Facebook, TikTok, YouTube, Threads, Bluesky, and Mastodon. The scheduler checks account health, refreshes tokens, dispatches scheduled posts, and polls asynchronous publishing where needed.
-
-This is close to a real agency production line. It still needs:
-
-- an idempotency key per publish attempt to prevent duplicate posts after retries;
-- a normalized `PublishReceipt` containing platform post ID, URL, account, timestamps, attempt, and provider response;
-- asset/channel compatibility checks before approval;
-- timezone and campaign-flight validation per client;
-- per-account and per-tenant circuit breakers, not only a global tool breaker;
-- reconciliation jobs that compare calendar state with platform truth;
-- an operator-visible exception queue for partial multi-platform success.
-
-### Measurement: distinguish activity from marketing outcomes
-
-`FetchSocialMetrics` feeds content performance. `IterationEngineService` records variations, selects winners after minimum evidence, derives strong hooks/formats, computes tool reliability, and feeds patterns back into prompts. Experiments and `BudgetAllocator` add optimization machinery. `BrandBrainService`, strategic learning, lessons, and context graph persistence aim to make future work smarter.
-
-This closes a content-performance loop, but not yet a complete marketing loop. Impressions, clicks, and engagement are useful signals; a head of marketing also needs leads, qualified leads, pipeline value, revenue, CAC, ROAS, retention, and incrementality. The platform needs a normalized **Outcome Ledger** joining campaign → content → platform post/ad → click/session → lead → conversion/revenue, with confidence and attribution model recorded.
-
-Without that ledger, “winner” can mean the best-performing post rather than the campaign that best advanced the client's business objective.
-
-### Friday: the agency learns and plans the next week
-
-The scheduler mines failures into lessons, deduplicates knowledge, refreshes social metrics, analyzes experiments, and plans the weekly calendar. The ideal Friday review is generated per client and across the portfolio:
-
-- objective versus actual outcome;
-- what shipped and what failed;
-- winners, losers, and confidence level;
-- spend, AI cost, and operator time;
-- risks and expiring credentials;
-- recommended next actions with expected upside;
-- decisions awaiting approval.
-
-The system can assemble parts of this report, but a durable `WeeklyOperatingReview` artifact and cross-client roll-up are missing. This is a high-value agency deliverable and the natural home for human strategic judgment.
+`OperatingReviewService` produces client reviews from shipped work, outcomes, spend, failures,
+risks, and recommendations. Portfolio roll-ups help decide where to spend attention and budget
+next. Reviews are durable and annotatable, so operator judgment becomes part of the decision
+history rather than disappearing into chat.
 
 ## Current system layout
 
 ```text
 Operator / staff / client
-        |
-        +-- Admin console --------> Business tenant, users, brand, readiness
-        +-- Client dashboard -----> campaigns, content, social, hiring, knowledge
-        +-- Telegram -------------> commands, free text, approvals, alerts
-        +-- Agent API ------------> direct jobs or DAG workflows
-        |
-        v
-Intake and orchestration
-        +-- AgentOrchestrator ----> direct AgentJob / fast agent DAG
-        +-- WorkflowDispatcher ---> full WorkflowStateMachine
-                                      intake -> context -> plan -> tasks
-                                      -> review -> approval -> execute
-                                      -> observe -> learn
-        |
-        v
-Execution harness
-        BaseAgent -> AI router/model -> native tool / skill / MCP tool
-             |             |               |
-             |             |               +-> external systems
-             |             +-> structured step history
-             +-> tenant context, campaign context, failure lessons
-        |
-        v
-Agency artifacts
-        Campaign -> ContentVariation / GeneratedOutput / MediaAsset
-                 -> ContentCalendar -> approval -> SocialPlatformService
-                 -> platform publish -> ContentPerformance
-        |
-        v
+    +-- Admin ---------- tenants, plans, readiness, autonomy, credentials
+    +-- Portfolio ------ cross-client priorities, health, spend, outcomes
+    +-- Dashboard ------ campaigns, content, workflows, approvals, reviews
+    +-- Operations ----- breakers, receipts, reconciliation, dead letters
+    +-- Telegram ------- paired commands, approvals, alerts, delivery outbox
+                           |
+                           v
+Identity, policy, and orchestration
+    tenant boundary -> plan/readiness gate -> policy decision
+    WorkflowDispatcher -> WorkflowStateMachine -> asynchronous task runner
+                           |
+                           v
+Agent execution
+    BaseAgent -> AIRouter -> model/provider and canonical AI cost ledger
+       +-- native tools / declarative skills / tenant-scoped MCP
+                           |
+                           v
+Artifacts and effects
+    campaigns -> variations/assets -> calendar -> approval
+              -> publisher -> receipt -> reconciliation -> performance
+                           |
+                           v
 Learning and operations
-        IterationEngine -> winners, patterns, tool reliability, circuit breaker
-        ContextGraph / VectorStore / BrandBrain / LessonService
-        Supervisor -> stuck work, retry, dead letter, health, Telegram alert
+    outcome ledger -> experiments/lessons -> operating review
+    supervisor -> SLO signals, recovery, durable Telegram notification
 ```
 
-## Connections between modules
-
-### Core data spine
-
-`Business` must be the root of every client-owned record. Users, profiles, credentials, campaigns, calendars, social accounts, knowledge, media, jobs, outputs, metrics, experiments, and workflows should all resolve back to it.
-
-This is currently inconsistent. `AgentJob` supports `business_id`, and direct Telegram dispatch passes it. `Workflow`, however, does not expose `business_id` in its model contract; `WorkflowDispatcher` does not accept one; `WorkflowTaskRunner::runAgentTask()` calls the orchestrator without one; and the fast DAG creates `AgentJob` records without one. That can strip tenant context from workflow-driven work and is a serious multi-client reliability gap.
-
-### Orchestration split
-
-There are two paths:
-
-| Path | Entry | Lifecycle | Completion behavior |
-|---|---|---|---|
-| Full state machine | `WorkflowDispatcher` / `ProcessWorkflowJob` | context, planning, task execution, review, approval, execution, observation, learning | strong lifecycle design, but executor currently returns `null` |
-| Fast agent DAG | `AgentOrchestrator::dispatchWorkflow` / `RunAgentJob::advanceWorkflowDag` | dependency-linked agent jobs | efficient parallel DAG, but bypasses full review/approval/observation/learning |
-
-These should be merged. The state machine should own lifecycle and policy; a DAG scheduler should be its task-execution strategy. There should be one workflow record, one transition model, and one completion definition.
-
-### Context and learning
-
-`BaseAgent` uses the memory assembler for tenant/shared retrieval, injects high-performing patterns from `IterationEngineService`, retrieves campaign continuity, includes recent failure context, and compresses long tool histories. Workflow planning separately uses `ContextGraphService`, and conversational Telegram context uses `ConversationMemory`.
-
-These are useful but fragmented context planes. A single `ContextEnvelope` should declare:
-
-- tenant and user identity;
-- campaign/workflow/task identity;
-- goal and acceptance criteria;
-- retrieved facts with source, scope, freshness, and confidence;
-- brand/policy constraints;
-- recent decisions and tool receipts;
-- token budget and sections omitted by compression.
-
-### Tools and integrations
-
-Native agent tools are defined inside agent classes/config. Skills are registered in `SkillRegistry` and executed by `SkillExecutorService`. MCP servers are stored in `McpServer`; capabilities are ingested; `McpToolService` supports stdio and HTTP/SSE-style calls; every agent receives a universal `mcp_tool` function.
-
-The registry needs one normalized descriptor for native, skill, and MCP tools: version, owner, input schema, output schema, side-effect class, idempotency support, required permission, timeout, cost, rate limit, verification method, health, and tenant scope. Today discovery and execution exist, but governance and uniform contracts are incomplete.
-
-### Outputs and feedback
-
-Agent steps record thoughts/tool results, final jobs store strings, content agents create variations/outputs, campaign concepts create calendar drafts on acceptance, publishing creates external platform effects, and metric jobs populate performance. `IterationEngineService` feeds learned patterns back into later prompts.
-
-The weakest wire is between final agent output and durable business artifact. The base class deliberately skips `GeneratedOutput` for agents without a content variation. This means useful marketing, growth, knowledge, or hiring conclusions can remain job-result strings rather than typed, queryable artifacts.
-
-## ETCSLV harness engineering assessment
-
-Scoring scale: 0 absent, 5 partial, 8 production-capable with gaps, 10 exemplary and proven under failure.
-
-| Component | Score | Evidence | Principal gap |
-|---|---:|---|---|
-| Execution loop | 7.0 | bounded agent steps, pause/cancel checks, queue jobs, tool loop, retries, history compression, rate-limit release | two workflow loops; synchronous task polling; max-step exhaustion is saved as a completed job |
-| Tool registry | 6.5 | native tool definitions, skill registry, MCP server capability ingestion, universal MCP dispatch | no unified governance schema, side-effect classification, permission policy, version pinning, or typed result requirement for every tool |
-| Context manager | 7.0 | tenant vector retrieval, campaign history, learned patterns, failure context, prompt budgets, compression | multiple context systems; provenance/freshness not uniformly enforced; tenant ID can be lost in workflow paths |
-| State store | 7.5 | workflows, tasks, jobs, steps, logs, outputs, artifacts, knowledge, performance and Redis operational state | inconsistent source of truth between DAG/state-machine paths; no universal checkpoint/idempotency contract; some critical state is cache-only |
-| Lifecycle hooks | 5.5 | before/after run and tool hooks; workflow state handlers; scheduler and job failure callbacks | hook errors are swallowed; no typed event bus, policy hook, compensation hook, verification hook, or durable hook audit |
-| Verification interface | 4.5 | tool-result shape checks, optional output contracts, prompt self-checks, moderation, human approvals, PHPUnit | optional and scattered; output is persisted/completed before contract validation; no common acceptance report or verifier registry |
-| **ETCSLV total** | **6.3/10** | meaningful harness foundation | needs unification, tenant propagation, typed artifacts, and verification-before-commit |
-
-### Agent-rot controls
-
-The project does include important rot controls:
-
-- maximum steps and dead-letter recording;
-- pause/cancel checks;
-- bounded context and periodic compression;
-- tool retries and reliability history;
-- failure lessons and deduplication;
-- workflow/task retries and stuck-work detection;
-- human approvals and moderation gates;
-- model routing, cost tracking, and dry-run flags;
-- social account health checks and operational alerts.
-
-However, “rot” is also semantic: agents can complete technically while losing the original goal, using stale facts, producing unverifiable outputs, or optimizing proxy metrics. Add goal/acceptance checkpoints, provenance and freshness rules, shadow evaluations, prompt/model version tracking, regression datasets, outcome drift alerts, and automatic downgrade from autonomy to approval-only mode when quality drops.
-
-## Circuit breaker verdict
-
-Yes, a circuit breaker exists. `BaseAgent::executeToolWithReliability()` checks `IterationEngineService::isToolBlocked()` before execution. `recordToolOutcome()` counts consecutive failures, blocks the tool in cache after the configured threshold, and lets the cache TTL reopen it later.
-
-Keep it, but replace it with a proper scoped state machine:
-
-```text
-CLOSED --failure threshold--> OPEN --cooldown--> HALF_OPEN
-   ^                                      |          |
-   +---------------- successful probe ----+          +--failed probe--> OPEN
-```
-
-Required improvements:
-
-1. key by `tenant + provider/account + tool + operation`, with an optional global provider breaker;
-2. distinguish permanent input errors from transient provider failures—4xx validation errors should not trip provider health;
-3. store `closed/open/half_open`, reason, opened time, next probe, samples, and last error;
-4. allow only a bounded half-open probe instead of reopening to all traffic when TTL expires;
-5. expose breaker state to the operator and supervisor;
-6. define safe fallbacks and prohibit fallback for irreversible actions unless idempotency is proven;
-7. emit metrics and alerts when a breaker opens or repeatedly flaps;
-8. test concurrency so simultaneous failures do not race the counter.
-
-Current circuit-breaker maturity: **5.5/10**. It is real and useful, but still a cache-based fail-fast switch rather than a production-grade resilience boundary.
-
-## Five-domain assessment
-
-### Domain 1: Agentic Architecture & Orchestration — 6.5/10
-
-Strengths: specialist boundaries, Horizon queues, direct and DAG dispatch, full workflow state model, retries, approval, observation/learning concepts, supervisor.
-
-Gaps: duplicate orchestrators, missing tenant propagation, placeholder workflow executor, polling worker, no canonical campaign brief/artifact protocol, incomplete compensation and idempotency.
-
-### Domain 2: Tool Design & MCP Integration — 6.5/10
-
-Strengths: native tools, skills, MCP discovery and multiple transports, common dispatch path, basic result validation, reliability scoring, retries and breaker.
-
-Gaps: universal MCP tool grants very broad access; schemas and side effects are not governed uniformly; stdio security/sandbox policy is not visible; no tool version compatibility, idempotency declaration, verifier, or per-tenant breaker.
-
-### Domain 3: Claude Code Configuration & Workflow — 6.0/10
-
-Strengths: root and directory `CLAUDE.md` guidance, `AGENTS.md` with GitNexus requirements, Copilot instructions, capability documentation, plans/checklists, indexed code graph.
-
-Gaps: GitNexus refresh currently crashes with a native `Napi::Error`; documentation overlaps and can drift (`MASTER_PLAN`, `FINAL_PLAN`, two upgrade plans, production checklist, memory); no single architecture decision log; no repo-level automated documentation freshness check. This domain evaluates development-agent configuration, not runtime marketing-agent quality.
-
-### Domain 4: Prompt Engineering & Structured Output — 6.0/10
-
-Strengths: detailed role prompts, prompt templates, JSON-mode routing/planning, brand/language injection, context budgets, self-critique instructions, tool definitions, optional output contracts.
-
-Gaps: central outputs remain strings; plan schema is prompt-described rather than rigorously validated; output contracts are optional; final output is marked completed and persisted before validation; prompt versions/evaluation scores are not first-class release artifacts; long prompts risk instruction conflict.
-
-### Domain 5: Context Management & Reliability — 5.5/10
-
-Strengths: tenant-scoped vector memory in direct jobs, shared/tenant scopes, campaign context, conversation memory, context graph, compression, cache, queue retries, dead letters, supervisor, health checks.
-
-Gaps: workflow tenant loss is a critical issue; context systems are fragmented; full test run is environment-bound; two suites are quarantined; blocking polling reduces queue reliability; dead-letter implementations are split; no end-to-end provenance/freshness contract or restore/replay test.
-
-### Combined score
-
-| Domain | Score |
-|---|---:|
-| Agentic Architecture & Orchestration | 6.5 |
-| Tool Design & MCP Integration | 6.5 |
-| Claude Code Configuration & Workflow | 6.0 |
-| Prompt Engineering & Structured Output | 6.0 |
-| Context Management & Reliability | 5.5 |
-| **Overall** | **6.1/10** |
-
-## Test evidence and confidence
-
-Audit evidence included live source inspection, GitNexus process/symbol queries, route/tool mapping, and a PHPUnit unit-suite attempt.
-
-- GitNexus reported 4,171 symbols, 11,544 relationships, and 300 flows, but its index was two commits stale. The required refresh (`npx gitnexus analyze`) crashed with an uncaught native `Napi::Error`. Graph results were therefore checked against source.
-- `vendor/bin/phpunit --testsuite Unit` discovered 30 tests. Fourteen tests completed successfully (20 assertions); 16 database-backed tests errored before their assertions because `phpunit.xml` expects the Docker hostname `postgres`, which was unavailable from the host shell. This is an environment failure, not evidence that those 16 behaviors are defective.
-- `DashboardApiTest.php` and `SocialCalendarTest.php` are explicitly excluded because they predate authentication and tenant-scope changes. That is acknowledged test debt in two important launch areas.
-
-Audit confidence: **high for static architecture and wiring, medium for runtime behavior, low for production throughput/failure recovery until the Docker-backed suite and resilience tests run cleanly**.
-
-## What is missing from the product workflow
-
-1. **Agency portfolio command centre** — cross-client approvals, health, budget, performance, deadlines, and exceptions.
-2. **Canonical campaign brief** — one typed strategic contract shared by campaign, agents, calendar, ads, experiment, and reporting modules.
-3. **Unified workflow engine** — state machine lifecycle with DAG scheduling, not two competing completion paths.
-4. **Tenant execution envelope** — immutable tenant/user/campaign/workflow identity passed through every queue job, tool, memory query, artifact, and metric.
-5. **Artifact protocol** — typed briefs, drafts, assets, verification reports, approvals, publish receipts, observations, and lessons.
-6. **Verification service** — deterministic, model-based, policy, compliance, brand, factuality, asset, and outcome checks behind one interface.
-7. **Policy and autonomy engine** — per-client rules for what can auto-run, needs approval, or is prohibited.
-8. **Outcome ledger and attribution** — connect marketing activity to leads, revenue, CAC, ROAS, and confidence.
-9. **Exception operations** — one queue for failed/partial/stuck/unverified/expired work with safe retry, skip, compensate, or cancel actions.
-10. **Client deliverables** — scheduled weekly performance and strategy reports with operator annotations.
-11. **Capacity and portfolio planning** — budgets, queue capacity, creative volume, approval SLA, and client priority.
-12. **Launch evidence pack** — clean full suite, replay/idempotency tests, tenant isolation tests, load test, backup/restore drill, and platform sandbox publishing tests.
-
-## Optimization plan
-
-### P0 — establish truth and prevent cross-client mistakes
-
-1. Create one `ExecutionEnvelope` carrying `business_id`, user, campaign, workflow, task, trace, goal, policy, and idempotency key.
-2. Add tenant ownership to workflows and enforce it in dispatcher, state machine, DAG jobs, tasks, outputs, logs, API queries, and tools.
-3. Merge the fast DAG into the full workflow lifecycle. Keep DAG concurrency, remove its independent completion logic.
-4. Replace `WorkflowTaskRunner` polling/sleep with event-driven continuation: agent completion dispatches the next workflow transition.
-5. Implement real workflow executors and receipts. A workflow cannot enter observation until the external action is confirmed or explicitly simulated.
-6. Move output validation before job completion, persistence, notifications, and downstream dispatch.
-7. Add publish idempotency and reconciliation before enabling unattended auto-post.
-
-Exit gate: no workflow can lose tenant scope, claim completion without a verified receipt, or duplicate an irreversible action under retry.
-
-### P1 — make the agency operable by one person
-
-1. Build the portfolio cockpit with cross-client priority inbox.
-2. Add a unified approval centre with preview, risk level, policy reason, bulk approval, and expiry.
-3. Introduce the canonical campaign brief and artifact schemas.
-4. Build client readiness/autonomy levels: Draft Only, Approval Required, Guarded Auto, and Suspended.
-5. Consolidate system, jobs, workflows, pipeline, Agent-OS, and intelligence into one exception-oriented Operations view.
-6. Generate weekly client and portfolio operating reviews.
-
-Exit gate: the operator can run the morning review, approvals, exceptions, and weekly strategy without visiting engineering pages or manually reconciling modules.
-
-### P2 — create a defensible intelligence loop
-
-1. Add the outcome ledger and CRM/analytics/ad-platform connectors.
-2. Tie every variation and experiment to a hypothesis, objective metric, guardrail metric, and confidence.
-3. Add verifier registry and evaluation datasets per artifact type.
-4. Version prompts, models, tools, policies, context snapshots, and schemas on every run.
-5. Add drift detection and automatic autonomy downgrade.
-6. Upgrade the circuit breaker to scoped closed/open/half-open behavior.
-7. Convert learned patterns into evidence-linked recommendations with expiry, not timeless prompt text.
-
-Exit gate: the platform can explain not only what it did, but why, under which evidence and policy, and whether it improved the client's business outcome.
-
-### P3 — next-generation differentiation
-
-1. **Portfolio strategist:** reallocates operator attention and client budgets by expected value and risk.
-2. **Digital marketing twin:** simulates campaign/channel scenarios before spending money.
-3. **Creative supply chain:** turns one approved idea into governed platform-native variants, tracks lineage, and learns at component level.
-4. **Causal learning layer:** separates correlation from incremental lift where data permits.
-5. **Client-specific autonomy:** increases autonomy only after observed reliability and can revoke itself automatically.
-6. **Decision journal:** records the goal, evidence, options, decision, approval, result, and lesson for every material marketing decision.
-
-## Recommended north-star workflow
-
-```text
-Portfolio signal or operator request
-    -> Client readiness + identity gate
-    -> Campaign brief and measurable acceptance criteria
-    -> Policy/risk decision
-    -> Context envelope with cited, fresh evidence
-    -> DAG plan inside one lifecycle state machine
-    -> Specialist agents produce typed artifacts
-    -> Verification report per artifact
-    -> Human approval only where policy requires
-    -> Idempotent execution and publish receipts
-    -> Reconciliation with platform truth
-    -> Outcome ledger and experiment analysis
-    -> Evidence-linked lesson and next-best action
-    -> Portfolio cockpit / weekly client report
-```
-
-## Definition of launch-ready
-
-Do not call the platform unattended-production ready until all of the following are true:
-
-- tenant-isolation tests prove no cross-client retrieval, tool use, output, or API leakage;
-- one workflow engine owns every lifecycle transition and completion rule;
-- all irreversible tools use idempotency keys and return durable receipts;
-- every production output type has a required schema and verifier;
-- approvals are policy-driven and auditable;
-- circuit breakers are scoped and observable;
-- queue workers never poll/sleep for dependent jobs;
-- dead letters and partial failures are recoverable from one operator screen;
-- the complete test suite, including rewritten quarantined tests, passes in CI;
-- restore, replay, rate-limit, provider outage, duplicate webhook, and expired-token drills pass;
-- sandbox posts succeed on every claimed social platform;
-- KPI and attribution definitions are configured for each active client;
-- operator runbooks cover morning review, approval, incident, credential expiry, rollback, and weekly reporting.
+## Reliability and isolation controls
+
+### Tenant boundary
+
+`Business` is the ownership root. Queue-worker code passes tenant identity explicitly because
+request-time global scopes are insufficient outside authenticated HTTP requests. Knowledge,
+vector/context retrieval, credentials, MCP servers, campaigns, workflows, jobs, AI spend, events,
+and operational actions are explicitly scoped.
+
+Shared knowledge and platform credentials are deliberate fallbacks, not accidental null
+ownership. Credential resolution uses exact tenant precedence and cannot fall through to another
+tenant's secret.
+
+### Telegram delivery
+
+Inbound updates are deduplicated per tenant and update ID in durable storage. Claims record state,
+attempt count, timestamps, and errors, making replay safe and observable. Outbound messages use an
+outbox with atomic claim tokens; recovery does not depend on an in-memory send.
+
+Webhook replay/load soak and accepted-then-crash chaos testing remain required evidence.
+
+### Workflow delivery semantics
+
+State changes are versioned and lease-protected. Tasks belong to a workflow attempt, so late
+completions from an abandoned attempt cannot mutate the current one. Retries and supervisor
+recovery preserve tenant and trace identity.
+
+### Context, tools, and compliance
+
+Retrieved context retains scope and source information. Tenant knowledge wins over shared content
+where appropriate, and vector/text fallbacks apply the same tenant boundary.
+
+Tool calls record arguments, results, success/failure, latency, token use, and retrieved knowledge
+metadata. Compliance checks run deterministically around generated content and policy decisions;
+versioned domain-policy eval datasets are still needed for representative regulated scenarios.
+
+### Observability and SLOs
+
+The supervisor exposes health and evaluates configurable targets for agent success, workflow
+success, Telegram delivery and latency, and publication success. Defaults in `config/slo.php`
+should be tuned from observed behavior, not treated as validated promises.
+
+The missing proof is time: 14-30 days of representative SLO/error-budget history, plus outage,
+retry, restore, and provider-degradation drills.
+
+## Current assurance scorecard
+
+“Control” describes implemented safeguards; “evidence” describes demonstrated runtime behavior.
+
+| Area | Control | Evidence | Important remaining proof |
+|---|---:|---:|---|
+| Core agent happy path | 9.1 | 8.5 | staging journey and eval corpus |
+| Tenant isolation/security | 9.2 | 8.7 | adversarial worker and penetration run |
+| Telegram routing/interaction | 9.1 | 8.6 | webhook replay/load soak |
+| Orchestrator/determinism | 9.0 | 8.2 | process-level races and crash injection |
+| Publishing/recovery | 9.1 | 8.5 | provider retry/reconciliation soak |
+| Compliance/governance | 9.0 | 8.4 | versioned domain-policy eval corpus |
+| Skills harnessing | 9.0 | 8.2 | representative per-skill quality evals |
+| Model routing | 9.0 | 8.0 | shadow traffic and useful rewards |
+| Token/cost efficiency | 9.1 | 8.5 | provider-invoice reconciliation |
+| Notifications/recovery | 9.0 | 8.4 | accepted-then-crash chaos test |
+| Operator UX/onboarding | 9.0 | 8.4 | fresh-operator usability run |
+| Observability/SLOs | 9.0 | 7.8 | 14-30 days of production evidence |
+| Test/release/supply chain | 8.8 | 8.6 | static analysis and concurrency gate |
+| Maintainability/tooling | 8.3 | 8.0 | split hotspots; enrich/clean graph |
+
+## Remaining launch work
+
+1. Run a complete staging journey for at least two adversarial tenants, including queue workers,
+   Telegram, publishing, reconciliation, outcomes, and reviews.
+2. Add multi-process barriers and crash injection around workflow leases, task attempts, Telegram
+   claims, outbox claims, and publish idempotency.
+3. Build representative eval datasets for agent outputs, skills, compliance, and model routing.
+4. Run provider sandbox and webhook replay/load soaks, including ambiguous timeouts and partial
+   multi-platform success.
+5. Reconcile canonical AI usage with provider invoices.
+6. Collect 14-30 days of SLO/error-budget history before raising autonomy.
+7. Add PHPStan/Larastan to the release gate and split the largest controllers/services in a
+   dedicated, regression-tested refactor.
+8. Complete backup/restore, credential-expiry, outage, rollback, and operator runbook drills.
+
+## Definition of unattended-production ready
+
+Do not enable unattended publication merely because the controls exist. Enable it only when:
+
+- two-tenant adversarial tests show no cross-client data, credential, tool, cost, or action leak;
+- process-level concurrency and crash tests prove fencing, deduplication, and idempotency;
+- every claimed provider passes sandbox publish, retry, and reconciliation scenarios;
+- representative quality and compliance evals pass agreed thresholds;
+- canonical costs reconcile with provider invoices;
+- SLOs and error budgets have enough real history to be meaningful;
+- restore, replay, outage, token-expiry, and rollback drills pass;
+- an operator can complete onboarding, approvals, exception recovery, and weekly review without
+  engineering intervention.
 
 ## Final assessment
 
-The project has the right ambition and a surprisingly substantial foundation. Its strongest idea is the closed loop between production, publishing, performance, and learning. Its biggest danger is **false coherence**: dashboards and modules imply one operating system while lifecycle, tenant scope, outputs, verification, and completion semantics still diverge underneath.
+The platform's central strength is now a governed closed loop: tenant intent becomes planned work,
+specialists create traceable artifacts, policy controls external effects, receipts and outcomes
+measure reality, and reviews feed the next decision. The earlier architectural blockers have been
+addressed in code.
 
-Finalize the spine before expanding the surface. One tenant-safe workflow, one artifact protocol, one policy engine, one verification interface, one outcome ledger, and one operator cockpit will create more industry advantage than adding more models or channels. Once those are in place, the existing agents, skills, social adapters, memory, experiments, and learning services become a genuine compounding agency system rather than a collection of powerful features.
+The remaining risk is mistaking implemented controls for proven operations. Keep autonomy
+conservative, gather adversarial and production evidence, and use evidence readiness—not feature
+count—as the release signal.

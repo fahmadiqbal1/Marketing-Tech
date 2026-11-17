@@ -62,7 +62,7 @@ class OpenMontageService
     }
 
     /**
-     * @param  array{prompt: string, platform?: string, duration_sec?: int, aspect_ratio?: string, content_type?: string, business_id?: string|null} $brief
+     * @param  array{prompt: string, platform?: string, duration_sec?: int, aspect_ratio?: string, content_type?: string, business_id?: string|null}  $brief
      * @return array{storage_key: string|null, prompt: string, source: string, success: bool, brief?: array, brief_path?: string, note?: string}|null
      */
     public function renderShortClip(array $brief): ?array
@@ -98,26 +98,25 @@ class OpenMontageService
         }
 
         try {
-            $runId   = (string) Str::uuid();
-            $workDir = $this->path() . '/projects/marketing-tech/' . $runId;
+            $runId = (string) Str::uuid();
+            $workDir = $this->path().'/projects/marketing-tech/'.$runId;
             @mkdir($workDir, 0775, true);
 
             $pipeline = $this->matchPipeline($brief);
 
             $briefPayload = [
-                'run_id'       => $runId,
-                'pipeline'     => $pipeline,
-                'prompt'       => $prompt,
-                'platform'     => $brief['platform']     ?? 'default',
+                'run_id' => $runId,
+                'pipeline' => $pipeline,
+                'prompt' => $prompt,
+                'platform' => $brief['platform'] ?? 'default',
                 'duration_sec' => $brief['duration_sec'] ?? 5,
                 'aspect_ratio' => $brief['aspect_ratio'] ?? '9:16',
-                'created_at'   => now()->toIso8601String(),
+                'created_at' => now()->toIso8601String(),
             ];
-            $briefPath = $workDir . '/brief.json';
+            $briefPath = $workDir.'/brief.json';
             @file_put_contents($briefPath, json_encode($briefPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-            $openAiKey = $this->credentials->retrieve('OPENAI_API_KEY', $brief['business_id'] ?? null)
-                ?? $this->credentials->retrieveAnyStored('OPENAI_API_KEY');
+            $openAiKey = $this->credentials->retrieve('OPENAI_API_KEY', $brief['business_id'] ?? null);
 
             // The only genuinely non-interactive, documented command that
             // exists (Makefile `preflight` target — runs tool_registry
@@ -134,8 +133,8 @@ class OpenMontageService
             }
 
             Log::info('[OpenMontageService] production brief written — awaiting an agent-driven run.', [
-                'brief_path'   => $briefPath,
-                'pipeline'     => $pipeline,
+                'brief_path' => $briefPath,
+                'pipeline' => $pipeline,
                 'preflight_ok' => $preflightOk,
             ]);
 
@@ -149,18 +148,18 @@ class OpenMontageService
 
             return [
                 'storage_key' => null,
-                'prompt'      => $prompt,
-                'source'      => 'openmontage:brief_only',
-                'success'     => true,
-                'brief'       => $briefPayload,
-                'brief_path'  => $briefPath,
-                'note'        => 'OpenMontage has no non-interactive full-pipeline entry point — this brief needs an agent-driven session to execute. See docs/media-services.md.',
+                'prompt' => $prompt,
+                'source' => 'openmontage:brief_only',
+                'success' => true,
+                'brief' => $briefPayload,
+                'brief_path' => $briefPath,
+                'note' => 'OpenMontage has no non-interactive full-pipeline entry point — this brief needs an agent-driven session to execute. See docs/media-services.md.',
             ];
         } catch (\Throwable $e) {
-            Log::error('[OpenMontageService] renderShortClip failed: ' . $e->getMessage());
+            Log::error('[OpenMontageService] renderShortClip failed: '.$e->getMessage());
             SystemEvent::emit(
                 type: 'media.openmontage.error',
-                message: 'OpenMontage brief generation failed: ' . $e->getMessage(),
+                message: 'OpenMontage brief generation failed: '.$e->getMessage(),
                 severity: 'warning',
                 source: 'OpenMontageService',
             );
@@ -177,11 +176,11 @@ class OpenMontageService
         $contentType = strtolower((string) ($brief['content_type'] ?? ''));
 
         return match (true) {
-            str_contains($contentType, 'explain')    => 'animated-explainer',
+            str_contains($contentType, 'explain') => 'animated-explainer',
             str_contains($contentType, 'documentary') => 'documentary-montage',
-            str_contains($contentType, 'talking')     => 'talking-head',
-            str_contains($contentType, 'avatar')      => 'avatar-spokesperson',
-            default                                   => 'clip-factory',
+            str_contains($contentType, 'talking') => 'talking-head',
+            str_contains($contentType, 'avatar') => 'avatar-spokesperson',
+            default => 'clip-factory',
         };
     }
 }

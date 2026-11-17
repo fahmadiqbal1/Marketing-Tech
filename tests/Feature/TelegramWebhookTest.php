@@ -22,7 +22,9 @@ class TelegramWebhookTest extends TestCase
     use RefreshDatabase;
 
     private string $secret = 'test-webhook-secret-token';
+
     private Business $business;
+
     private string $webhookUri;
 
     protected function setUp(): void
@@ -30,7 +32,7 @@ class TelegramWebhookTest extends TestCase
         parent::setUp();
 
         $this->business = Business::factory()->create(['is_active' => true]);
-        $this->webhookUri = '/api/webhook/telegram/' . $this->business->slug;
+        $this->webhookUri = '/api/webhook/telegram/'.$this->business->slug;
 
         // Per-business secret the controller will compare against.
         app(ApiCredentialService::class)->store('telegram', 'TELEGRAM_WEBHOOK_SECRET', $this->secret, $this->business->id);
@@ -46,12 +48,12 @@ class TelegramWebhookTest extends TestCase
     {
         return array_merge([
             'update_id' => 123456789,
-            'message'   => [
+            'message' => [
                 'message_id' => 1,
-                'from'       => ['id' => 111222333, 'first_name' => 'TestUser', 'is_bot' => false],
-                'chat'       => ['id' => 111222333, 'type' => 'private'],
-                'date'       => time(),
-                'text'       => 'Hello bot',
+                'from' => ['id' => 111222333, 'first_name' => 'TestUser', 'is_bot' => false],
+                'chat' => ['id' => 111222333, 'type' => 'private'],
+                'date' => time(),
+                'text' => 'Hello bot',
             ],
         ], $overrides);
     }
@@ -100,10 +102,10 @@ class TelegramWebhookTest extends TestCase
             ->assertJson(['ok' => true]);
     }
 
-    public function test_webhook_returns_200_even_when_bot_service_throws(): void
+    public function test_webhook_returns_500_when_bot_service_throws_so_telegram_retries(): void
     {
-        // The controller catches all Throwable and still returns 200 so Telegram
-        // doesn't retry on application errors.
+        // A failed durable inbox attempt must be retried by Telegram; returning
+        // 200 here would acknowledge and permanently lose the owner's command.
         $this->mock(TelegramBotService::class, function ($mock) {
             $mock->shouldReceive('forBusiness')->andReturnSelf();
             $mock->shouldReceive('handleUpdate')->once()->andThrow(new \RuntimeException('Downstream failure'));
@@ -111,8 +113,26 @@ class TelegramWebhookTest extends TestCase
 
         $this->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => $this->secret])
             ->postJson($this->webhookUri, $this->telegramPayload())
-            ->assertStatus(200)
-            ->assertJson(['ok' => true]);
+            ->assertStatus(500)
+            ->assertJson(['ok' => false]);
+    }
+
+    public function test_successful_update_is_processed_only_once(): void
+    {
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->once()->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->once();
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+        $payload = $this->telegramPayload();
+
+        $this->withHeaders($headers)->postJson($this->webhookUri, $payload)->assertOk();
+        $this->withHeaders($headers)->postJson($this->webhookUri, $payload)
+            ->assertOk()
+            ->assertJson(['duplicate' => true]);
+
+        $this->assertDatabaseCount('telegram_updates', 1);
     }
 
     public function test_webhook_unknown_business_slug_returns_ok_without_dispatch(): void

@@ -8,6 +8,7 @@ use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\Media\MediaPipelineService;
 use App\Services\Skills\SkillExecutorService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -26,7 +27,7 @@ class WorkflowTaskRunner
     public const OUTSTANDING_STATES = ['pending', 'running'];
 
     public function __construct(
-        private readonly AgentOrchestrator    $orchestrator,
+        private readonly AgentOrchestrator $orchestrator,
         private readonly SkillExecutorService $skills,
         private readonly MediaPipelineService $mediaPipeline,
     ) {}
@@ -88,10 +89,10 @@ class WorkflowTaskRunner
         $claimed = WorkflowTask::where('id', $task->id)
             ->where('status', 'pending')
             ->update([
-                'business_id'    => $task->business_id ?? $workflow->business_id,
-                'status'         => 'running',
-                'started_at'     => now(),
-                'attempt_number' => \Illuminate\Support\Facades\DB::raw('attempt_number + 1'),
+                'business_id' => $task->business_id ?? $workflow->business_id,
+                'status' => 'running',
+                'started_at' => now(),
+                'attempt_number' => DB::raw('attempt_number + 1'),
             ]);
 
         if ($claimed === 0) {
@@ -99,6 +100,7 @@ class WorkflowTaskRunner
             // task. Nothing to do here; the state machine will see it as
             // 'running' (or later 'completed') on its next pass.
             Log::info('WorkflowTaskRunner: lost claim race for task', ['task_id' => $task->id]);
+
             return true;
         }
 
@@ -112,16 +114,18 @@ class WorkflowTaskRunner
             }
 
             $result = match ($task->type) {
-                'skill_exec'    => $this->runSkillTask($task, $workflow),
+                'skill_exec' => $this->runSkillTask($task, $workflow),
                 'media_process' => $this->runMediaTask($task, $workflow),
-                default         => throw new \RuntimeException("Unknown task type: {$task->type}"),
+                default => throw new \RuntimeException("Unknown task type: {$task->type}"),
             };
 
-            $this->recordAsyncCompletion($task, is_array($result) ? $result : ['result' => $result], false);
+            $this->recordAsyncCompletion(
+                $task, is_array($result) ? $result : ['result' => $result], false, $task->attempt_number
+            );
 
             return true;
         } catch (\Throwable $e) {
-            $this->handleTaskFailure($task, $workflow, $e, false);
+            $this->handleTaskFailure($task, $workflow, $e, false, $task->attempt_number);
 
             return true;
         }
@@ -134,22 +138,22 @@ class WorkflowTaskRunner
      */
     private function startAgentTask(WorkflowTask $task, Workflow $workflow): void
     {
-        $agentType   = $task->agent_type ?? 'content';
+        $agentType = $task->agent_type ?? 'content';
         $instruction = $task->input['instruction'] ?? $workflow->input_payload['instruction'] ?? $task->name;
 
         // Enrich with workflow context
         if (! empty($workflow->context['nodes'])) {
             $contextText = collect($workflow->context['nodes'])
                 ->take(3)
-                ->map(fn ($n) => ($n['title'] ?? '') . ': ' . ($n['content'] ?? ''))
+                ->map(fn ($n) => ($n['title'] ?? '').': '.($n['content'] ?? ''))
                 ->implode("\n");
-            $instruction = $instruction . "\n\nRelevant context:\n" . $contextText;
+            $instruction = $instruction."\n\nRelevant context:\n".$contextText;
         }
 
         $this->orchestrator->dispatchWorkflowStep(
-            workflow:      $workflow,
-            taskId:        $task->id,
-            step:          ['agent_type' => $agentType, 'instruction' => $instruction],
+            workflow: $workflow,
+            taskId: $task->id,
+            step: ['agent_type' => $agentType, 'instruction' => $instruction],
             attemptNumber: $task->attempt_number,
         );
     }
@@ -166,8 +170,8 @@ class WorkflowTaskRunner
         if (! config('agents.executable_skills_enabled', false)) {
             throw new \RuntimeException(
                 'skill_exec is disabled: the legacy executable skills system is retired pending a '
-                . 'governed skill framework (stable ID/version, schemas, validator, eval cases). '
-                . 'Set EXECUTABLE_SKILLS_ENABLED=true only once that exists.'
+                .'governed skill framework (stable ID/version, schemas, validator, eval cases). '
+                .'Set EXECUTABLE_SKILLS_ENABLED=true only once that exists.'
             );
         }
 
@@ -217,9 +221,9 @@ class WorkflowTaskRunner
         // status='running' is part of the guard too — a task already settled
         // (completed/failed/skipped) is never silently re-opened.
         $settled = $this->settleTask($task, $expectedAttempt, [
-            'status'        => 'completed',
-            'output'        => json_encode($output),
-            'completed_at'  => now(),
+            'status' => 'completed',
+            'output' => json_encode($output),
+            'completed_at' => now(),
             'error_message' => null,
         ]);
 
@@ -229,7 +233,7 @@ class WorkflowTaskRunner
 
         $task->workflow?->log('info', 'task.completed', "Task '{$task->name}' completed", [
             'task_id' => $task->id,
-            'type'    => $task->type,
+            'type' => $task->type,
         ]);
 
         if ($advance) {
@@ -255,15 +259,15 @@ class WorkflowTaskRunner
 
         $settled = $this->settleTask($task, $expectedAttempt, $willRetry
             ? [
-                'status'        => 'pending',
+                'status' => 'pending',
                 'error_message' => $error,
-                'started_at'    => null,
-                'retry_count'   => \Illuminate\Support\Facades\DB::raw('retry_count + 1'),
+                'started_at' => null,
+                'retry_count' => DB::raw('retry_count + 1'),
             ]
             : [
-                'status'        => 'failed',
+                'status' => 'failed',
                 'error_message' => $error,
-                'completed_at'  => now(),
+                'completed_at' => now(),
             ]);
 
         if (! $settled) {
@@ -286,9 +290,14 @@ class WorkflowTaskRunner
 
     // ── Failure handling ──────────────────────────────────────────
 
-    private function handleTaskFailure(WorkflowTask $task, Workflow $workflow, \Throwable $e, bool $advance): void
-    {
-        $this->recordAsyncFailure($task, $e->getMessage(), $advance);
+    private function handleTaskFailure(
+        WorkflowTask $task,
+        Workflow $workflow,
+        \Throwable $e,
+        bool $advance,
+        ?int $expectedAttempt = null,
+    ): void {
+        $this->recordAsyncFailure($task, $e->getMessage(), $advance, $expectedAttempt);
     }
 
     /**
@@ -317,10 +326,10 @@ class WorkflowTaskRunner
 
         if ($affected === 0) {
             Log::info('WorkflowTaskRunner: settle skipped — task not running or superseded attempt', [
-                'task_id'          => $task->id,
+                'task_id' => $task->id,
                 'expected_attempt' => $expectedAttempt,
-                'current_attempt'  => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('attempt_number'),
-                'current_status'   => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('status'),
+                'current_attempt' => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('attempt_number'),
+                'current_status' => WorkflowTask::withoutGlobalScopes()->where('id', $task->id)->value('status'),
             ]);
 
             return false;

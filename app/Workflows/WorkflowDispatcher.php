@@ -2,18 +2,19 @@
 
 namespace App\Workflows;
 
-use App\Models\Workflow;
 use App\Jobs\ProcessWorkflowJob;
+use App\Models\Workflow;
 use App\Services\Knowledge\VectorStoreService;
 use App\Services\Telegram\TelegramBotService;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class WorkflowDispatcher
 {
     public function __construct(
-        private readonly VectorStoreService  $knowledge,
-        private readonly TelegramBotService  $telegram,
+        private readonly VectorStoreService $knowledge,
+        private readonly TelegramBotService $telegram,
     ) {}
 
     /**
@@ -31,37 +32,37 @@ class WorkflowDispatcher
      * SkillExecutorService's docblock and the 2026-08-19 remediation plan.
      */
     public function dispatch(
-        string  $type,
-        string  $name,
-        array   $inputPayload,
-        int     $chatId,
-        int     $userId,
-        int     $priority = 5,
-        bool    $requiresApproval = false,
+        string $type,
+        string $name,
+        array $inputPayload,
+        int $chatId,
+        int $userId,
+        int $priority = 5,
+        bool $requiresApproval = false,
         ?string $businessId = null,
         ?string $actorUserId = null,
     ): Workflow {
         $workflow = Workflow::create([
-            'id'               => (string) Str::uuid(),
-            'business_id'      => $businessId,
-            'actor_user_id'    => $actorUserId,
-            'name'             => $name,
-            'type'             => $type,
-            'status'           => Workflow::STATUS_INTAKE,
-            'input_payload'    => $inputPayload,
-            'chat_id'          => $chatId,
-            'user_id'          => $userId,
-            'priority'         => $priority,
+            'id' => (string) Str::uuid(),
+            'business_id' => $businessId,
+            'actor_user_id' => $actorUserId,
+            'name' => $name,
+            'type' => $type,
+            'status' => Workflow::STATUS_INTAKE,
+            'input_payload' => $inputPayload,
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+            'priority' => $priority,
             'requires_approval' => $requiresApproval,
-            'metadata'         => [
+            'metadata' => [
                 'dispatched_at' => now()->toIso8601String(),
-                'trace_id'      => (string) Str::uuid(),
+                'trace_id' => (string) Str::uuid(),
             ],
         ]);
 
         Log::info('Workflow dispatched', [
-            'id'          => $workflow->id,
-            'type'        => $type,
+            'id' => $workflow->id,
+            'type' => $type,
             'business_id' => $businessId,
         ]);
 
@@ -82,19 +83,39 @@ class WorkflowDispatcher
      */
     public function retry(string $workflowId): bool
     {
-        $workflow = Workflow::findOrFail($workflowId);
+        $workflow = DB::transaction(function () use ($workflowId): ?Workflow {
+            $workflow = Workflow::withoutGlobalScopes()->lockForUpdate()->findOrFail($workflowId);
 
-        if ($workflow->retry_count >= $workflow->max_retries) {
-            Log::warning("Workflow max retries exceeded", ['id' => $workflowId]);
+            if ($workflow->status !== Workflow::STATUS_FAILED
+                || $workflow->retry_count >= $workflow->max_retries) {
+                return null;
+            }
+
+            $workflow->currentTasks()->whereIn('status', ['pending', 'running'])->update([
+                'status' => 'cancelled',
+                'completed_at' => now(),
+                'error_message' => 'Superseded by workflow retry',
+            ]);
+
+            $workflow->forceFill([
+                'status' => Workflow::STATUS_INTAKE,
+                'retry_count' => $workflow->retry_count + 1,
+                'current_attempt' => $workflow->current_attempt + 1,
+                'version' => $workflow->version + 1,
+                'error_message' => null,
+                'completed_at' => null,
+                'processing_token' => null,
+                'lease_expires_at' => null,
+            ])->save();
+
+            return $workflow;
+        });
+
+        if (! $workflow) {
+            Log::warning('Workflow retry rejected by status/budget guard', ['id' => $workflowId]);
+
             return false;
         }
-
-        if (! $workflow->transitionTo(Workflow::STATUS_INTAKE)) {
-            return false;
-        }
-
-        $workflow->increment('retry_count');
-        $workflow->update(['error_message' => null]);
 
         ProcessWorkflowJob::dispatch($workflow->id)
             ->onQueue($this->resolveQueue($workflow->type))
@@ -108,19 +129,31 @@ class WorkflowDispatcher
      */
     public function approve(string $workflowId, string $approvedBy): bool
     {
-        $workflow = Workflow::findOrFail($workflowId);
+        $workflow = DB::transaction(function () use ($workflowId, $approvedBy): ?Workflow {
+            $workflow = Workflow::withoutGlobalScopes()->lockForUpdate()->findOrFail($workflowId);
+            if ($workflow->status !== Workflow::STATUS_OWNER_APPROVAL) {
+                return null;
+            }
 
-        if ($workflow->status !== Workflow::STATUS_OWNER_APPROVAL) {
+            $stage = ($workflow->metadata ?? [])['approval_stage'] ?? 'pre_execution';
+            $next = $stage === 'pre_tasks'
+                ? Workflow::STATUS_TASK_EXECUTION
+                : Workflow::STATUS_EXECUTION;
+
+            $workflow->forceFill([
+                'status' => $next,
+                'approved_at' => now(),
+                'approved_by' => $approvedBy,
+                'approval_granted' => true,
+                'version' => $workflow->version + 1,
+            ])->save();
+
+            return $workflow;
+        });
+
+        if (! $workflow) {
             return false;
         }
-
-        $workflow->update([
-            'approved_at'      => now(),
-            'approved_by'      => $approvedBy,
-            'approval_granted' => true,
-        ]);
-
-        $workflow->transitionTo(Workflow::STATUS_EXECUTION);
 
         ProcessWorkflowJob::dispatch($workflow->id)
             ->onQueue($this->resolveQueue($workflow->type));
@@ -137,6 +170,7 @@ class WorkflowDispatcher
         if ($workflow->isTerminal()) {
             return false;
         }
+
         return $workflow->transitionTo(Workflow::STATUS_CANCELLED);
     }
 
@@ -144,11 +178,11 @@ class WorkflowDispatcher
     {
         return match ($type) {
             'marketing' => 'marketing',
-            'hiring'    => 'hiring',
-            'media'     => 'media',
-            'content'   => 'content',
-            'growth'    => 'growth',
-            default     => 'default',
+            'hiring' => 'hiring',
+            'media' => 'media',
+            'content' => 'content',
+            'growth' => 'growth',
+            default => 'default',
         };
     }
 }

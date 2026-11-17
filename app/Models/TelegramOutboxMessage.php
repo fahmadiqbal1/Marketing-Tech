@@ -19,7 +19,7 @@ class TelegramOutboxMessage extends Model
 
     protected static function booted(): void
     {
-        static::addGlobalScope(new BusinessScope());
+        static::addGlobalScope(new BusinessScope);
     }
 
     protected $fillable = [
@@ -34,16 +34,17 @@ class TelegramOutboxMessage extends Model
         'next_attempt_at',
         'sent_at',
         'claimed_at',
+        'claim_token',
         'idempotency_key',
     ];
 
     protected $casts = [
-        'payload'          => 'array',
-        'attempts'         => 'integer',
-        'max_attempts'     => 'integer',
-        'next_attempt_at'  => 'datetime',
-        'sent_at'          => 'datetime',
-        'claimed_at'       => 'datetime',
+        'payload' => 'array',
+        'attempts' => 'integer',
+        'max_attempts' => 'integer',
+        'next_attempt_at' => 'datetime',
+        'sent_at' => 'datetime',
+        'claimed_at' => 'datetime',
     ];
 
     /** End-to-end delivery latency, or null while still undelivered. */

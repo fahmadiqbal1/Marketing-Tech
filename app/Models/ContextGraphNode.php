@@ -29,17 +29,19 @@ class ContextGraphNode extends Model
     }
 
     /**
-     * $businessId scopes results to that tenant's own nodes plus shared
-     * platform-wide ones (business_id IS NULL) — same "own OR shared"
-     * contract as KnowledgeBase/TenantOrSharedScope. This is a raw
+     * Context-graph nodes contain workflow instructions and outcomes, so there
+     * is no implicit shared tier: results are restricted to the explicit
+     * tenant. Legacy NULL rows predate tenancy and are quarantined. This is a raw
      * DB::table() query (pgvector distance ops aren't Eloquent-expressible),
      * so no Eloquent global scope can protect it — the caller MUST pass
-     * $businessId explicitly. Passing null returns shared-only results
-     * rather than everything, so an omitted argument fails closed, not open.
+     * $businessId explicitly. Passing null returns no results.
      */
     public static function semanticSearch(array $embedding, int $topK = 10, ?string $type = null, ?string $category = null, ?string $businessId = null): Collection
     {
         if (DB::connection()->getDriverName() !== 'pgsql') {
+            return collect();
+        }
+        if ($businessId === null) {
             return collect();
         }
 
@@ -48,12 +50,7 @@ class ContextGraphNode extends Model
         $query = DB::table('context_graph_nodes')
             ->selectRaw('*, 1 - (embedding <=> ?::vector) as similarity', [$vec])
             ->whereRaw('1 - (embedding <=> ?::vector) >= 0.6', [$vec])
-            ->where(function ($q) use ($businessId) {
-                $q->whereNull('business_id');
-                if ($businessId !== null) {
-                    $q->orWhere('business_id', $businessId);
-                }
-            })
+            ->where('business_id', $businessId)
             ->orderByRaw('embedding <=> ?::vector', [$vec])
             ->limit($topK);
         if ($type) {

@@ -1,9 +1,30 @@
 <?php
 
+use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AdminController;
+use App\Http\Controllers\AgentOsController;
+use App\Http\Controllers\ApprovalController;
+use App\Http\Controllers\Auth\EmailVerificationController;
+use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\CareersController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\HiringController;
+use App\Http\Controllers\OnboardingController;
+use App\Http\Controllers\OperationsController;
+use App\Http\Controllers\OutcomeController;
+use App\Http\Controllers\PatientCatchmentController;
 use App\Http\Controllers\PipelineActionController;
+use App\Http\Controllers\PortfolioController;
+use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\TelegramController;
+use App\Http\Middleware\EnsureActiveBusiness;
+use App\Http\Middleware\EnsureEmailVerified;
+use App\Http\Middleware\EnsureOnboarded;
+use App\Http\Middleware\IsSuperAdmin;
+use App\Models\AgentTask;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -12,16 +33,16 @@ use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
-Route::get('/', fn() => redirect('/dashboard'));
+Route::get('/', fn () => redirect('/dashboard'));
 
 // ── Public legal pages (required by Meta App Review, OAuth providers) ───────
 Route::view('/privacy', 'legal.privacy')->name('legal.privacy');
-Route::view('/terms',   'legal.terms')->name('legal.terms');
+Route::view('/terms', 'legal.terms')->name('legal.terms');
 
 // ── Public careers pages (per-tenant; no auth) ─────────────────────────────
-Route::get ('/careers/{businessSlug}',               [\App\Http\Controllers\CareersController::class, 'index'])->name('careers.index');
-Route::get ('/careers/{businessSlug}/{job}',         [\App\Http\Controllers\CareersController::class, 'show'])->name('careers.show');
-Route::post('/careers/{businessSlug}/{job}/apply',   [\App\Http\Controllers\CareersController::class, 'apply'])
+Route::get('/careers/{businessSlug}', [CareersController::class, 'index'])->name('careers.index');
+Route::get('/careers/{businessSlug}/{job}', [CareersController::class, 'show'])->name('careers.show');
+Route::post('/careers/{businessSlug}/{job}/apply', [CareersController::class, 'apply'])
     ->middleware('throttle:10,1')->name('careers.apply');
 
 // ── Custom careers-domain routing (CNAME) ──────────────────────────────────
@@ -30,130 +51,134 @@ Route::post('/careers/{businessSlug}/{job}/apply',   [\App\Http\Controllers\Care
 // tags it with the resolved business; `careers-domain` 404s any un-tagged hit.
 // Not linked directly — the prefix is an internal rewrite target only.
 Route::middleware('careers-domain')->prefix('_careers-domain')->group(function () {
-    Route::get ('/',              [\App\Http\Controllers\CareersController::class, 'domainIndex'])->name('careers.domain.index');
-    Route::post('/{job}/apply',   [\App\Http\Controllers\CareersController::class, 'domainApply'])
+    Route::get('/', [CareersController::class, 'domainIndex'])->name('careers.domain.index');
+    Route::post('/{job}/apply', [CareersController::class, 'domainApply'])
         ->middleware('throttle:10,1')->name('careers.domain.apply');
-    Route::get ('/{job}',         [\App\Http\Controllers\CareersController::class, 'domainShow'])->name('careers.domain.show');
+    Route::get('/{job}', [CareersController::class, 'domainShow'])->name('careers.domain.show');
 });
 
 // ── Authentication routes ─────────────────────────────────────────────────────
-Route::get('/login',    [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login',   [AuthController::class, 'login'])->middleware('throttle:20,1');
-Route::post('/logout',  [AuthController::class, 'logout'])->name('logout');
+Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
-Route::post('/register',[AuthController::class, 'register'])->middleware('throttle:10,1');
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 
 // ── Password reset (guest) ────────────────────────────────────────────────────
 Route::middleware('throttle:10,1')->group(function () {
-    Route::get ('/forgot-password',  [\App\Http\Controllers\Auth\PasswordResetController::class, 'showForgot'])->name('password.request');
-    Route::post('/forgot-password',  [\App\Http\Controllers\Auth\PasswordResetController::class, 'sendLink'])->name('password.email');
-    Route::get ('/reset-password/{token}', [\App\Http\Controllers\Auth\PasswordResetController::class, 'showReset'])->name('password.reset');
-    Route::post('/reset-password',   [\App\Http\Controllers\Auth\PasswordResetController::class, 'reset'])->name('password.update');
+    Route::get('/forgot-password', [PasswordResetController::class, 'showForgot'])->name('password.request');
+    Route::post('/forgot-password', [PasswordResetController::class, 'sendLink'])->name('password.email');
+    Route::get('/reset-password/{token}', [PasswordResetController::class, 'showReset'])->name('password.reset');
+    Route::post('/reset-password', [PasswordResetController::class, 'reset'])->name('password.update');
 });
 
 // ── Email verification (authenticated) ────────────────────────────────────────
 Route::middleware('auth')->group(function () {
-    Route::get ('/email/verify', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'notice'])->name('verification.notice');
-    Route::get ('/email/verify/{id}/{hash}', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'verify'])
+    Route::get('/email/verify', [EmailVerificationController::class, 'notice'])->name('verification.notice');
+    Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
         ->middleware('signed')->name('verification.verify');
-    Route::post('/email/verification-notification', [\App\Http\Controllers\Auth\EmailVerificationController::class, 'resend'])
+    Route::post('/email/verification-notification', [EmailVerificationController::class, 'resend'])
         ->middleware('throttle:6,1')->name('verification.send');
 });
 
 // ── Billing / subscriptions (authenticated; reachable even when trial expired) ─
 Route::middleware('auth')->group(function () {
-    Route::get('/billing',                  [\App\Http\Controllers\BillingController::class, 'pricing'])->name('billing.pricing');
-    Route::get('/billing/checkout/{plan:slug}', [\App\Http\Controllers\BillingController::class, 'checkout'])->name('billing.checkout');
-    Route::get('/billing/success',          [\App\Http\Controllers\BillingController::class, 'success'])->name('billing.success');
-    Route::get('/billing/cancel',           [\App\Http\Controllers\BillingController::class, 'cancel'])->name('billing.cancel');
-    Route::get('/billing/portal',           [\App\Http\Controllers\BillingController::class, 'portal'])->name('billing.portal');
+    Route::get('/billing', [BillingController::class, 'pricing'])->name('billing.pricing');
+    Route::get('/billing/checkout/{plan:slug}', [BillingController::class, 'checkout'])->name('billing.checkout');
+    Route::get('/billing/success', [BillingController::class, 'success'])->name('billing.success');
+    Route::get('/billing/cancel', [BillingController::class, 'cancel'])->name('billing.cancel');
+    Route::get('/billing/portal', [BillingController::class, 'portal'])->name('billing.portal');
 
     // Reachable by an impersonated (non-admin) user to return to the operator.
-    Route::get('/admin/stop-impersonating', [\App\Http\Controllers\AdminController::class, 'stopImpersonate'])->name('admin.stop-impersonate');
+    Route::get('/admin/stop-impersonating', [AdminController::class, 'stopImpersonate'])->name('admin.stop-impersonate');
 
     // Account & data (GDPR: export + self-service deletion). Available even
     // before onboarding completes so users always retain control of their data.
-    Route::get ('/account',         [\App\Http\Controllers\AccountController::class, 'show'])->name('account');
-    Route::get ('/account/export',  [\App\Http\Controllers\AccountController::class, 'export'])->name('account.export')->middleware('throttle:6,1');
-    Route::get ('/account/delete',  [\App\Http\Controllers\AccountController::class, 'confirmDelete'])->name('account.delete');
-    Route::post('/account/delete',  [\App\Http\Controllers\AccountController::class, 'destroy'])->name('account.destroy');
+    Route::get('/account', [AccountController::class, 'show'])->name('account');
+    Route::get('/account/export', [AccountController::class, 'export'])->name('account.export')->middleware('throttle:6,1');
+    Route::get('/account/delete', [AccountController::class, 'confirmDelete'])->name('account.delete');
+    Route::post('/account/delete', [AccountController::class, 'destroy'])->name('account.destroy');
 });
 
 // ── Operator admin console (superadmin only) ──────────────────────────────────
 Route::prefix('admin')->name('admin.')
-    ->middleware(['auth', \App\Http\Middleware\IsSuperAdmin::class])
+    ->middleware(['auth', IsSuperAdmin::class])
     ->group(function () {
         // Portfolio cockpit — the cross-client morning view. Superadmin only:
         // it deliberately reads across tenants.
-        Route::get('/portfolio',                     [\App\Http\Controllers\PortfolioController::class, 'index'])->name('portfolio');
-        Route::get('/portfolio/overview',            [\App\Http\Controllers\PortfolioController::class, 'apiOverview'])->name('portfolio.overview');
+        Route::get('/portfolio', [PortfolioController::class, 'index'])->name('portfolio');
+        Route::get('/portfolio/overview', [PortfolioController::class, 'apiOverview'])->name('portfolio.overview');
 
-        Route::get('/',                              [\App\Http\Controllers\AdminController::class, 'index'])->name('tenants');
-        Route::post('/tenants',                      [\App\Http\Controllers\AdminController::class, 'createTenant'])->name('tenant.create');
-        Route::get('/tenants/{business}',            [\App\Http\Controllers\AdminController::class, 'show'])->name('tenant');
-        Route::post('/tenants/{business}/suspend',   [\App\Http\Controllers\AdminController::class, 'suspend'])->name('suspend');
-        Route::post('/tenants/{business}/restore',   [\App\Http\Controllers\AdminController::class, 'restore'])->name('restore');
-        Route::post('/tenants/{business}/users',     [\App\Http\Controllers\AdminController::class, 'addUser'])->name('user.create');
-        Route::post('/tenants/{business}/grant-plan', [\App\Http\Controllers\AdminController::class, 'grantPlan'])->name('grant-plan');
-        Route::post('/tenants/{business}/extend-trial', [\App\Http\Controllers\AdminController::class, 'extendTrial'])->name('extend-trial');
-        Route::post('/tenants/{business}/brand-voice', [\App\Http\Controllers\AdminController::class, 'setBrandVoice'])->name('brand-voice');
-        Route::post('/tenants/{business}/compliance-domain', [\App\Http\Controllers\AdminController::class, 'setComplianceDomain'])->name('compliance-domain');
-        Route::post('/tenants/{business}/autonomy',    [\App\Http\Controllers\AdminController::class, 'setAutonomy'])->name('autonomy');
-        Route::post('/tenants/{business}/autonomy/promote', [\App\Http\Controllers\AdminController::class, 'promoteAutonomy'])->name('autonomy.promote');
-        Route::post('/tenants/{business}/careers-domain', [\App\Http\Controllers\AdminController::class, 'setCareersDomain'])->name('careers-domain');
-        Route::post('/tenants/{business}/understand', [\App\Http\Controllers\AdminController::class, 'rescanWebsite'])->name('understand');
-        Route::post('/tenants/{business}/impersonate', [\App\Http\Controllers\AdminController::class, 'impersonate'])->name('impersonate');
-        Route::post('/tenants/{business}/purge',       [\App\Http\Controllers\AdminController::class, 'purgeTenant'])->name('purge');
+        Route::get('/', [AdminController::class, 'index'])->name('tenants');
+        Route::post('/tenants', [AdminController::class, 'createTenant'])->name('tenant.create');
+        Route::get('/tenants/{business}', [AdminController::class, 'show'])->name('tenant');
+        Route::post('/tenants/{business}/suspend', [AdminController::class, 'suspend'])->name('suspend');
+        Route::post('/tenants/{business}/restore', [AdminController::class, 'restore'])->name('restore');
+        Route::post('/tenants/{business}/users', [AdminController::class, 'addUser'])->name('user.create');
+        Route::post('/tenants/{business}/grant-plan', [AdminController::class, 'grantPlan'])->name('grant-plan');
+        Route::post('/tenants/{business}/extend-trial', [AdminController::class, 'extendTrial'])->name('extend-trial');
+        Route::post('/tenants/{business}/brand-voice', [AdminController::class, 'setBrandVoice'])->name('brand-voice');
+        Route::post('/tenants/{business}/compliance-domain', [AdminController::class, 'setComplianceDomain'])->name('compliance-domain');
+        Route::post('/tenants/{business}/autonomy', [AdminController::class, 'setAutonomy'])->name('autonomy');
+        Route::post('/tenants/{business}/autonomy/promote', [AdminController::class, 'promoteAutonomy'])->name('autonomy.promote');
+        Route::post('/tenants/{business}/careers-domain', [AdminController::class, 'setCareersDomain'])->name('careers-domain');
+        Route::post('/tenants/{business}/understand', [AdminController::class, 'rescanWebsite'])->name('understand');
+        Route::post('/tenants/{business}/impersonate', [AdminController::class, 'impersonate'])->name('impersonate');
+        Route::post('/tenants/{business}/purge', [AdminController::class, 'purgeTenant'])->name('purge');
     });
 
 // ── Onboarding wizard (authed, but NOT behind EnsureOnboarded) ────────────────
 Route::middleware('auth')->group(function () {
-    Route::get ('/onboarding',          [\App\Http\Controllers\OnboardingController::class, 'show'])->name('onboarding');
-    Route::get ('/onboarding/state',    [\App\Http\Controllers\OnboardingController::class, 'state']);
-    Route::post('/onboarding/complete', [\App\Http\Controllers\OnboardingController::class, 'complete']);
+    Route::get('/onboarding', [OnboardingController::class, 'show'])->name('onboarding');
+    Route::get('/onboarding/state', [OnboardingController::class, 'state']);
+    Route::post('/onboarding/complete', [OnboardingController::class, 'complete']);
+    // Setup surfaces must remain reachable while onboarding is incomplete;
+    // the wizard links here to satisfy its own prerequisites.
+    Route::get('/dashboard/settings', [SettingsController::class, 'index']);
+    Route::get('/dashboard/social', [DashboardController::class, 'social']);
 });
 
 // ── Social OAuth — canonical short URLs (matches what the dashboard tells users
 // to paste into the platform dev portals). Auth required, NOT EnsureOnboarded.
 Route::middleware('auth')->group(function () {
-    Route::get('/oauth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
-    Route::get('/oauth/instagram/callback',  [DashboardController::class, 'socialInstagramCallback']);
-    Route::get('/oauth/twitter/redirect',    [DashboardController::class, 'socialTwitterRedirect']);
-    Route::get('/oauth/twitter/callback',    [DashboardController::class, 'socialTwitterCallback']);
-    Route::get('/oauth/linkedin/redirect',   [DashboardController::class, 'socialLinkedInRedirect']);
-    Route::get('/oauth/linkedin/callback',   [DashboardController::class, 'socialLinkedInCallback']);
-    Route::get('/oauth/facebook/redirect',   [DashboardController::class, 'socialFacebookRedirect']);
-    Route::get('/oauth/facebook/callback',   [DashboardController::class, 'socialFacebookCallback']);
-    Route::get('/oauth/tiktok/redirect',     [DashboardController::class, 'socialTikTokRedirect']);
-    Route::get('/oauth/tiktok/callback',     [DashboardController::class, 'socialTikTokCallback']);
-    Route::get('/oauth/youtube/redirect',    [DashboardController::class, 'socialYouTubeRedirect']);
-    Route::get('/oauth/youtube/callback',    [DashboardController::class, 'socialYouTubeCallback']);
-    Route::get('/oauth/threads/redirect',    [DashboardController::class, 'socialThreadsRedirect']);
-    Route::get('/oauth/threads/callback',    [DashboardController::class, 'socialThreadsCallback']);
+    Route::get('/oauth/instagram/redirect', [DashboardController::class, 'socialInstagramRedirect']);
+    Route::get('/oauth/instagram/callback', [DashboardController::class, 'socialInstagramCallback']);
+    Route::get('/oauth/twitter/redirect', [DashboardController::class, 'socialTwitterRedirect']);
+    Route::get('/oauth/twitter/callback', [DashboardController::class, 'socialTwitterCallback']);
+    Route::get('/oauth/linkedin/redirect', [DashboardController::class, 'socialLinkedInRedirect']);
+    Route::get('/oauth/linkedin/callback', [DashboardController::class, 'socialLinkedInCallback']);
+    Route::get('/oauth/facebook/redirect', [DashboardController::class, 'socialFacebookRedirect']);
+    Route::get('/oauth/facebook/callback', [DashboardController::class, 'socialFacebookCallback']);
+    Route::get('/oauth/tiktok/redirect', [DashboardController::class, 'socialTikTokRedirect']);
+    Route::get('/oauth/tiktok/callback', [DashboardController::class, 'socialTikTokCallback']);
+    Route::get('/oauth/youtube/redirect', [DashboardController::class, 'socialYouTubeRedirect']);
+    Route::get('/oauth/youtube/callback', [DashboardController::class, 'socialYouTubeCallback']);
+    Route::get('/oauth/threads/redirect', [DashboardController::class, 'socialThreadsRedirect']);
+    Route::get('/oauth/threads/callback', [DashboardController::class, 'socialThreadsCallback']);
 });
 
 Route::get('/health', function () {
-    $checks  = [];
+    $checks = [];
     $healthy = true;
 
     // ── Database ──────────────────────────────────────────────────────────
     try {
         DB::connection()->getPdo();
-        $pendingJobs      = DB::table('jobs')->count();
-        $failedJobs       = DB::table('failed_jobs')->count();
-        $oldestPending    = DB::table('jobs')->orderBy('created_at')->value('created_at');
-        $oldestAt         = $oldestPending ? Carbon::createFromTimestamp((int) $oldestPending) : null;
-        $queueLagSeconds  = $oldestAt ? now()->diffInSeconds($oldestAt) : 0;
+        $pendingJobs = DB::table('jobs')->count();
+        $failedJobs = DB::table('failed_jobs')->count();
+        $oldestPending = DB::table('jobs')->orderBy('created_at')->value('created_at');
+        $oldestAt = $oldestPending ? Carbon::createFromTimestamp((int) $oldestPending) : null;
+        $queueLagSeconds = $oldestAt ? now()->diffInSeconds($oldestAt) : 0;
 
-        $lastActivity = \App\Models\AgentTask::whereIn('status', ['completed', 'failed'])
+        $lastActivity = AgentTask::whereIn('status', ['completed', 'failed'])
             ->latest('updated_at')->value('updated_at');
 
         $checks['database'] = [
-            'ok'                 => true,
-            'pending_jobs'       => $pendingJobs,
-            'failed_jobs'        => $failedJobs,
-            'queue_lag_seconds'  => $queueLagSeconds,
-            'worker_healthy'     => $queueLagSeconds < 300,
+            'ok' => true,
+            'pending_jobs' => $pendingJobs,
+            'failed_jobs' => $failedJobs,
+            'queue_lag_seconds' => $queueLagSeconds,
+            'worker_healthy' => $queueLagSeconds < 300,
             'last_task_activity' => optional($lastActivity)?->toIso8601String(),
         ];
 
@@ -165,7 +190,7 @@ Route::get('/health', function () {
                 $healthy = false;
             }
         }
-    } catch (\Throwable $e) {
+    } catch (Throwable $e) {
         $checks['database'] = ['ok' => false, 'error' => $e->getMessage()];
         $healthy = false;
     }
@@ -175,18 +200,18 @@ Route::get('/health', function () {
         $pong = Redis::ping();
         $pongStr = is_object($pong) ? (string) $pong : (string) $pong;
         $checks['redis'] = ['ok' => str_contains(strtoupper($pongStr), 'PONG')];
-    } catch (\Throwable $e) {
+    } catch (Throwable $e) {
         $checks['redis'] = ['ok' => false, 'error' => $e->getMessage()];
         $healthy = false;
     }
 
     // ── Storage (local write test) ────────────────────────────────────────
     try {
-        $testPath = 'health-check-' . time() . '.tmp';
+        $testPath = 'health-check-'.time().'.tmp';
         Storage::put($testPath, 'ok');
         Storage::delete($testPath);
         $checks['storage'] = ['ok' => true, 'disk' => config('filesystems.default')];
-    } catch (\Throwable $e) {
+    } catch (Throwable $e) {
         $checks['storage'] = ['ok' => false, 'error' => $e->getMessage()];
         $healthy = false;
     }
@@ -196,7 +221,7 @@ Route::get('/health', function () {
         Cache::put('health-check', 'ok', 5);
         $val = Cache::get('health-check');
         $checks['cache'] = ['ok' => $val === 'ok', 'driver' => config('cache.default')];
-    } catch (\Throwable $e) {
+    } catch (Throwable $e) {
         $checks['cache'] = ['ok' => false, 'error' => $e->getMessage()];
         $healthy = false;
     }
@@ -206,186 +231,184 @@ Route::get('/health', function () {
     }
 
     return response()->json([
-        'status'    => $healthy ? 'healthy' : 'degraded',
+        'status' => $healthy ? 'healthy' : 'degraded',
         'timestamp' => now()->toIso8601String(),
-        'ok'        => $healthy,
-        'checks'    => $checks,
+        'ok' => $healthy,
+        'checks' => $checks,
     ], $healthy ? 200 : 503);
 });
 
-Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiveBusiness::class, \App\Http\Middleware\EnsureEmailVerified::class, \App\Http\Middleware\EnsureOnboarded::class])->group(function () {
-    Route::get('/',           [DashboardController::class, 'overview']);
-    Route::get('/workflows',  [DashboardController::class, 'workflows']);
-    Route::get('/jobs',       [DashboardController::class, 'jobs']);
-    Route::get('/campaigns',          [DashboardController::class, 'campaigns']);
-    Route::get('/campaigns/{id}',     [DashboardController::class, 'campaignDetail']);
+Route::prefix('dashboard')->middleware(['auth', EnsureActiveBusiness::class, EnsureEmailVerified::class, EnsureOnboarded::class])->group(function () {
+    Route::get('/', [DashboardController::class, 'overview']);
+    Route::get('/workflows', [DashboardController::class, 'workflows']);
+    Route::get('/jobs', [DashboardController::class, 'jobs']);
+    Route::get('/campaigns', [DashboardController::class, 'campaigns']);
+    Route::get('/campaigns/{id}', [DashboardController::class, 'campaignDetail']);
     Route::get('/candidates', [DashboardController::class, 'candidates']);
-    Route::get('/hiring',     [\App\Http\Controllers\HiringController::class, 'index'])->name('dashboard.hiring');
-    Route::get('/content',    [DashboardController::class, 'content']);
-    Route::get('/system',     [DashboardController::class, 'system']);
-    Route::get('/audit',      [DashboardController::class, 'audit'])->name('dashboard.audit');
-    Route::get('/operations', [\App\Http\Controllers\OperationsController::class, 'index'])->name('dashboard.operations');
-    Route::get('/approvals',  [\App\Http\Controllers\ApprovalController::class, 'index'])->name('dashboard.approvals');
-    Route::get('/reviews',    [\App\Http\Controllers\ReviewController::class, 'index'])->name('dashboard.reviews');
-    Route::get('/outcomes',   [\App\Http\Controllers\OutcomeController::class, 'index'])->name('dashboard.outcomes');
-    Route::get('/settings',   [SettingsController::class,  'index']);
-    Route::get('/billing',    [\App\Http\Controllers\BillingController::class, 'settings'])->name('dashboard.billing');
-    Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
-    Route::get('/knowledge',      [DashboardController::class, 'knowledge']);
-    Route::get('/social',         [DashboardController::class, 'social']);
-    Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
-    Route::view('/agent-os',      'agent-os')->name('dashboard.agent-os');
-    Route::view('/catchment',     'catchment')->name('dashboard.catchment');
+    Route::get('/hiring', [HiringController::class, 'index'])->name('dashboard.hiring');
+    Route::get('/content', [DashboardController::class, 'content']);
+    Route::get('/system', [DashboardController::class, 'system']);
+    Route::get('/audit', [DashboardController::class, 'audit'])->name('dashboard.audit');
+    Route::get('/operations', [OperationsController::class, 'index'])->name('dashboard.operations');
+    Route::get('/approvals', [ApprovalController::class, 'index'])->name('dashboard.approvals');
+    Route::get('/reviews', [ReviewController::class, 'index'])->name('dashboard.reviews');
+    Route::get('/outcomes', [OutcomeController::class, 'index'])->name('dashboard.outcomes');
+    Route::get('/billing', [BillingController::class, 'settings'])->name('dashboard.billing');
+    Route::get('/pipeline', [DashboardController::class, 'pipeline']);
+    Route::get('/knowledge', [DashboardController::class, 'knowledge']);
+    Route::get('/intelligence', [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
+    Route::view('/agent-os', 'agent-os')->name('dashboard.agent-os');
+    Route::view('/catchment', 'catchment')->name('dashboard.catchment');
 
     Route::prefix('api')->group(function () {
 
         // ── Polling / read endpoints ─────────────────────────────────────────────
         Route::middleware('throttle:300,1')->group(function () {
-            Route::get('/stats',                       [DashboardController::class, 'apiStats']);
-            Route::get('/workflows',                   [DashboardController::class, 'apiWorkflows']);
-            Route::get('/workflows/{id}',              [DashboardController::class, 'apiWorkflowDetail']);
-            Route::get('/jobs',                        [DashboardController::class, 'apiJobs']);
-            Route::get('/campaigns',                   [DashboardController::class, 'apiCampaigns']);
+            Route::get('/stats', [DashboardController::class, 'apiStats']);
+            Route::get('/workflows', [DashboardController::class, 'apiWorkflows']);
+            Route::get('/workflows/{id}', [DashboardController::class, 'apiWorkflowDetail']);
+            Route::get('/jobs', [DashboardController::class, 'apiJobs']);
+            Route::get('/campaigns', [DashboardController::class, 'apiCampaigns']);
             Route::get('/campaigns/{id}/intelligence', [PipelineActionController::class, 'campaignIntelligence']);
-            Route::get('/campaigns/{id}/detail',       [DashboardController::class, 'apiCampaignDetail']);
-            Route::get('/candidates',                  [DashboardController::class, 'apiCandidates']);
-            Route::get('/candidates/{id}',             [DashboardController::class, 'apiCandidateDetail']);
-            Route::get('/content',                     [DashboardController::class, 'apiContent']);
-            Route::get('/content/{id}',                [DashboardController::class, 'apiContentDetail']);
-            Route::get('/system-events',               [DashboardController::class, 'apiSystemEvents']);
-            Route::get('/audit-timeline',               [DashboardController::class, 'apiAuditTimeline']);
-            Route::get('/exceptions',                  [\App\Http\Controllers\OperationsController::class, 'apiExceptions']);
-            Route::get('/approvals',                   [\App\Http\Controllers\ApprovalController::class, 'apiQueue']);
-            Route::get('/reviews',                     [\App\Http\Controllers\ReviewController::class,   'apiIndex']);
-            Route::get('/outcomes',                    [\App\Http\Controllers\OutcomeController::class,  'apiSummary']);
-            Route::get('/ai-costs',                    [DashboardController::class, 'apiAiCosts']);
-            Route::get('/keys-doctor',                 [DashboardController::class, 'apiKeysDoctor']);
-            Route::get('/settings',                    [SettingsController::class,  'show']);
-            Route::get('/integrations',                [SettingsController::class,  'integrations']);
-            Route::get('/pipeline',                    [DashboardController::class, 'apiPipeline']);
-            Route::get('/knowledge',                   [DashboardController::class, 'apiKnowledge']);
-            Route::get('/knowledge/import-status',     [DashboardController::class, 'apiKnowledgeImportStatus']);
-            Route::get('/custom-platforms',            [DashboardController::class, 'apiCustomPlatforms']);
-            Route::get('/variations/{jobId}',          [PipelineActionController::class, 'listVariations']);
-            Route::get('/mcp-servers',                 [DashboardController::class, 'apiMcpServers']);
+            Route::get('/campaigns/{id}/detail', [DashboardController::class, 'apiCampaignDetail']);
+            Route::get('/candidates', [DashboardController::class, 'apiCandidates']);
+            Route::get('/candidates/{id}', [DashboardController::class, 'apiCandidateDetail']);
+            Route::get('/content', [DashboardController::class, 'apiContent']);
+            Route::get('/content/{id}', [DashboardController::class, 'apiContentDetail']);
+            Route::get('/system-events', [DashboardController::class, 'apiSystemEvents']);
+            Route::get('/audit-timeline', [DashboardController::class, 'apiAuditTimeline']);
+            Route::get('/exceptions', [OperationsController::class, 'apiExceptions']);
+            Route::get('/approvals', [ApprovalController::class, 'apiQueue']);
+            Route::get('/reviews', [ReviewController::class,   'apiIndex']);
+            Route::get('/outcomes', [OutcomeController::class,  'apiSummary']);
+            Route::get('/ai-costs', [DashboardController::class, 'apiAiCosts']);
+            Route::get('/keys-doctor', [DashboardController::class, 'apiKeysDoctor']);
+            Route::get('/settings', [SettingsController::class,  'show']);
+            Route::get('/integrations', [SettingsController::class,  'integrations']);
+            Route::get('/pipeline', [DashboardController::class, 'apiPipeline']);
+            Route::get('/knowledge', [DashboardController::class, 'apiKnowledge']);
+            Route::get('/knowledge/import-status', [DashboardController::class, 'apiKnowledgeImportStatus']);
+            Route::get('/custom-platforms', [DashboardController::class, 'apiCustomPlatforms']);
+            Route::get('/variations/{jobId}', [PipelineActionController::class, 'listVariations']);
+            Route::get('/mcp-servers', [DashboardController::class, 'apiMcpServers']);
 
             // Social media — reads/polling
-            Route::get('/content-calendar',            [DashboardController::class, 'apiContentCalendar']);
-            Route::get('/hashtag-sets',                [DashboardController::class, 'apiHashtagSets']);
-            Route::get('/social-accounts',             [DashboardController::class, 'apiSocialAccounts']);
-            Route::get('/trend-insights',              [DashboardController::class, 'apiTrendInsights']);
-            Route::get('/social/health',               [DashboardController::class, 'apiSocialHealth']);
-            Route::get('/social-credentials',         [DashboardController::class, 'apiSocialCredentials']);
+            Route::get('/content-calendar', [DashboardController::class, 'apiContentCalendar']);
+            Route::get('/hashtag-sets', [DashboardController::class, 'apiHashtagSets']);
+            Route::get('/social-accounts', [DashboardController::class, 'apiSocialAccounts']);
+            Route::get('/trend-insights', [DashboardController::class, 'apiTrendInsights']);
+            Route::get('/social/health', [DashboardController::class, 'apiSocialHealth']);
+            Route::get('/social-credentials', [DashboardController::class, 'apiSocialCredentials']);
 
             // Agent OS — mission control reads
-            Route::get('/agent-os/overview',          [\App\Http\Controllers\AgentOsController::class, 'overview']);
-            Route::get('/agent-os/processes',         [\App\Http\Controllers\AgentOsController::class, 'processes']);
-            Route::get('/agent-os/syscalls',          [\App\Http\Controllers\AgentOsController::class, 'syscalls']);
-            Route::get('/agent-os/kernel/scheduler',  [\App\Http\Controllers\AgentOsController::class, 'kernelScheduler']);
-            Route::get('/agent-os/kernel/memory',     [\App\Http\Controllers\AgentOsController::class, 'kernelMemory']);
-            Route::get('/agent-os/kernel/storage',    [\App\Http\Controllers\AgentOsController::class, 'kernelStorage']);
-            Route::get('/agent-os/kernel/tools',      [\App\Http\Controllers\AgentOsController::class, 'kernelTools']);
-            Route::get('/agent-os/kernel/context',    [\App\Http\Controllers\AgentOsController::class, 'kernelContext']);
-            Route::get('/agent-os/kernel/policy',     [\App\Http\Controllers\AgentOsController::class, 'kernelPolicy']);
-            Route::get('/agent-os/capabilities',      [\App\Http\Controllers\AgentOsController::class, 'capabilities']);
-            Route::get('/agent-os/onboarding',        [\App\Http\Controllers\AgentOsController::class, 'onboarding']);
+            Route::get('/agent-os/overview', [AgentOsController::class, 'overview']);
+            Route::get('/agent-os/processes', [AgentOsController::class, 'processes']);
+            Route::get('/agent-os/syscalls', [AgentOsController::class, 'syscalls']);
+            Route::get('/agent-os/kernel/scheduler', [AgentOsController::class, 'kernelScheduler']);
+            Route::get('/agent-os/kernel/memory', [AgentOsController::class, 'kernelMemory']);
+            Route::get('/agent-os/kernel/storage', [AgentOsController::class, 'kernelStorage']);
+            Route::get('/agent-os/kernel/tools', [AgentOsController::class, 'kernelTools']);
+            Route::get('/agent-os/kernel/context', [AgentOsController::class, 'kernelContext']);
+            Route::get('/agent-os/kernel/policy', [AgentOsController::class, 'kernelPolicy']);
+            Route::get('/agent-os/capabilities', [AgentOsController::class, 'capabilities']);
+            Route::get('/agent-os/onboarding', [AgentOsController::class, 'onboarding']);
 
             // Patient catchment — reads
-            Route::get('/catchment',                  [\App\Http\Controllers\PatientCatchmentController::class, 'index']);
-            Route::get('/catchment/markers',          [\App\Http\Controllers\PatientCatchmentController::class, 'markers']);
-            Route::get('/catchment/stats',            [\App\Http\Controllers\PatientCatchmentController::class, 'stats']);
+            Route::get('/catchment', [PatientCatchmentController::class, 'index']);
+            Route::get('/catchment/markers', [PatientCatchmentController::class, 'markers']);
+            Route::get('/catchment/stats', [PatientCatchmentController::class, 'stats']);
         });
 
         // ── Write / action endpoints ──────────────────────────────────────────────
         Route::middleware('throttle:200,1')->group(function () {
-            Route::post('/campaigns',                           [DashboardController::class,      'apiCreateCampaign']);
-            Route::post('/campaigns/{id}/pause',               [DashboardController::class,      'apiPauseCampaign']);
-            Route::post('/campaigns/{id}/resume',              [DashboardController::class,      'apiResumeCampaign']);
-            Route::post('/campaigns/{id}/accept',              [DashboardController::class,      'apiAcceptCampaign']);
-            Route::post('/campaigns/{id}/improve',              [DashboardController::class,      'apiImproveCampaign']);
-            Route::post('/campaigns/{id}/deny',                 [DashboardController::class,      'apiDenyCampaign']);
-            Route::post('/workflows/{id}/approve',              [DashboardController::class,      'apiWorkflowApprove']);
-            Route::post('/workflows/{id}/cancel',               [DashboardController::class,      'apiWorkflowCancel']);
-            Route::post('/workflows/{id}/retry',                [DashboardController::class,      'apiWorkflowRetry']);
+            Route::post('/campaigns', [DashboardController::class,      'apiCreateCampaign']);
+            Route::post('/campaigns/{id}/pause', [DashboardController::class,      'apiPauseCampaign']);
+            Route::post('/campaigns/{id}/resume', [DashboardController::class,      'apiResumeCampaign']);
+            Route::post('/campaigns/{id}/accept', [DashboardController::class,      'apiAcceptCampaign']);
+            Route::post('/campaigns/{id}/improve', [DashboardController::class,      'apiImproveCampaign']);
+            Route::post('/campaigns/{id}/deny', [DashboardController::class,      'apiDenyCampaign']);
+            Route::post('/workflows/{id}/approve', [DashboardController::class,      'apiWorkflowApprove']);
+            Route::post('/workflows/{id}/cancel', [DashboardController::class,      'apiWorkflowCancel']);
+            Route::post('/workflows/{id}/retry', [DashboardController::class,      'apiWorkflowRetry']);
 
             // Outcome ledger — manual entry for what the platform cannot observe
             // (bookings, sales, their value, offline spend). See OutcomeController.
-            Route::post('/outcomes',                            [\App\Http\Controllers\OutcomeController::class, 'apiRecord']);
+            Route::post('/outcomes', [OutcomeController::class, 'apiRecord']);
 
             // Weekly operating reviews (see ReviewController)
-            Route::post('/reviews/generate',                    [\App\Http\Controllers\ReviewController::class, 'apiGenerate']);
-            Route::post('/reviews/{id}/annotate',               [\App\Http\Controllers\ReviewController::class, 'apiAnnotate']);
+            Route::post('/reviews/generate', [ReviewController::class, 'apiGenerate']);
+            Route::post('/reviews/{id}/annotate', [ReviewController::class, 'apiAnnotate']);
 
             // Approval centre bulk actions (see ApprovalController)
-            Route::post('/approvals/bulk-approve',              [\App\Http\Controllers\ApprovalController::class, 'apiBulkApprove']);
-            Route::post('/approvals/dismiss-expired',           [\App\Http\Controllers\ApprovalController::class, 'apiDismissExpired']);
+            Route::post('/approvals/bulk-approve', [ApprovalController::class, 'apiBulkApprove']);
+            Route::post('/approvals/dismiss-expired', [ApprovalController::class, 'apiDismissExpired']);
 
             // Exception queue actions (see OperationsController)
-            Route::post('/exceptions/breakers/reset',           [\App\Http\Controllers\OperationsController::class, 'apiResetBreaker']);
-            Route::post('/exceptions/reconcile',                [\App\Http\Controllers\OperationsController::class, 'apiReconcileNow']);
-            Route::post('/exceptions/receipts/{id}/release',    [\App\Http\Controllers\OperationsController::class, 'apiReleaseReceipt']);
-            Route::post('/exceptions/dead-letters/{id}/retry',   [\App\Http\Controllers\OperationsController::class, 'apiRetryDeadLetter']);
-            Route::post('/exceptions/dead-letters/{id}/resolve', [\App\Http\Controllers\OperationsController::class, 'apiResolveDeadLetter']);
-            Route::post('/exceptions/dead-letters/{id}/abandon', [\App\Http\Controllers\OperationsController::class, 'apiAbandonDeadLetter']);
-            Route::post('/settings',                            [SettingsController::class,       'update']);
-            Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
+            Route::post('/exceptions/breakers/reset', [OperationsController::class, 'apiResetBreaker']);
+            Route::post('/exceptions/reconcile', [OperationsController::class, 'apiReconcileNow']);
+            Route::post('/exceptions/receipts/{id}/release', [OperationsController::class, 'apiReleaseReceipt']);
+            Route::post('/exceptions/dead-letters/{id}/retry', [OperationsController::class, 'apiRetryDeadLetter']);
+            Route::post('/exceptions/dead-letters/{id}/resolve', [OperationsController::class, 'apiResolveDeadLetter']);
+            Route::post('/exceptions/dead-letters/{id}/abandon', [OperationsController::class, 'apiAbandonDeadLetter']);
+            Route::post('/settings', [SettingsController::class,       'update']);
+            Route::post('/integrations', [SettingsController::class,       'saveIntegrations']);
 
             // Per-business Telegram bot lifecycle (see TelegramController for tenant scoping).
-            Route::get   ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardStatus']);
-            Route::post  ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardSave']);
-            Route::post  ('/telegram-bot/register-webhook',    [\App\Http\Controllers\TelegramController::class, 'dashboardRegister']);
-            Route::post  ('/telegram-bot/test',                [\App\Http\Controllers\TelegramController::class, 'dashboardTest']);
-            Route::post  ('/telegram-bot/pairing-code',        [\App\Http\Controllers\TelegramController::class, 'dashboardGeneratePairingCode']);
-            Route::delete('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardDisconnect']);
-            Route::post('/platform',                            [DashboardController::class,      'savePlatform']);
-            Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);
-            Route::post('/agents/{name}/prompt',                [DashboardController::class,      'apiUpdatePrompt']);
-            Route::post('/knowledge',                           [DashboardController::class,      'apiKnowledgeCreate']);
+            Route::get('/telegram-bot', [TelegramController::class, 'dashboardStatus']);
+            Route::post('/telegram-bot', [TelegramController::class, 'dashboardSave']);
+            Route::post('/telegram-bot/register-webhook', [TelegramController::class, 'dashboardRegister']);
+            Route::post('/telegram-bot/test', [TelegramController::class, 'dashboardTest']);
+            Route::post('/telegram-bot/pairing-code', [TelegramController::class, 'dashboardGeneratePairingCode']);
+            Route::delete('/telegram-bot', [TelegramController::class, 'dashboardDisconnect']);
+            Route::post('/platform', [DashboardController::class,      'savePlatform']);
+            Route::post('/test-connection', [DashboardController::class,      'testConnection']);
+            Route::post('/agents/{name}/prompt', [DashboardController::class,      'apiUpdatePrompt']);
+            Route::post('/knowledge', [DashboardController::class,      'apiKnowledgeCreate']);
 
             // Agent OS — semantic terminal (rate-limited separately below — this is for owner-typed commands).
-            Route::post('/agent-os/terminal',                   [\App\Http\Controllers\AgentOsController::class, 'terminal'])
+            Route::post('/agent-os/terminal', [AgentOsController::class, 'terminal'])
                 ->middleware('throttle:30,1');
 
             // Patient catchment — writes
-            Route::post  ('/catchment',                         [\App\Http\Controllers\PatientCatchmentController::class, 'store']);
-            Route::patch ('/catchment/{id}',                    [\App\Http\Controllers\PatientCatchmentController::class, 'update']);
-            Route::post  ('/catchment/{id}/geocode',            [\App\Http\Controllers\PatientCatchmentController::class, 'geocode']);
-            Route::delete('/catchment/{id}',                    [\App\Http\Controllers\PatientCatchmentController::class, 'destroy']);
-            Route::delete('/knowledge/{id}',                    [DashboardController::class,      'apiKnowledgeDelete']);
-            Route::post('/custom-platforms',                    [DashboardController::class,      'apiCustomPlatformCreate']);
-            Route::delete('/custom-platforms/{id}',             [DashboardController::class,      'apiCustomPlatformDelete']);
-            Route::post('/mcp-servers',                         [DashboardController::class,      'apiMcpServerCreate']);
-            Route::delete('/mcp-servers/{id}',                  [DashboardController::class,      'apiMcpServerDelete']);
-            Route::post('/pipeline/steps/{id}/skip',            [PipelineActionController::class, 'skipStep']);
-            Route::post('/pipeline/jobs/{id}/retry',            [PipelineActionController::class, 'retryJob']);
-            Route::post('/pipeline/jobs/{id}/promote-winner',   [PipelineActionController::class, 'promoteWinner']);
-            Route::post('/pipeline/jobs/{id}/rerun-from-winner',[PipelineActionController::class, 'rerunFromWinner']);
-            Route::post('/variations/{id}/performance',         [PipelineActionController::class, 'recordPerformance']);
+            Route::post('/catchment', [PatientCatchmentController::class, 'store']);
+            Route::patch('/catchment/{id}', [PatientCatchmentController::class, 'update']);
+            Route::post('/catchment/{id}/geocode', [PatientCatchmentController::class, 'geocode']);
+            Route::delete('/catchment/{id}', [PatientCatchmentController::class, 'destroy']);
+            Route::delete('/knowledge/{id}', [DashboardController::class,      'apiKnowledgeDelete']);
+            Route::post('/custom-platforms', [DashboardController::class,      'apiCustomPlatformCreate']);
+            Route::delete('/custom-platforms/{id}', [DashboardController::class,      'apiCustomPlatformDelete']);
+            Route::post('/mcp-servers', [DashboardController::class,      'apiMcpServerCreate']);
+            Route::delete('/mcp-servers/{id}', [DashboardController::class,      'apiMcpServerDelete']);
+            Route::post('/pipeline/steps/{id}/skip', [PipelineActionController::class, 'skipStep']);
+            Route::post('/pipeline/jobs/{id}/retry', [PipelineActionController::class, 'retryJob']);
+            Route::post('/pipeline/jobs/{id}/promote-winner', [PipelineActionController::class, 'promoteWinner']);
+            Route::post('/pipeline/jobs/{id}/rerun-from-winner', [PipelineActionController::class, 'rerunFromWinner']);
+            Route::post('/variations/{id}/performance', [PipelineActionController::class, 'recordPerformance']);
 
             // Social media — writes/actions
-            Route::post('/content-calendar',                    [DashboardController::class, 'apiCreateCalendarEntry']);
-            Route::put('/content-calendar/{id}',                [DashboardController::class, 'apiUpdateCalendarEntry']);
-            Route::delete('/content-calendar/{id}',             [DashboardController::class, 'apiDeleteCalendarEntry']);
-            Route::post('/content-calendar/{id}/approve',       [DashboardController::class, 'apiApproveCalendarEntry']);
-            Route::post('/content-calendar/{id}/reject',        [DashboardController::class, 'apiRejectCalendarEntry']);
+            Route::post('/content-calendar', [DashboardController::class, 'apiCreateCalendarEntry']);
+            Route::put('/content-calendar/{id}', [DashboardController::class, 'apiUpdateCalendarEntry']);
+            Route::delete('/content-calendar/{id}', [DashboardController::class, 'apiDeleteCalendarEntry']);
+            Route::post('/content-calendar/{id}/approve', [DashboardController::class, 'apiApproveCalendarEntry']);
+            Route::post('/content-calendar/{id}/reject', [DashboardController::class, 'apiRejectCalendarEntry']);
             // Creative supply chain: one approved idea → governed platform variants,
             // each with its own policy decision and approval.
-            Route::post('/content-calendar/{id}/fan-out',       [DashboardController::class, 'apiFanOutCalendarEntry']);
-            Route::post('/hashtag-sets',                        [DashboardController::class, 'apiCreateHashtagSet']);
-            Route::delete('/hashtag-sets/{id}',                 [DashboardController::class, 'apiDeleteHashtagSet']);
-            Route::post('/social-accounts',                     [DashboardController::class, 'apiUpsertSocialAccount']);
-            Route::patch('/social-accounts/{id}',               [DashboardController::class, 'apiPatchSocialAccount']);
-            Route::delete('/social-accounts/{id}',              [DashboardController::class, 'apiDeleteSocialAccount']);
+            Route::post('/content-calendar/{id}/fan-out', [DashboardController::class, 'apiFanOutCalendarEntry']);
+            Route::post('/hashtag-sets', [DashboardController::class, 'apiCreateHashtagSet']);
+            Route::delete('/hashtag-sets/{id}', [DashboardController::class, 'apiDeleteHashtagSet']);
+            Route::post('/social-accounts', [DashboardController::class, 'apiUpsertSocialAccount']);
+            Route::patch('/social-accounts/{id}', [DashboardController::class, 'apiPatchSocialAccount']);
+            Route::delete('/social-accounts/{id}', [DashboardController::class, 'apiDeleteSocialAccount']);
 
             // Hiring: candidate resume intake + stage updates
             Route::post('/candidates/apply', [DashboardController::class, 'apiCandidateApply']);
             Route::patch('/candidates/{id}', [DashboardController::class, 'apiPatchCandidate']);
             // Hiring: job-posting management
-            Route::get  ('/job-postings',            [\App\Http\Controllers\HiringController::class, 'apiJobPostings']);
-            Route::post ('/job-postings',            [\App\Http\Controllers\HiringController::class, 'apiCreateJob']);
-            Route::patch('/job-postings/{id}',       [\App\Http\Controllers\HiringController::class, 'apiSetJobStatus']);
-            Route::post ('/job-postings/{id}/promote', [\App\Http\Controllers\HiringController::class, 'apiPromoteJob']);
-            Route::post ('/job-postings/generate-description', [\App\Http\Controllers\HiringController::class, 'apiGenerateJobDescription']);
+            Route::get('/job-postings', [HiringController::class, 'apiJobPostings']);
+            Route::post('/job-postings', [HiringController::class, 'apiCreateJob']);
+            Route::patch('/job-postings/{id}', [HiringController::class, 'apiSetJobStatus']);
+            Route::post('/job-postings/{id}/promote', [HiringController::class, 'apiPromoteJob']);
+            Route::post('/job-postings/generate-description', [HiringController::class, 'apiGenerateJobDescription']);
 
             // Social platform OAuth app credentials
             Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);
@@ -395,7 +418,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
 
             // Manual-credential platforms (no OAuth — user supplies handle+password
             // or instance+token). Live-verified before save; never dummy-green.
-            Route::post('/social/bluesky/connect',  [DashboardController::class, 'apiConnectBluesky']);
+            Route::post('/social/bluesky/connect', [DashboardController::class, 'apiConnectBluesky']);
             Route::post('/social/mastodon/connect', [DashboardController::class, 'apiConnectMastodon']);
 
             // Intelligence layer
@@ -407,7 +430,7 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/knowledge/github', [DashboardController::class, 'apiKnowledgeGitHub']);
 
             // Social media — heavy ops
-            Route::post('/content-calendar/{id}/publish',       [DashboardController::class, 'apiPublishCalendarEntry']);
+            Route::post('/content-calendar/{id}/publish', [DashboardController::class, 'apiPublishCalendarEntry']);
         });
     });
 });

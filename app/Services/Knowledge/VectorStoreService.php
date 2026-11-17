@@ -5,7 +5,6 @@ namespace App\Services\Knowledge;
 use App\Models\KnowledgeBase;
 use App\Services\AI\AIRouter;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 
 /**
  * PageIndex-style vectorless RAG service.
@@ -24,11 +23,12 @@ use Illuminate\Support\Str;
  */
 class VectorStoreService
 {
-    private int $chunkSize    = 1200;
+    private int $chunkSize = 1200;
+
     private int $chunkOverlap = 150;
 
     public function __construct(
-        private readonly AIRouter       $aiRouter,
+        private readonly AIRouter $aiRouter,
         private readonly RAGFlowService $ragflow,
     ) {}
 
@@ -51,31 +51,34 @@ class VectorStoreService
      * its actual owner. Found live via adversarial audit, 2026-08-20.
      */
     public function store(
-        string  $title,
-        string  $content,
-        array   $tags       = [],
-        string  $category   = 'general',
-        ?string $source     = null,
+        string $title,
+        string $content,
+        array $tags = [],
+        string $category = 'general',
+        ?string $source = null,
         ?string $businessId = null,
     ): string {
         // Soft growth cap
-        $totalEntries = KnowledgeBase::whereNull('parent_id')->count();
+        $ownership = fn ($query) => $businessId === null
+            ? $query->whereNull('business_id')
+            : $query->where('business_id', $businessId);
+        $totalEntries = $ownership(KnowledgeBase::withoutGlobalScopes()->whereNull('parent_id'))->count();
         if ($totalEntries >= 50000) {
             Log::warning('VectorStoreService: knowledge base soft cap reached — pruning 1000 entries');
-            $toPrune = KnowledgeBase::whereNull('parent_id')
+            $toPrune = $ownership(KnowledgeBase::withoutGlobalScopes()->whereNull('parent_id'))
                 ->where('access_count', 0)->orderBy('created_at')->limit(1000)->pluck('id');
             if ($toPrune->isEmpty()) {
-                $toPrune = KnowledgeBase::whereNull('parent_id')
+                $toPrune = $ownership(KnowledgeBase::withoutGlobalScopes()->whereNull('parent_id'))
                     ->orderBy('created_at')->limit(1000)->pluck('id');
             }
-            KnowledgeBase::whereIn('id', $toPrune)->delete();
+            $ownership(KnowledgeBase::withoutGlobalScopes()->whereIn('id', $toPrune))->delete();
         }
 
         // Deduplication — scoped to this tenant's own rows plus shared
         // (business_id IS NULL) platform-wide ones, mirroring
         // TenantOrSharedScope's own visibility rule. Never matches another
         // live tenant's private row, however the content hashes.
-        $normalised  = strtolower(preg_replace('/\s+/', ' ', trim($content)));
+        $normalised = strtolower(preg_replace('/\s+/', ' ', trim($content)));
         $contentHash = md5(mb_substr($normalised, 0, 1000, 'UTF-8'));
 
         $existing = KnowledgeBase::withoutGlobalScopes()
@@ -95,8 +98,8 @@ class VectorStoreService
         $indexTree = $this->buildPageIndex($title, $content);
 
         // Chunk content — assign node IDs from the tree
-        $chunks    = $this->chunkText($content);
-        $parentId  = null;
+        $chunks = $this->chunkText($content);
+        $parentId = null;
         $treeNodes = $indexTree['nodes'] ?? [];
 
         foreach ($chunks as $i => $chunk) {
@@ -112,23 +115,23 @@ class VectorStoreService
             // matched a real row. Read the genuine generated id back off the
             // saved model instead of guessing it up front.
             $row = KnowledgeBase::create([
-                'title'        => $title,
-                'content'      => $chunk,
-                'category'     => $category,
-                'tags'         => $tags,
-                'source'       => $source,
-                'embedding'    => null,   // no longer generated
-                'chunk_index'  => $i,
-                'parent_id'    => $i > 0 ? $parentId : null,
+                'title' => $title,
+                'content' => $chunk,
+                'category' => $category,
+                'tags' => $tags,
+                'source' => $source,
+                'embedding' => null,   // no longer generated
+                'chunk_index' => $i,
+                'parent_id' => $i > 0 ? $parentId : null,
                 'content_hash' => $i === 0 ? $contentHash : null,
-                'index_tree'   => $i === 0 ? $indexTree : null,
-                'node_id'      => $nodeId,
+                'index_tree' => $i === 0 ? $indexTree : null,
+                'node_id' => $nodeId,
                 // Explicit, not left to the creating() auto-stamp — that
                 // only fires from auth(), which queue-worker callers never
                 // have. Passing null here is honoured as "deliberately
                 // shared" (KnowledgeBase's own documented contract), not
                 // "forgot to scope it".
-                'business_id'  => $businessId,
+                'business_id' => $businessId,
             ]);
 
             if ($i === 0) {
@@ -139,12 +142,12 @@ class VectorStoreService
         // Dual-write: also upload to RAGFlow when enabled
         if ($this->ragflow->isEnabled()) {
             try {
-                $datasetId = $this->getOrCreateRagflowDataset($category);
-                $docId     = $this->ragflow->uploadDocument($datasetId, $content, $title);
+                $datasetId = $this->getOrCreateRagflowDataset($category, $businessId);
+                $docId = $this->ragflow->uploadDocument($datasetId, $content, $title);
 
                 KnowledgeBase::where('id', $parentId)->update([
                     'ragflow_dataset_id' => $datasetId,
-                    'ragflow_doc_id'     => $docId,
+                    'ragflow_doc_id' => $docId,
                 ]);
             } catch (\Throwable $e) {
                 Log::warning('VectorStoreService: RAGFlow dual-write failed (non-fatal)', [
@@ -155,9 +158,9 @@ class VectorStoreService
         }
 
         Log::debug('Knowledge stored (PageIndex)', [
-            'title'   => $title,
-            'chunks'  => count($chunks),
-            'nodes'   => count($treeNodes),
+            'title' => $title,
+            'chunks' => count($chunks),
+            'nodes' => count($treeNodes),
             'ragflow' => $this->ragflow->isEnabled(),
         ]);
 
@@ -185,16 +188,16 @@ class VectorStoreService
      * don't pass it (the global scope already covers them).
      */
     public function search(
-        string  $query,
-        int     $topK       = 5,
-        ?string $category   = null,
-        array   $categories = [],
+        string $query,
+        int $topK = 5,
+        ?string $category = null,
+        array $categories = [],
         ?string $businessId = null,
     ): array {
         // RAGFlow-first: semantic search when enabled
         if ($this->ragflow->isEnabled()) {
             try {
-                $datasetIds = $this->resolveRagflowDatasetIds($category, $categories);
+                $datasetIds = $this->resolveRagflowDatasetIds($category, $categories, $businessId);
                 if (! empty($datasetIds)) {
                     $results = $this->ragflow->retrieve($query, $datasetIds, $topK);
                     if (! empty($results)) {
@@ -214,6 +217,7 @@ class VectorStoreService
             Log::warning('PageIndex search failed, falling back to text search', [
                 'error' => $e->getMessage(),
             ]);
+
             return $this->textFallbackSearch($query, $topK, $category, $categories, $businessId);
         }
     }
@@ -233,29 +237,31 @@ class VectorStoreService
     /** Cache of category → RAGFlow dataset ID, populated lazily. */
     private array $ragflowDatasetCache = [];
 
-    private function getOrCreateRagflowDataset(string $category): string
+    private function getOrCreateRagflowDataset(string $category, ?string $businessId): string
     {
-        if (isset($this->ragflowDatasetCache[$category])) {
-            return $this->ragflowDatasetCache[$category];
+        $datasetName = $this->ragflowDatasetName($category, $businessId);
+        if (isset($this->ragflowDatasetCache[$datasetName])) {
+            return $this->ragflowDatasetCache[$datasetName];
         }
 
         $chunkMethodMap = config('agents.ragflow.chunk_methods', []);
-        $chunkMethod    = $chunkMethodMap[$category] ?? 'naive';
+        $chunkMethod = $chunkMethodMap[$category] ?? 'naive';
 
         foreach ($this->ragflow->listDatasets() as $dataset) {
-            if (($dataset['name'] ?? '') === $category) {
-                $this->ragflowDatasetCache[$category] = $dataset['id'];
+            if (($dataset['name'] ?? '') === $datasetName) {
+                $this->ragflowDatasetCache[$datasetName] = $dataset['id'];
+
                 return $dataset['id'];
             }
         }
 
-        $id = $this->ragflow->createDataset($category, $chunkMethod);
-        $this->ragflowDatasetCache[$category] = $id;
+        $id = $this->ragflow->createDataset($datasetName, $chunkMethod);
+        $this->ragflowDatasetCache[$datasetName] = $id;
 
         return $id;
     }
 
-    private function resolveRagflowDatasetIds(?string $category, array $categories): array
+    private function resolveRagflowDatasetIds(?string $category, array $categories, ?string $businessId): array
     {
         $allDatasets = $this->ragflow->listDatasets();
         $names = array_filter(array_unique(array_merge(
@@ -263,14 +269,24 @@ class VectorStoreService
             $categories,
         )));
 
-        if (empty($names)) {
-            return array_column($allDatasets, 'id');
-        }
+        $names = empty($names) ? array_keys(config('agents.ragflow.chunk_methods', [])) : $names;
+        $allowedNames = collect($names)
+            ->flatMap(fn ($name) => [
+                $this->ragflowDatasetName($name, $businessId),
+                $this->ragflowDatasetName($name, null),
+            ])
+            ->unique()
+            ->all();
 
         return collect($allDatasets)
-            ->filter(fn ($d) => in_array($d['name'] ?? '', $names))
+            ->filter(fn ($d) => in_array($d['name'] ?? '', $allowedNames, true))
             ->pluck('id')
             ->all();
+    }
+
+    private function ragflowDatasetName(string $category, ?string $businessId): string
+    {
+        return ($businessId === null ? 'shared' : "tenant:{$businessId}").":{$category}";
     }
 
     // ── PageIndex core ────────────────────────────────────────────────────────
@@ -284,10 +300,11 @@ class VectorStoreService
         // For short content, build a minimal single-node index without an API call
         if (mb_strlen($content, 'UTF-8') <= $this->chunkSize) {
             $preview = mb_substr($content, 0, 200, 'UTF-8');
+
             return [
-                'title'   => $title,
+                'title' => $title,
                 'summary' => $preview,
-                'nodes'   => [
+                'nodes' => [
                     ['node_id' => '0001', 'title' => $title, 'summary' => $preview],
                 ],
             ];
@@ -311,9 +328,9 @@ Document (first 3000 chars): {$excerpt}
 PROMPT;
 
         try {
-            $raw   = $this->aiRouter->complete($prompt, 'gpt-4o-mini', 600, 0.0);
+            $raw = $this->aiRouter->complete($prompt, 'gpt-4o-mini', 600, 0.0);
             $clean = trim(preg_replace('/^```(?:json)?\s*/i', '', preg_replace('/\s*```$/i', '', trim($raw ?? ''))));
-            $tree  = json_decode($clean, true);
+            $tree = json_decode($clean, true);
 
             if (is_array($tree) && isset($tree['nodes'])) {
                 return $tree;
@@ -324,9 +341,9 @@ PROMPT;
 
         // Fallback minimal index
         return [
-            'title'   => $title,
+            'title' => $title,
             'summary' => mb_substr($content, 0, 200, 'UTF-8'),
-            'nodes'   => [['node_id' => '0001', 'title' => $title, 'summary' => mb_substr($content, 0, 200, 'UTF-8')]],
+            'nodes' => [['node_id' => '0001', 'title' => $title, 'summary' => mb_substr($content, 0, 200, 'UTF-8')]],
         ];
     }
 
@@ -334,10 +351,10 @@ PROMPT;
      * Two-step LLM-reasoning retrieval.
      */
     private function pageIndexSearch(
-        string  $query,
-        int     $topK,
+        string $query,
+        int $topK,
         ?string $category,
-        array   $categories,
+        array $categories,
         ?string $businessId = null,
     ): array {
         // ── Step 1: load compact index catalog ──────────────────────────────
@@ -363,12 +380,12 @@ PROMPT;
 
         if ($parents->isNotEmpty()) {
             $catalog = $parents->map(fn ($p) => [
-                'id'       => $p->id,
-                'title'    => $p->title,
+                'id' => $p->id,
+                'title' => $p->title,
                 'category' => $p->category,
-                'summary'  => $p->index_tree['summary'] ?? '',
+                'summary' => $p->index_tree['summary'] ?? '',
                 'sections' => collect($p->index_tree['nodes'] ?? [])
-                    ->map(fn ($n) => $n['node_id'] . ': ' . ($n['title'] ?? '') . ' — ' . ($n['summary'] ?? ''))
+                    ->map(fn ($n) => $n['node_id'].': '.($n['title'] ?? '').' — '.($n['summary'] ?? ''))
                     ->implode(' | '),
             ])->values()->toArray();
 
@@ -387,9 +404,9 @@ If nothing is relevant, return [].
 PROMPT;
 
             try {
-                $raw  = $this->aiRouter->complete($prompt, 'gpt-4o-mini', 300, 0.0);
+                $raw = $this->aiRouter->complete($prompt, 'gpt-4o-mini', 300, 0.0);
                 $clean = trim(preg_replace('/^```(?:json)?\s*/i', '', preg_replace('/\s*```$/i', '', trim($raw ?? ''))));
-                $ids  = json_decode($clean, true);
+                $ids = json_decode($clean, true);
                 if (is_array($ids)) {
                     $relevantIds = array_filter($ids, 'is_string');
                 }
@@ -404,25 +421,27 @@ PROMPT;
         if (! empty($relevantIds)) {
             $chunks = KnowledgeBase::where(function ($q) use ($relevantIds) {
                 $q->whereIn('id', $relevantIds)
-                  ->orWhereIn('parent_id', $relevantIds);
+                    ->orWhereIn('parent_id', $relevantIds);
             })->orderBy('chunk_index')->limit($topK * 3)->get([
                 'id', 'title', 'content', 'category', 'chunk_index', 'parent_id', 'node_id',
             ]);
 
             // Group by parent, take first chunk as representative, respect topK
-            $seen   = [];
-            $count  = 0;
+            $seen = [];
+            $count = 0;
             foreach ($chunks as $chunk) {
                 $key = $chunk->parent_id ?? $chunk->id;
-                if (isset($seen[$key]) || $count >= $topK) continue;
+                if (isset($seen[$key]) || $count >= $topK) {
+                    continue;
+                }
                 $seen[$key] = true;
                 $count++;
 
                 $results[] = [
-                    'id'         => $chunk->id,
-                    'title'      => $chunk->title,
-                    'content'    => $chunk->content,
-                    'category'   => $chunk->category,
+                    'id' => $chunk->id,
+                    'title' => $chunk->title,
+                    'content' => $chunk->content,
+                    'category' => $chunk->category,
                     'similarity' => null, // PageIndex doesn't use similarity scores
                 ];
 
@@ -450,10 +469,10 @@ PROMPT;
      * final fallback when LLM reasoning fails.
      */
     private function textFallbackSearch(
-        string  $query,
-        int     $topK,
+        string $query,
+        int $topK,
         ?string $category,
-        array   $categories,
+        array $categories,
         ?string $businessId = null,
     ): array {
         $q = KnowledgeBase::query()
@@ -465,17 +484,17 @@ PROMPT;
             ->where(function ($q) use ($query) {
                 $safe = addcslashes($query, '%_\\');
                 $q->where('title', 'ilike', "%{$safe}%")
-                  ->orWhere('content', 'ilike', "%{$safe}%");
+                    ->orWhere('content', 'ilike', "%{$safe}%");
             })
             ->orderByRaw('access_count DESC')
             ->limit($topK)
             ->get(['id', 'title', 'content', 'category']);
 
         return $q->map(fn ($r) => [
-            'id'         => $r->id,
-            'title'      => $r->title,
-            'content'    => $r->content,
-            'category'   => $r->category,
+            'id' => $r->id,
+            'title' => $r->title,
+            'content' => $r->content,
+            'category' => $r->category,
             'similarity' => null,
         ])->toArray();
     }
@@ -488,8 +507,8 @@ PROMPT;
             return [$text];
         }
 
-        $chunks  = [];
-        $words   = explode(' ', $text);
+        $chunks = [];
+        $words = explode(' ', $text);
         $current = '';
 
         foreach ($words as $word) {
@@ -498,9 +517,9 @@ PROMPT;
                     $chunks[] = trim($current);
                 }
                 $overlapWords = array_slice(explode(' ', $current), -15);
-                $current      = implode(' ', $overlapWords) . ' ' . $word;
+                $current = implode(' ', $overlapWords).' '.$word;
             } else {
-                $current .= ($current ? ' ' : '') . $word;
+                $current .= ($current ? ' ' : '').$word;
             }
         }
 

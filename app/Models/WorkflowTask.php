@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Jobs\RunAgentJob;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,6 +10,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class WorkflowTask extends Model
 {
     use HasUuids;
+
+    protected $attributes = [
+        'attempt_number' => 0,
+        'workflow_attempt' => 1,
+    ];
 
     protected $fillable = [
         'business_id',
@@ -25,6 +31,7 @@ class WorkflowTask extends Model
         'error_message',
         'retry_count',
         'attempt_number',
+        'workflow_attempt',
         'max_retries',
         'timeout_seconds',
         'depends_on_task_id',
@@ -33,10 +40,10 @@ class WorkflowTask extends Model
     ];
 
     protected $casts = [
-        'input'        => 'array',
-        'output'       => 'array',
-        'metadata'     => 'array',
-        'started_at'   => 'datetime',
+        'input' => 'array',
+        'output' => 'array',
+        'metadata' => 'array',
+        'started_at' => 'datetime',
         'completed_at' => 'datetime',
     ];
 
@@ -75,7 +82,7 @@ class WorkflowTask extends Model
         $configured = (int) ($this->timeout_seconds ?: 300);
 
         if ($this->type === 'agent_run') {
-            return max($configured, \App\Jobs\RunAgentJob::MAX_RUNTIME_SECONDS + self::REAP_MARGIN_SECONDS);
+            return max($configured, RunAgentJob::MAX_RUNTIME_SECONDS + self::REAP_MARGIN_SECONDS);
         }
 
         return $configured;

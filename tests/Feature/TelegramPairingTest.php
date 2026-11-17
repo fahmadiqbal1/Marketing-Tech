@@ -3,10 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\User;
 use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -26,6 +26,7 @@ class TelegramPairingTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private int $chatId = 777888999;
 
     protected function setUp(): void
@@ -50,11 +51,11 @@ class TelegramPairingTest extends TestCase
     {
         return [
             'update_id' => random_int(1, PHP_INT_MAX),
-            'message'   => [
+            'message' => [
                 'message_id' => random_int(1, PHP_INT_MAX),
-                'chat'       => ['id' => $this->chatId],
-                'from'       => ['id' => $this->chatId],
-                'text'       => $text,
+                'chat' => ['id' => $this->chatId],
+                'from' => ['id' => $this->chatId],
+                'text' => $text,
             ],
         ];
     }
@@ -63,9 +64,10 @@ class TelegramPairingTest extends TestCase
     {
         $pairing = TelegramBotService::generatePairingCode($this->business);
 
-        $this->tenantBot()->handleUpdate($this->textUpdate('/pair ' . $pairing['code']));
+        $this->tenantBot()->handleUpdate($this->textUpdate('/pair '.$pairing['code']));
 
         $this->assertContains($this->chatId, $this->business->fresh()->settings['telegram_allowed_chat_ids'] ?? []);
+        $this->assertContains($this->chatId, $this->business->fresh()->settings['telegram_allowed_user_ids'] ?? []);
         $this->assertArrayNotHasKey('telegram_pairing_code', $this->business->fresh()->settings ?? []);
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/sendMessage')
@@ -89,7 +91,7 @@ class TelegramPairingTest extends TestCase
         $settings['telegram_pairing_code_expires_at'] = now()->subMinute()->toIso8601String();
         $this->business->update(['settings' => $settings]);
 
-        $this->tenantBot()->handleUpdate($this->textUpdate('/pair ' . $pairing['code']));
+        $this->tenantBot()->handleUpdate($this->textUpdate('/pair '.$pairing['code']));
 
         $this->assertEmpty($this->business->fresh()->settings['telegram_allowed_chat_ids'] ?? []);
     }
@@ -105,12 +107,12 @@ class TelegramPairingTest extends TestCase
     {
         $pairing = TelegramBotService::generatePairingCode($this->business);
 
-        $this->tenantBot()->handleUpdate($this->textUpdate('/pair ' . $pairing['code']));
+        $this->tenantBot()->handleUpdate($this->textUpdate('/pair '.$pairing['code']));
         $this->assertContains($this->chatId, $this->business->fresh()->settings['telegram_allowed_chat_ids'] ?? []);
 
         // A second, different chat trying the SAME (now-consumed) code must fail.
         $otherChatId = $this->chatId + 1;
-        $update = $this->textUpdate('/pair ' . $pairing['code']);
+        $update = $this->textUpdate('/pair '.$pairing['code']);
         $update['message']['chat']['id'] = $otherChatId;
         $update['message']['from']['id'] = $otherChatId;
 
@@ -124,11 +126,11 @@ class TelegramPairingTest extends TestCase
         $pairing = TelegramBotService::generatePairingCode($this->business);
 
         for ($i = 0; $i < 5; $i++) {
-            $this->tenantBot()->handleUpdate($this->textUpdate('/pair WRONG' . $i));
+            $this->tenantBot()->handleUpdate($this->textUpdate('/pair WRONG'.$i));
         }
 
         // Even the CORRECT code is now refused until a fresh one is generated.
-        $this->tenantBot()->handleUpdate($this->textUpdate('/pair ' . $pairing['code']));
+        $this->tenantBot()->handleUpdate($this->textUpdate('/pair '.$pairing['code']));
 
         $this->assertEmpty($this->business->fresh()->settings['telegram_allowed_chat_ids'] ?? []);
     }
@@ -143,10 +145,30 @@ class TelegramPairingTest extends TestCase
             && str_contains($request['text'] ?? '', 'Access denied'));
     }
 
+    public function test_an_unpaired_member_cannot_operate_an_authorised_group(): void
+    {
+        $groupId = -100123456;
+        $ownerId = 777;
+        $settings = $this->business->settings ?? [];
+        $settings['telegram_allowed_chat_ids'] = [$groupId];
+        $settings['telegram_allowed_user_ids'] = [$ownerId];
+        $this->business->update(['settings' => $settings]);
+
+        $update = $this->textUpdate('/status');
+        $update['message']['chat']['id'] = $groupId;
+        $update['message']['from']['id'] = 999; // member, not the paired owner
+
+        app(TelegramBotService::class)
+            ->forBusiness($this->business->fresh(), app(ApiCredentialService::class))
+            ->handleUpdate($update);
+
+        Http::assertSent(fn ($request) => str_contains($request['text'] ?? '', 'Access denied'));
+    }
+
     public function test_dashboard_requires_a_saved_bot_token_before_generating_a_code(): void
     {
         $business = Business::factory()->create();
-        $user     = \App\Models\User::factory()->create(['business_id' => $business->id]);
+        $user = User::factory()->create(['business_id' => $business->id]);
 
         $this->actingAs($user)
             ->postJson('/dashboard/api/telegram-bot/pairing-code')
@@ -155,7 +177,7 @@ class TelegramPairingTest extends TestCase
 
     public function test_dashboard_generates_a_usable_pairing_code(): void
     {
-        $user = \App\Models\User::factory()->create(['business_id' => $this->business->id]);
+        $user = User::factory()->create(['business_id' => $this->business->id]);
 
         $body = $this->actingAs($user)
             ->postJson('/dashboard/api/telegram-bot/pairing-code')
@@ -165,7 +187,7 @@ class TelegramPairingTest extends TestCase
         $this->assertNotEmpty($body['code']);
         $this->assertNotEmpty($body['expires_at']);
 
-        $this->tenantBot()->handleUpdate($this->textUpdate('/pair ' . $body['code']));
+        $this->tenantBot()->handleUpdate($this->textUpdate('/pair '.$body['code']));
         $this->assertContains($this->chatId, $this->business->fresh()->settings['telegram_allowed_chat_ids'] ?? []);
     }
 }

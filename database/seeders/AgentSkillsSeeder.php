@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\KnowledgeBase;
+use App\Services\AgentSkillManifestValidator;
 use App\Services\Knowledge\VectorStoreService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Log;
@@ -21,22 +22,25 @@ use Illuminate\Support\Facades\Log;
  */
 class AgentSkillsSeeder extends Seeder
 {
-    public function run(VectorStoreService $vectorStore): void
+    public function run(VectorStoreService $vectorStore, AgentSkillManifestValidator $validator): void
     {
         $skillManifests = $this->buildManifests();
 
         foreach ($skillManifests as $agentName => $manifest) {
-            $title   = "Agent Skills: " . ucfirst($agentName);
+            // Fail deployment before storing a malformed or orphaned capability manifest.
+            $validator->validate($agentName, $manifest);
+            $title = 'Agent Skills: '.ucfirst($agentName);
             // Must mirror VectorStoreService: normalise FULL content first, THEN
             // truncate — the other order breaks idempotency for manifests >1000 chars.
             $normalised = strtolower(preg_replace('/\s+/', ' ', trim($manifest)));
-            $newHash    = md5(mb_substr($normalised, 0, 1000, 'UTF-8'));
+            $newHash = md5(mb_substr($normalised, 0, 1000, 'UTF-8'));
 
             $existing = KnowledgeBase::where('title', $title)->where('category', 'agent-skills')->first();
 
             if ($existing) {
                 if ($existing->content_hash === $newHash) {
                     $this->command->line("  Skipped (unchanged): {$title}");
+
                     continue;
                 }
 
@@ -49,16 +53,16 @@ class AgentSkillsSeeder extends Seeder
 
             try {
                 $vectorStore->store(
-                    title:    $title,
-                    content:  $manifest,
-                    tags:     ['agent', $agentName, 'skills', 'guidelines'],
+                    title: $title,
+                    content: $manifest,
+                    tags: ['agent', $agentName, 'skills', 'guidelines'],
                     category: 'agent-skills',
-                    source:   'AgentSkillsSeeder',
+                    source: 'AgentSkillsSeeder',
                 );
                 $this->command->info("  Seeded: {$title}");
             } catch (\Throwable $e) {
                 Log::warning("AgentSkillsSeeder: failed to seed {$title}", ['error' => $e->getMessage()]);
-                $this->command->warn("  Failed: {$title} — " . $e->getMessage());
+                $this->command->warn("  Failed: {$title} — ".$e->getMessage());
             }
         }
 

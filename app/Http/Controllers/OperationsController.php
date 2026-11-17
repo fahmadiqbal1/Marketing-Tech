@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Agents\AgentOrchestrator;
 use App\Jobs\ReconcileSocialPublishes;
 use App\Models\AgentJob;
 use App\Models\ContentCalendar;
@@ -12,6 +13,7 @@ use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\Reliability\BreakerScope;
 use App\Services\Reliability\CircuitBreaker;
+use App\Services\Social\SocialPublisher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,13 +40,13 @@ class OperationsController extends Controller
     public function apiExceptions(Request $request): JsonResponse
     {
         return response()->json([
-            'breakers'          => $this->breakers(),
-            'unverified_posts'  => $this->unverifiedPosts(),
-            'stuck_tasks'       => $this->stuckTasks(),
-            'failed_workflows'  => $this->failedWorkflows(),
-            'dead_letters'      => $this->deadLetters(),
+            'breakers' => $this->breakers(),
+            'unverified_posts' => $this->unverifiedPosts(),
+            'stuck_tasks' => $this->stuckTasks(),
+            'failed_workflows' => $this->failedWorkflows(),
+            'dead_letters' => $this->deadLetters(),
             'failed_queue_jobs' => $this->failedQueueJobs(),
-            'generated_at'      => now()->toIso8601String(),
+            'generated_at' => now()->toIso8601String(),
         ]);
     }
 
@@ -71,13 +73,13 @@ class OperationsController extends Controller
                 $parts = explode('|', $b['scope']);
 
                 return [
-                    'scope'         => $b['scope'],
-                    'tool'          => $parts[0] ?? $b['scope'],
-                    'tenant'        => ($parts[1] ?? '*') === '*' ? null : $parts[1],
-                    'target'        => ($parts[2] ?? '*') === '*' ? null : $parts[2],
-                    'state'         => $b['state'],
-                    'last_error'    => $b['last_error'],
-                    'opens'         => $b['consecutive_opens'],
+                    'scope' => $b['scope'],
+                    'tool' => $parts[0] ?? $b['scope'],
+                    'tenant' => ($parts[1] ?? '*') === '*' ? null : $parts[1],
+                    'target' => ($parts[2] ?? '*') === '*' ? null : $parts[2],
+                    'state' => $b['state'],
+                    'last_error' => $b['last_error'],
+                    'opens' => $b['consecutive_opens'],
                     'next_probe_in' => $b['next_probe_in'],
                 ];
             })
@@ -108,12 +110,12 @@ class OperationsController extends Controller
 
         return $receipts->map(fn (ExecutionReceipt $r) => [
             'receipt_id' => $r->id,
-            'title'      => $entries[$r->subject_id]->title ?? '(entry removed)',
-            'platform'   => $r->platform,
-            'status'     => $r->status,
-            'error'      => $r->error,
-            'age_min'    => (int) $r->updated_at->diffInMinutes(now()),
-            'entry_id'   => $r->subject_id,
+            'title' => $entries[$r->subject_id]->title ?? '(entry removed)',
+            'platform' => $r->platform,
+            'status' => $r->status,
+            'error' => $r->error,
+            'age_min' => (int) $r->updated_at->diffInMinutes(now()),
+            'entry_id' => $r->subject_id,
         ])->values()->all();
     }
 
@@ -129,12 +131,12 @@ class OperationsController extends Controller
             ->get()
             ->filter(fn (WorkflowTask $t) => $t->started_at->addSeconds($t->effectiveTimeoutSeconds())->isPast())
             ->map(fn (WorkflowTask $t) => [
-                'task_id'     => $t->id,
+                'task_id' => $t->id,
                 'workflow_id' => $t->workflow_id,
-                'name'        => $t->name,
-                'agent_type'  => $t->agent_type,
+                'name' => $t->name,
+                'agent_type' => $t->agent_type,
                 'running_for' => (int) $t->started_at->diffInMinutes(now()),
-                'timeout_s'   => $t->effectiveTimeoutSeconds(),
+                'timeout_s' => $t->effectiveTimeoutSeconds(),
             ])
             ->values()
             ->all();
@@ -148,13 +150,13 @@ class OperationsController extends Controller
             ->limit(25)
             ->get()
             ->map(fn (Workflow $w) => [
-                'id'          => $w->id,
-                'name'        => $w->name,
-                'type'        => $w->type,
-                'error'       => $w->error_message,
-                'retries'     => "{$w->retry_count}/{$w->max_retries}",
-                'exhausted'   => $w->retry_count >= $w->max_retries,
-                'failed_at'   => optional($w->updated_at)->toIso8601String(),
+                'id' => $w->id,
+                'name' => $w->name,
+                'type' => $w->type,
+                'error' => $w->error_message,
+                'retries' => "{$w->retry_count}/{$w->max_retries}",
+                'exhausted' => $w->retry_count >= $w->max_retries,
+                'failed_at' => optional($w->updated_at)->toIso8601String(),
             ])
             ->values()
             ->all();
@@ -180,25 +182,27 @@ class OperationsController extends Controller
             ->get()
             ->keyBy('id');
 
-        $tenant  = auth()->user()?->business_id;
+        $tenant = auth()->user()?->business_id;
         $isAdmin = (bool) auth()->user()?->isSuperAdmin();
 
         return $rows
             ->filter(function ($r) use ($jobs, $isAdmin, $tenant) {
                 $businessId = $r->business_id ?? ($jobs[$r->agent_job_id]->business_id ?? null);
+
                 return $isAdmin || $businessId === $tenant;
             })
             ->map(function ($r) use ($jobs) {
                 $context = $r->context ? json_decode($r->context, true) : [];
+
                 return [
-                    'id'           => $r->id,
+                    'id' => $r->id,
                     'agent_job_id' => $r->agent_job_id,
-                    'agent_type'   => $r->agent_type,
-                    'reason'       => $r->reason,
-                    'last_step'    => $r->last_step,
-                    'instruction'  => $context['instruction'] ?? ($jobs[$r->agent_job_id]->short_description ?? null),
-                    'status'       => $r->status,
-                    'at'           => $r->created_at,
+                    'agent_type' => $r->agent_type,
+                    'reason' => $r->reason,
+                    'last_step' => $r->last_step,
+                    'instruction' => $context['instruction'] ?? ($jobs[$r->agent_job_id]->short_description ?? null),
+                    'status' => $r->status,
+                    'at' => $r->created_at,
                 ];
             })
             ->values()
@@ -223,9 +227,9 @@ class OperationsController extends Controller
 
         $parts = explode('|', $validated['scope']);
         $scope = new BreakerScope(
-            tool:      $parts[0] ?? '',
-            tenant:    ($parts[1] ?? '*') === '*' ? null : $parts[1],
-            target:    ($parts[2] ?? '*') === '*' ? null : $parts[2],
+            tool: $parts[0] ?? '',
+            tenant: ($parts[1] ?? '*') === '*' ? null : $parts[1],
+            target: ($parts[2] ?? '*') === '*' ? null : $parts[2],
             operation: ($parts[3] ?? '*') === '*' ? null : $parts[3],
         );
 
@@ -240,10 +244,10 @@ class OperationsController extends Controller
         app(CircuitBreaker::class)->reset($scope);
 
         SystemEvent::emit(
-            type:     'circuit_breaker.reset',
-            message:  "Circuit breaker manually reset: {$validated['scope']}",
+            type: 'circuit_breaker.reset',
+            message: "Circuit breaker manually reset: {$validated['scope']}",
             severity: 'info',
-            source:   'operator',
+            source: 'operator',
         );
 
         return response()->json(['reset' => true]);
@@ -289,7 +293,7 @@ class OperationsController extends Controller
                 // scopeScheduledNow() even after the operator explicitly
                 // released it for retry. Found live via adversarial audit,
                 // 2026-08-20.
-                app(\App\Services\Social\SocialPublisher::class)->releaseForRetry(
+                app(SocialPublisher::class)->releaseForRetry(
                     $entry, 'Claim released by operator for retry.'
                 );
 
@@ -300,11 +304,11 @@ class OperationsController extends Controller
         }
 
         SystemEvent::emit(
-            type:       'social.claim_released',
-            message:    "Publish claim released by operator for retry (receipt {$id}).",
-            severity:   'warning',
-            source:     'operator',
-            entityId:   $subjectId,
+            type: 'social.claim_released',
+            message: "Publish claim released by operator for retry (receipt {$id}).",
+            severity: 'warning',
+            source: 'operator',
+            entityId: $subjectId,
             entityType: 'ContentCalendar',
         );
 
@@ -317,7 +321,7 @@ class OperationsController extends Controller
      */
     private function findOpenDeadLetter(string $id): \stdClass|JsonResponse
     {
-        $tenant  = auth()->user()?->business_id;
+        $tenant = auth()->user()?->business_id;
         $isAdmin = (bool) auth()->user()?->isSuperAdmin();
 
         $row = DB::table('agent_dead_letters')->where('id', $id)->first();
@@ -355,26 +359,40 @@ class OperationsController extends Controller
 
         $context = $row->context ? json_decode($row->context, true) : [];
 
-        $job = app(\App\Agents\AgentOrchestrator::class)->dispatch(
-            agentType:  $row->agent_type,
-            instruction: (string) ($context['instruction'] ?? ''),
-            chatId:     (int) ($context['chat_id'] ?? 0),
-            userId:     (int) ($context['user_id'] ?? 0),
-            businessId: $row->business_id,
-        );
+        $claimed = DB::table('agent_dead_letters')
+            ->where('id', $id)
+            ->where('status', 'open')
+            ->update([
+                'status' => 'retried',
+                'resolved_by' => auth()->user()?->email ?? 'operator',
+                'resolved_at' => now(),
+            ]);
+        if ($claimed === 0) {
+            return response()->json(['error' => 'Another operator already acted on this dead letter.'], 409);
+        }
 
-        DB::table('agent_dead_letters')->where('id', $id)->update([
-            'status'      => 'retried',
-            'resolved_by' => auth()->user()?->email ?? 'operator',
-            'resolved_at' => now(),
-        ]);
+        try {
+            $job = app(AgentOrchestrator::class)->dispatch(
+                agentType: $row->agent_type,
+                instruction: (string) ($context['instruction'] ?? ''),
+                chatId: (int) ($context['chat_id'] ?? 0),
+                userId: (int) ($context['user_id'] ?? 0),
+                businessId: $row->business_id,
+            );
+        } catch (\Throwable $e) {
+            DB::table('agent_dead_letters')->where('id', $id)->where('status', 'retried')->update([
+                'status' => 'open', 'resolved_by' => null, 'resolved_at' => null,
+                'resolution_note' => 'Retry dispatch failed: '.mb_substr($e->getMessage(), 0, 800),
+            ]);
+            throw $e;
+        }
 
         SystemEvent::emit(
-            type:       'dead_letter.retried',
-            message:    "Dead letter {$id} retried by operator as new job {$job->id}.",
-            severity:   'info',
-            source:     'operator',
-            entityId:   $job->id,
+            type: 'dead_letter.retried',
+            message: "Dead letter {$id} retried by operator as new job {$job->id}.",
+            severity: 'info',
+            source: 'operator',
+            entityId: $job->id,
             entityType: 'AgentJob',
             businessId: $row->business_id,
         );
@@ -401,19 +419,22 @@ class OperationsController extends Controller
 
         $validated = $request->validate(['note' => 'nullable|string|max:1000']);
 
-        DB::table('agent_dead_letters')->where('id', $id)->update([
-            'status'           => $status,
-            'resolved_by'      => auth()->user()?->email ?? 'operator',
-            'resolved_at'      => now(),
-            'resolution_note'  => $validated['note'] ?? null,
+        $settled = DB::table('agent_dead_letters')->where('id', $id)->where('status', 'open')->update([
+            'status' => $status,
+            'resolved_by' => auth()->user()?->email ?? 'operator',
+            'resolved_at' => now(),
+            'resolution_note' => $validated['note'] ?? null,
         ]);
+        if ($settled === 0) {
+            return response()->json(['error' => 'Another operator already acted on this dead letter.'], 409);
+        }
 
         SystemEvent::emit(
-            type:       "dead_letter.{$status}",
-            message:    "Dead letter {$id} marked {$status} by operator." . (isset($validated['note']) ? " Note: {$validated['note']}" : ''),
-            severity:   'info',
-            source:     'operator',
-            entityId:   $row->agent_job_id,
+            type: "dead_letter.{$status}",
+            message: "Dead letter {$id} marked {$status} by operator.".(isset($validated['note']) ? " Note: {$validated['note']}" : ''),
+            severity: 'info',
+            source: 'operator',
+            entityId: $row->agent_job_id,
             entityType: 'AgentJob',
             businessId: $row->business_id,
         );

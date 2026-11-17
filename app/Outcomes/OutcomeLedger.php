@@ -2,15 +2,18 @@
 
 namespace App\Outcomes;
 
+use App\Models\AiRequest;
 use App\Models\Business;
-use App\Models\ContentCalendar;
+use App\Models\Campaign;
 use App\Models\OutcomeEvent;
 use App\Models\PatientEnquiry;
 use App\Models\Scopes\BusinessScope;
-use Illuminate\Database\QueryException;
 use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Append-only ledger of what marketing activity actually produced.
@@ -40,22 +43,22 @@ class OutcomeLedger
      * a duplicate is a successful no-op, not an error.
      */
     public function record(
-        string           $businessId,
-        OutcomeStage     $stage,
-        CarbonInterface  $occurredAt,
-        string           $source,
-        string           $dedupeKey,
-        int              $quantity = 1,
-        ?float           $valueUsd = null,
+        string $businessId,
+        OutcomeStage $stage,
+        CarbonInterface $occurredAt,
+        string $source,
+        string $dedupeKey,
+        int $quantity = 1,
+        ?float $valueUsd = null,
         AttributionModel $attribution = AttributionModel::None,
-        ?float           $confidence = null,
-        ?string          $campaignId = null,
-        ?string          $contentCalendarId = null,
-        ?string          $contentVariationId = null,
-        ?string          $platform = null,
-        ?string          $externalPostId = null,
-        ?string          $sourceRef = null,
-        array            $metadata = [],
+        ?float $confidence = null,
+        ?string $campaignId = null,
+        ?string $contentCalendarId = null,
+        ?string $contentVariationId = null,
+        ?string $platform = null,
+        ?string $externalPostId = null,
+        ?string $sourceRef = null,
+        array $metadata = [],
     ): ?OutcomeEvent {
         // An unattributable event must not carry a campaign link — otherwise
         // "unattributed" leaks into campaign rollups through the back door.
@@ -65,22 +68,22 @@ class OutcomeLedger
 
         try {
             return DB::transaction(fn () => OutcomeEvent::withoutGlobalScope(BusinessScope::class)->create([
-                'business_id'          => $businessId,
-                'stage'                => $stage->value,
-                'campaign_id'          => $campaignId,
-                'content_calendar_id'  => $contentCalendarId,
+                'business_id' => $businessId,
+                'stage' => $stage->value,
+                'campaign_id' => $campaignId,
+                'content_calendar_id' => $contentCalendarId,
                 'content_variation_id' => $contentVariationId,
-                'platform'             => $platform,
-                'external_post_id'     => $externalPostId,
-                'quantity'             => $quantity,
-                'value_usd'            => $valueUsd,
-                'attribution_model'    => $attribution->value,
-                'confidence'           => $confidence ?? $attribution->baseConfidence(),
-                'source'               => $source,
-                'source_ref'           => $sourceRef,
-                'occurred_at'          => $occurredAt,
-                'metadata'             => $metadata,
-                'dedupe_key'           => $dedupeKey,
+                'platform' => $platform,
+                'external_post_id' => $externalPostId,
+                'quantity' => $quantity,
+                'value_usd' => $valueUsd,
+                'attribution_model' => $attribution->value,
+                'confidence' => $confidence ?? $attribution->baseConfidence(),
+                'source' => $source,
+                'source_ref' => $sourceRef,
+                'occurred_at' => $occurredAt,
+                'metadata' => $metadata,
+                'dedupe_key' => $dedupeKey,
             ]));
         } catch (QueryException $e) {
             if (($e->errorInfo[0] ?? null) === '23505' || str_contains($e->getMessage(), 'Unique')) {
@@ -121,14 +124,14 @@ class OutcomeLedger
         $written = 0;
 
         foreach ($rows as $row) {
-            $occurredAt = \Illuminate\Support\Carbon::parse($row->recorded_at);
+            $occurredAt = Carbon::parse($row->recorded_at);
 
             // Simulated metrics are recorded but must never look like evidence.
-            $isReal      = ($row->source ?? 'real') === 'real';
+            $isReal = ($row->source ?? 'real') === 'real';
             $attribution = $row->campaign_id
                 ? AttributionModel::Declared
                 : AttributionModel::None;
-            $confidence  = $isReal ? null : 0.10;
+            $confidence = $isReal ? null : 0.10;
 
             $stages = [
                 [OutcomeStage::Impression, (int) $row->impressions],
@@ -142,21 +145,21 @@ class OutcomeLedger
                 }
 
                 $event = $this->record(
-                    businessId:         $business->id,
-                    stage:              $stage,
-                    occurredAt:         $occurredAt,
-                    source:             $isReal ? 'platform_api' : 'inferred',
-                    dedupeKey:          "cp:{$row->perf_id}:{$stage->value}",
-                    quantity:           $quantity,
-                    attribution:        $attribution,
-                    confidence:         $confidence,
-                    campaignId:         $row->campaign_id,
-                    contentCalendarId:  $row->calendar_id,
+                    businessId: $business->id,
+                    stage: $stage,
+                    occurredAt: $occurredAt,
+                    source: $isReal ? 'platform_api' : 'inferred',
+                    dedupeKey: "cp:{$row->perf_id}:{$stage->value}",
+                    quantity: $quantity,
+                    attribution: $attribution,
+                    confidence: $confidence,
+                    campaignId: $row->campaign_id,
+                    contentCalendarId: $row->calendar_id,
                     contentVariationId: $row->content_variation_id,
-                    platform:           $row->platform,
-                    externalPostId:     $row->external_post_id,
-                    sourceRef:          (string) $row->perf_id,
-                    metadata:           ['simulated' => ! $isReal],
+                    platform: $row->platform,
+                    externalPostId: $row->external_post_id,
+                    sourceRef: (string) $row->perf_id,
+                    metadata: ['simulated' => ! $isReal],
                 );
 
                 if ($event) {
@@ -189,15 +192,15 @@ class OutcomeLedger
             [$campaignId, $attribution] = $this->resolveEnquiryAttribution($business, $enquiry);
 
             $event = $this->record(
-                businessId:  $business->id,
-                stage:       $this->enquiryStage($enquiry),
-                occurredAt:  $enquiry->created_at,
-                source:      'intake_form',
-                dedupeKey:   "enquiry:{$enquiry->id}",
+                businessId: $business->id,
+                stage: $this->enquiryStage($enquiry),
+                occurredAt: $enquiry->created_at,
+                source: 'intake_form',
+                dedupeKey: "enquiry:{$enquiry->id}",
                 attribution: $attribution,
-                campaignId:  $campaignId,
-                sourceRef:   $enquiry->source_ref ?: $enquiry->source,
-                metadata:    ['interest' => $enquiry->interest, 'status' => $enquiry->status],
+                campaignId: $campaignId,
+                sourceRef: $enquiry->source_ref ?: $enquiry->source,
+                metadata: ['interest' => $enquiry->interest, 'status' => $enquiry->status],
             );
 
             if ($event) {
@@ -216,8 +219,8 @@ class OutcomeLedger
     {
         return match ((string) $enquiry->status) {
             'converted', 'booked', 'won' => OutcomeStage::Conversion,
-            'qualified', 'contacted'     => OutcomeStage::QualifiedLead,
-            default                      => OutcomeStage::Lead,
+            'qualified', 'contacted' => OutcomeStage::QualifiedLead,
+            default => OutcomeStage::Lead,
         };
     }
 
@@ -229,8 +232,8 @@ class OutcomeLedger
         $ref = trim((string) ($enquiry->source_ref ?? ''));
 
         // A source_ref that IS a campaign id is a declared attribution.
-        if ($ref !== '' && \Illuminate\Support\Str::isUuid($ref)) {
-            $exists = \App\Models\Campaign::withoutGlobalScope(BusinessScope::class)
+        if ($ref !== '' && Str::isUuid($ref)) {
+            $exists = Campaign::withoutGlobalScope(BusinessScope::class)
                 ->where('id', $ref)
                 ->where('business_id', $business->id)
                 ->exists();
@@ -246,9 +249,9 @@ class OutcomeLedger
     /** Marketing spend recorded against the business (AI cost is a real cost). */
     public function ingestAiSpend(Business $business, CarbonInterface $from, CarbonInterface $to): int
     {
-        $total = (float) DB::table('ai_usage')
+        $total = (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->whereBetween('created_at', [$from, $to])
+            ->whereBetween('requested_at', [$from, $to])
             ->sum('cost_usd');
 
         if ($total <= 0) {
@@ -256,14 +259,14 @@ class OutcomeLedger
         }
 
         $event = $this->record(
-            businessId:  $business->id,
-            stage:       OutcomeStage::Spend,
-            occurredAt:  $to,
-            source:      'platform_api',
-            dedupeKey:   "aispend:{$business->id}:{$from->toDateString()}:{$to->toDateString()}",
-            valueUsd:    round($total, 2),
+            businessId: $business->id,
+            stage: OutcomeStage::Spend,
+            occurredAt: $to,
+            source: 'platform_api',
+            dedupeKey: "aispend:{$business->id}:{$from->toDateString()}:{$to->toDateString()}",
+            valueUsd: round($total, 2),
             attribution: AttributionModel::None,
-            metadata:    ['kind' => 'ai_cost'],
+            metadata: ['kind' => 'ai_cost'],
         );
 
         return $event ? 1 : 0;
@@ -273,8 +276,8 @@ class OutcomeLedger
     {
         return [
             'performance' => $this->safely(fn () => $this->ingestContentPerformance($business, $from, $to), 'content_performance'),
-            'enquiries'   => $this->safely(fn () => $this->ingestEnquiries($business, $from, $to), 'enquiries'),
-            'ai_spend'    => $this->safely(fn () => $this->ingestAiSpend($business, $from, $to), 'ai_spend'),
+            'enquiries' => $this->safely(fn () => $this->ingestEnquiries($business, $from, $to), 'enquiries'),
+            'ai_spend' => $this->safely(fn () => $this->ingestAiSpend($business, $from, $to), 'ai_spend'),
         ];
     }
 
@@ -309,11 +312,11 @@ class OutcomeLedger
         $val = fn (OutcomeStage $stage) => (float) $base()->stage($stage)->sum('value_usd');
 
         $impressions = $qty(OutcomeStage::Impression);
-        $clicks      = $qty(OutcomeStage::Click);
-        $leads       = $qty(OutcomeStage::Lead) + $qty(OutcomeStage::QualifiedLead);
+        $clicks = $qty(OutcomeStage::Click);
+        $leads = $qty(OutcomeStage::Lead) + $qty(OutcomeStage::QualifiedLead);
         $conversions = $qty(OutcomeStage::Conversion);
-        $revenue     = $val(OutcomeStage::Revenue);
-        $spend       = $val(OutcomeStage::Spend);
+        $revenue = $val(OutcomeStage::Revenue);
+        $spend = $val(OutcomeStage::Spend);
 
         // How much of the outcome side can actually be tied to marketing.
         $outcomeStages = [
@@ -323,36 +326,36 @@ class OutcomeLedger
         ];
 
         $outcomeTotal = (int) $base()->whereIn('stage', $outcomeStages)->sum('quantity');
-        $attributed   = (int) $base()->whereIn('stage', $outcomeStages)
+        $attributed = (int) $base()->whereIn('stage', $outcomeStages)
             ->attributable(self::MIN_CAMPAIGN_CONFIDENCE)->sum('quantity');
 
         $coverage = $outcomeTotal > 0 ? round($attributed / $outcomeTotal, 2) : 0.0;
 
         $metrics = [
             'impressions' => $impressions,
-            'clicks'      => $clicks,
-            'leads'       => $leads,
+            'clicks' => $clicks,
+            'leads' => $leads,
             'conversions' => $conversions,
             'revenue_usd' => round($revenue, 2),
-            'spend_usd'   => round($spend, 2),
-            'ctr'         => $impressions > 0 ? round($clicks / $impressions * 100, 2) : null,
-            'cpl_usd'     => $leads > 0 && $spend > 0 ? round($spend / $leads, 2) : null,
-            'cac_usd'     => $conversions > 0 && $spend > 0 ? round($spend / $conversions, 2) : null,
-            'roas'        => $spend > 0 && $revenue > 0 ? round($revenue / $spend, 2) : null,
+            'spend_usd' => round($spend, 2),
+            'ctr' => $impressions > 0 ? round($clicks / $impressions * 100, 2) : null,
+            'cpl_usd' => $leads > 0 && $spend > 0 ? round($spend / $leads, 2) : null,
+            'cac_usd' => $conversions > 0 && $spend > 0 ? round($spend / $conversions, 2) : null,
+            'roas' => $spend > 0 && $revenue > 0 ? round($revenue / $spend, 2) : null,
             'conversion_rate' => $leads > 0 ? round($conversions / $leads * 100, 2) : null,
         ];
 
         return [
-            'period'              => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
-            'campaign_id'         => $campaignId,
-            'metrics'             => $metrics,
-            'attribution'         => [
-                'outcome_events'     => $outcomeTotal,
-                'attributed_events'  => $attributed,
-                'coverage'           => $coverage,
-                'min_confidence'     => self::MIN_CAMPAIGN_CONFIDENCE,
+            'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
+            'campaign_id' => $campaignId,
+            'metrics' => $metrics,
+            'attribution' => [
+                'outcome_events' => $outcomeTotal,
+                'attributed_events' => $attributed,
+                'coverage' => $coverage,
+                'min_confidence' => self::MIN_CAMPAIGN_CONFIDENCE,
             ],
-            'caveats'             => $this->caveats($metrics, $coverage, $outcomeTotal, $base),
+            'caveats' => $this->caveats($metrics, $coverage, $outcomeTotal, $base),
         ];
     }
 
@@ -402,14 +405,14 @@ class OutcomeLedger
             ->distinct()
             ->pluck('campaign_id');
 
-        $names = \App\Models\Campaign::withoutGlobalScope(BusinessScope::class)
+        $names = Campaign::withoutGlobalScope(BusinessScope::class)
             ->whereIn('id', $campaignIds)
             ->pluck('name', 'id');
 
         return collect($campaignIds)
             ->map(fn ($id) => [
                 'campaign_id' => $id,
-                'name'        => $names[$id] ?? '(deleted campaign)',
+                'name' => $names[$id] ?? '(deleted campaign)',
             ] + $this->rollup($business, $from, $to, $id))
             ->sortByDesc(fn ($r) => [$r['metrics']['conversions'], $r['metrics']['leads'], $r['metrics']['clicks']])
             ->values()

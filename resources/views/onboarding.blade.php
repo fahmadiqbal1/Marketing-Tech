@@ -237,7 +237,7 @@ function onboardingWizard() {
         async finish(skipping) {
             this.finishing = true;
             try {
-                const r = await apiPost('/onboarding/complete');
+                const r = await apiPost('/onboarding/complete', { skipping });
                 window.location.href = r.redirect || '/dashboard';
             } catch (e) {
                 alert('Could not finalize onboarding: ' + e.message);

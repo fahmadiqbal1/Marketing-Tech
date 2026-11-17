@@ -35,7 +35,9 @@ graph had **77 (1 critical, 26 high, 50 moderate)**.
 `composer update` within existing major constraints cleared 28 of 31 advisories —
 `guzzlehttp/guzzle` 7.10.0 → patched, `guzzlehttp/psr7` 2.9.0 → patched,
 `league/commonmark` 2.8.1 → 2.10.0, `symfony/*` 7.4.x → 7.4.14-16,
-`laravel/framework` v11.48.0 → v11.56.0. Full suite re-run green afterwards (484/484).
+`laravel/framework` v11.48.0 → v11.56.0. The current suite contains 500 tests;
+CI is the authoritative count. `deploy/check-composer-advisories.php` now fails
+for any advisory ID not explicitly accepted below.
 
 ---
 

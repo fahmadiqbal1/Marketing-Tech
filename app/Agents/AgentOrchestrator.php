@@ -16,10 +16,10 @@ class AgentOrchestrator
 {
     private array $agentMap = [
         'marketing' => MarketingAgent::class,
-        'content'   => ContentAgent::class,
-        'media'     => MediaAgent::class,
-        'hiring'    => HiringAgent::class,
-        'growth'    => GrowthAgent::class,
+        'content' => ContentAgent::class,
+        'media' => MediaAgent::class,
+        'hiring' => HiringAgent::class,
+        'growth' => GrowthAgent::class,
         'knowledge' => KnowledgeAgent::class,
     ];
 
@@ -43,16 +43,16 @@ class AgentOrchestrator
     public function dispatch(
         string $agentType,
         string $instruction,
-        int    $chatId,
-        int    $userId,
+        int $chatId,
+        int $userId,
         string $businessId,
     ): AgentJob {
         if (empty($businessId)) {
             throw new \InvalidArgumentException(
                 'AgentOrchestrator::dispatch() requires a non-empty businessId — dispatching a '
-                . 'client-facing agent job with no tenant is the exact bug class Gate 1 (tenant '
-                . 'execution envelope) exists to close. Resolve the business before calling dispatch(), '
-                . 'and handle "no business found" as a distinct user-facing case, not a null passthrough.'
+                .'client-facing agent job with no tenant is the exact bug class Gate 1 (tenant '
+                .'execution envelope) exists to close. Resolve the business before calling dispatch(), '
+                .'and handle "no business found" as a distinct user-facing case, not a null passthrough.'
             );
         }
 
@@ -63,26 +63,26 @@ class AgentOrchestrator
         }
 
         $job = AgentJob::create([
-            'id'                => (string) Str::uuid(),
-            'business_id'       => $businessId,
-            'agent_type'        => $agentType,
-            'agent_class'       => $agentClass,
-            'instruction'       => $instruction,
+            'id' => (string) Str::uuid(),
+            'business_id' => $businessId,
+            'agent_type' => $agentType,
+            'agent_class' => $agentClass,
+            'instruction' => $instruction,
             'short_description' => Str::limit($instruction, 80),
-            'status'            => 'pending',
-            'chat_id'           => $chatId,
-            'user_id'           => $userId,
-            'metadata'          => [],
+            'status' => 'pending',
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+            'metadata' => [],
         ]);
 
         $queue = config("agents.agents.{$agentType}.queue", 'default');
 
         RunAgentJob::dispatch($job->id)->onQueue($queue);
 
-        Log::info("Agent job dispatched", [
-            'job_id'     => $job->id,
+        Log::info('Agent job dispatched', [
+            'job_id' => $job->id,
             'agent_type' => $agentType,
-            'chat_id'    => $chatId,
+            'chat_id' => $chatId,
         ]);
 
         return $job;
@@ -95,25 +95,25 @@ class AgentOrchestrator
      */
     public function dispatchFromTelegram(
         string $instruction,
-        int    $chatId,
-        int    $userId,
-        ?int   $messageId,
+        int $chatId,
+        int $userId,
+        ?int $messageId,
         string $businessId,
     ): AgentJob {
         $agentType = $this->classifyInstruction($instruction);
 
-        Log::info("Auto-routed instruction", [
-            'agent'       => $agentType,
+        Log::info('Auto-routed instruction', [
+            'agent' => $agentType,
             'business_id' => $businessId,
             'instruction' => Str::limit($instruction, 100),
         ]);
 
         return $this->dispatch(
-            agentType:   $agentType,
+            agentType: $agentType,
             instruction: $instruction,
-            chatId:      $chatId,
-            userId:      $userId,
-            businessId:  $businessId,
+            chatId: $chatId,
+            userId: $userId,
+            businessId: $businessId,
         );
     }
 
@@ -137,32 +137,32 @@ class AgentOrchestrator
      * @throws \InvalidArgumentException if $businessId is empty.
      */
     public function dispatchWorkflow(
-        array   $steps,
-        int     $userId,
-        string  $businessId,
-        int     $chatId = 0,
-        string  $name = '',
+        array $steps,
+        int $userId,
+        string $businessId,
+        int $chatId = 0,
+        string $name = '',
         ?string $actorUserId = null,
     ): Workflow {
         if (empty($businessId)) {
             throw new \InvalidArgumentException(
                 'AgentOrchestrator::dispatchWorkflow() requires a non-empty businessId — a tenant-less '
-                . 'workflow is the same bug class dispatch() guards against.'
+                .'workflow is the same bug class dispatch() guards against.'
             );
         }
 
         $workflow = Workflow::create([
-            'id'            => (string) Str::uuid(),
-            'business_id'   => $businessId,
-            'name'          => $name ?: 'Workflow ' . now()->format('Y-m-d H:i'),
-            'type'          => 'agent_dag',
-            'status'        => Workflow::STATUS_TASK_EXECUTION,
-            'user_id'       => $userId,
+            'id' => (string) Str::uuid(),
+            'business_id' => $businessId,
+            'name' => $name ?: 'Workflow '.now()->format('Y-m-d H:i'),
+            'type' => 'agent_dag',
+            'status' => Workflow::STATUS_TASK_EXECUTION,
+            'user_id' => $userId,
             'actor_user_id' => $actorUserId,
-            'chat_id'       => $chatId,
+            'chat_id' => $chatId,
             'input_payload' => ['steps' => $steps],
-            'plan'          => ['tasks' => $steps, 'source' => 'caller_supplied_dag'],
-            'started_at'    => now(),
+            'plan' => ['tasks' => $steps, 'source' => 'caller_supplied_dag'],
+            'started_at' => now(),
         ]);
 
         // First pass: create all WorkflowTask rows and collect task IDs by step index
@@ -173,12 +173,13 @@ class AgentOrchestrator
             $task = WorkflowTask::create([
                 'business_id' => $workflow->business_id,
                 'workflow_id' => $workflow->id,
-                'name'        => "Step {$index}: {$agentType}",
-                'type'        => 'agent_run',
-                'status'      => 'pending',
-                'sequence'    => $index,
-                'agent_type'  => $agentType,
-                'input'       => ['instruction' => $step['instruction'] ?? ''],
+                'workflow_attempt' => $workflow->current_attempt,
+                'name' => "Step {$index}: {$agentType}",
+                'type' => 'agent_run',
+                'status' => 'pending',
+                'sequence' => $index,
+                'agent_type' => $agentType,
+                'input' => ['instruction' => $step['instruction'] ?? ''],
             ]);
             $taskIdsByStep[$index] = $task->id;
         }
@@ -200,7 +201,7 @@ class AgentOrchestrator
         Log::info('Workflow DAG dispatched', [
             'workflow_id' => $workflow->id,
             'business_id' => $businessId,
-            'steps'       => count($steps),
+            'steps' => count($steps),
         ]);
 
         return $workflow;
@@ -212,44 +213,44 @@ class AgentOrchestrator
      */
     public function dispatchWorkflowStep(
         Workflow $workflow,
-        string   $taskId,
-        array    $step,
-        ?int     $userId = null,
-        ?int     $chatId = null,
-        ?int     $attemptNumber = null,
+        string $taskId,
+        array $step,
+        ?int $userId = null,
+        ?int $chatId = null,
+        ?int $attemptNumber = null,
     ): AgentJob {
-        $agentType  = $step['agent_type'] ?? 'content';
+        $agentType = $step['agent_type'] ?? 'content';
         $agentClass = $this->agentMap[$agentType] ?? ContentAgent::class;
-        $queue      = config("agents.agents.{$agentType}.queue", 'default');
+        $queue = config("agents.agents.{$agentType}.queue", 'default');
 
         $envelope = $workflow->envelope()->withTask(WorkflowTask::find($taskId));
 
         $job = AgentJob::create([
-            'id'                => (string) Str::uuid(),
-            'business_id'       => $workflow->business_id,
-            'workflow_id'       => $workflow->id,
-            'agent_type'        => $agentType,
-            'agent_class'       => $agentClass,
-            'instruction'       => $step['instruction'] ?? '',
+            'id' => (string) Str::uuid(),
+            'business_id' => $workflow->business_id,
+            'workflow_id' => $workflow->id,
+            'agent_type' => $agentType,
+            'agent_class' => $agentClass,
+            'instruction' => $step['instruction'] ?? '',
             'short_description' => Str::limit($step['instruction'] ?? '', 80),
-            'status'            => 'pending',
-            'chat_id'           => $chatId ?? $workflow->chat_id ?? 0,
-            'user_id'           => $userId ?? $workflow->user_id ?? 0,
-            'actor_user_id'     => $workflow->actor_user_id,
-            'metadata'          => [
-                'workflow_task_id'      => $taskId,
+            'status' => 'pending',
+            'chat_id' => $chatId ?? $workflow->chat_id ?? 0,
+            'user_id' => $userId ?? $workflow->user_id ?? 0,
+            'actor_user_id' => $workflow->actor_user_id,
+            'metadata' => [
+                'workflow_task_id' => $taskId,
                 // ADR-0004 decision 3 — carried back by RunAgentJob so a late
                 // callback from a since-superseded attempt is a no-op.
                 'workflow_task_attempt' => $attemptNumber,
-                'envelope'              => $envelope->toArray(),
+                'envelope' => $envelope->toArray(),
             ],
         ]);
 
         WorkflowTask::where('id', $taskId)->update([
             'business_id' => $workflow->business_id,
-            'status'      => 'running',
-            'started_at'  => now(),
-            'metadata'    => ['agent_job_id' => $job->id],
+            'status' => 'running',
+            'started_at' => now(),
+            'metadata' => ['agent_job_id' => $job->id],
         ]);
 
         RunAgentJob::dispatch($job->id)->onQueue($queue);
@@ -263,8 +264,8 @@ class AgentOrchestrator
      * @throws \InvalidArgumentException if $businessId is empty (see dispatch()).
      */
     public function handleFileUpload(
-        int    $chatId,
-        int    $userId,
+        int $chatId,
+        int $userId,
         string $fileId,
         string $fileName,
         string $mimeType,
@@ -276,11 +277,11 @@ class AgentOrchestrator
             : "Process and store uploaded file: {$fileName} (MIME: {$mimeType})";
 
         return $this->dispatch(
-            agentType:   'media',
+            agentType: 'media',
             instruction: $instruction,
-            chatId:      $chatId,
-            userId:      $userId,
-            businessId:  $businessId,
+            chatId: $chatId,
+            userId: $userId,
+            businessId: $businessId,
         );
     }
 
@@ -309,11 +310,11 @@ PROMPT;
 
         try {
             $response = $this->openai->complete(
-                prompt:      $prompt,
-                model:       'gpt-4o-mini',
-                maxTokens:   50,
+                prompt: $prompt,
+                model: 'gpt-4o-mini',
+                maxTokens: 50,
                 temperature: 0.0,
-                jsonMode:    true,
+                jsonMode: true,
             );
 
             $data = json_decode($response, true);
@@ -321,7 +322,8 @@ PROMPT;
 
             return isset($this->agentMap[$agent]) ? $agent : 'content';
         } catch (\Throwable $e) {
-            Log::warning("Agent classification failed, defaulting to content", ['error' => $e->getMessage()]);
+            Log::warning('Agent classification failed, defaulting to content', ['error' => $e->getMessage()]);
+
             return 'content';
         }
     }

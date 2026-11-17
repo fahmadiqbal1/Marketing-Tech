@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Governance\AutonomyLevel;
 use App\Governance\ClientReadinessService;
 use App\Models\AgentJob;
+use App\Models\AiRequest;
 use App\Models\Business;
 use App\Models\Campaign;
 use App\Models\ContentCalendar;
@@ -13,6 +14,7 @@ use App\Models\Scopes\BusinessScope;
 use App\Models\SocialAccount;
 use App\Models\Workflow;
 use App\Models\WorkflowTask;
+use App\Outcomes\ExpectedValueRanker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +42,7 @@ class PortfolioController extends Controller
 
     public function __construct(
         private readonly ClientReadinessService $readiness,
-        private readonly \App\Outcomes\ExpectedValueRanker $ev,
+        private readonly ExpectedValueRanker $ev,
     ) {}
 
     public function index()
@@ -54,9 +56,9 @@ class PortfolioController extends Controller
             $businesses = Business::query()->orderBy('name')->get();
 
             return [
-                'clients'     => $businesses->map(fn (Business $b) => $this->clientRow($b))->values()->all(),
-                'totals'      => $this->totals($businesses),
-                'attention'   => $this->attention($businesses),
+                'clients' => $businesses->map(fn (Business $b) => $this->clientRow($b))->values()->all(),
+                'totals' => $this->totals($businesses),
+                'attention' => $this->attention($businesses),
             ];
         });
 
@@ -68,14 +70,14 @@ class PortfolioController extends Controller
     private function clientRow(Business $b): array
     {
         $readiness = $this->readiness->assess($b);
-        $ceiling   = AutonomyLevel::from($readiness['ceiling']);
+        $ceiling = AutonomyLevel::from($readiness['ceiling']);
         $configured = $b->autonomyLevel();
         $effective = $configured->isAtMost($ceiling) ? $configured : $ceiling;
 
         $pendingApprovals = ContentCalendar::withoutGlobalScope(BusinessScope::class)
             ->where('business_id', $b->id)->where('moderation_status', 'pending')->count()
           + Campaign::withoutGlobalScope(BusinessScope::class)
-            ->where('business_id', $b->id)->where('status', 'review')->count();
+              ->where('business_id', $b->id)->where('status', 'review')->count();
 
         $scheduled24h = ContentCalendar::withoutGlobalScope(BusinessScope::class)
             ->where('business_id', $b->id)
@@ -94,7 +96,7 @@ class PortfolioController extends Controller
             ->where('is_connected', true)
             ->where(function ($q) {
                 $q->where('connection_healthy', false)
-                  ->orWhere('token_expires_at', '<', now()->addHours(24));
+                    ->orWhere('token_expires_at', '<', now()->addHours(24));
             })
             ->count();
 
@@ -109,9 +111,9 @@ class PortfolioController extends Controller
             ->whereIn('status', [ExecutionReceipt::STATUS_IN_FLIGHT, ExecutionReceipt::STATUS_FAILED])
             ->count();
 
-        $spendMtd = (float) DB::table('ai_usage')
+        $spendMtd = (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $b->id)
-            ->where('created_at', '>=', now()->startOfMonth())
+            ->where('requested_at', '>=', now()->startOfMonth())
             ->sum('cost_usd');
 
         $publishedThisWeek = ContentCalendar::withoutGlobalScope(BusinessScope::class)
@@ -121,25 +123,25 @@ class PortfolioController extends Controller
             ->count();
 
         return [
-            'id'                  => $b->id,
-            'name'                => $b->name,
-            'slug'                => $b->slug,
-            'is_active'           => (bool) $b->is_active,
-            'autonomy'            => $effective->value,
-            'autonomy_label'      => $effective->label(),
+            'id' => $b->id,
+            'name' => $b->name,
+            'slug' => $b->slug,
+            'is_active' => (bool) $b->is_active,
+            'autonomy' => $effective->value,
+            'autonomy_label' => $effective->label(),
             'autonomy_downgraded' => $effective !== $configured,
             'configured_autonomy' => $configured->value,
-            'readiness_score'     => $readiness['score'],
-            'readiness_blocking'  => count($readiness['blocking']),
-            'pending_approvals'   => $pendingApprovals,
-            'scheduled_24h'       => $scheduled24h,
-            'published_7d'        => $publishedThisWeek,
-            'failed_posts_7d'     => $failedPosts7d,
-            'unhealthy_accounts'  => $unhealthyAccounts,
+            'readiness_score' => $readiness['score'],
+            'readiness_blocking' => count($readiness['blocking']),
+            'pending_approvals' => $pendingApprovals,
+            'scheduled_24h' => $scheduled24h,
+            'published_7d' => $publishedThisWeek,
+            'failed_posts_7d' => $failedPosts7d,
+            'unhealthy_accounts' => $unhealthyAccounts,
             'failed_workflows_7d' => $failedWorkflows,
-            'unverified_publishes'=> $unverifiedPublishes,
-            'ai_spend_mtd'        => round($spendMtd, 2),
-            'health'              => $this->health((bool) $b->is_active, $unhealthyAccounts, $failedPosts7d, $failedWorkflows, $unverifiedPublishes),
+            'unverified_publishes' => $unverifiedPublishes,
+            'ai_spend_mtd' => round($spendMtd, 2),
+            'health' => $this->health((bool) $b->is_active, $unhealthyAccounts, $failedPosts7d, $failedWorkflows, $unverifiedPublishes),
         ];
     }
 
@@ -168,22 +170,22 @@ class PortfolioController extends Controller
     private function totals($businesses): array
     {
         return [
-            'clients'            => $businesses->count(),
-            'active'             => $businesses->where('is_active', true)->count(),
-            'suspended'          => $businesses->where('is_active', false)->count(),
-            'pending_approvals'  => ContentCalendar::withoutGlobalScope(BusinessScope::class)->where('moderation_status', 'pending')->count()
+            'clients' => $businesses->count(),
+            'active' => $businesses->where('is_active', true)->count(),
+            'suspended' => $businesses->where('is_active', false)->count(),
+            'pending_approvals' => ContentCalendar::withoutGlobalScope(BusinessScope::class)->where('moderation_status', 'pending')->count()
                                   + Campaign::withoutGlobalScope(BusinessScope::class)->where('status', 'review')->count(),
-            'scheduled_24h'      => ContentCalendar::withoutGlobalScope(BusinessScope::class)
-                                        ->where('status', 'scheduled')
-                                        ->whereBetween('scheduled_at', [now(), now()->addDay()])->count(),
-            'ai_spend_mtd'       => round((float) DB::table('ai_usage')->where('created_at', '>=', now()->startOfMonth())->sum('cost_usd'), 2),
+            'scheduled_24h' => ContentCalendar::withoutGlobalScope(BusinessScope::class)
+                ->where('status', 'scheduled')
+                ->whereBetween('scheduled_at', [now(), now()->addDay()])->count(),
+            'ai_spend_mtd' => round((float) AiRequest::withoutGlobalScopes()->where('requested_at', '>=', now()->startOfMonth())->sum('cost_usd'), 2),
             'agent_jobs_running' => AgentJob::withoutGlobalScope(BusinessScope::class)->where('status', 'running')->count(),
-            'stuck_tasks'        => WorkflowTask::where('status', 'running')
-                                        ->whereNotNull('started_at')
-                                        ->get()
-                                        ->filter(fn ($t) => $t->started_at->addSeconds($t->effectiveTimeoutSeconds())->isPast())
-                                        ->count(),
-            'failed_queue_jobs'  => $this->failedQueueJobs(),
+            'stuck_tasks' => WorkflowTask::where('status', 'running')
+                ->whereNotNull('started_at')
+                ->get()
+                ->filter(fn ($t) => $t->started_at->addSeconds($t->effectiveTimeoutSeconds())->isPast())
+                ->count(),
+            'failed_queue_jobs' => $this->failedQueueJobs(),
         ];
     }
 
@@ -202,6 +204,7 @@ class PortfolioController extends Controller
 
             if (! $row['is_active']) {
                 $out[] = $this->flag($row, 'error', 'Suspended — no work is running for this client.', 100);
+
                 continue;
             }
 
@@ -250,15 +253,15 @@ class PortfolioController extends Controller
     private function flag(array $row, string $severity, string $reason, int $priority, ?array $stake = null): array
     {
         return [
-            'client_id'   => $row['id'],
-            'client'      => $row['name'],
-            'severity'    => $severity,
-            'reason'      => $reason,
-            'priority'    => $priority,
-            'url'         => "/admin/tenants/{$row['id']}",
-            'value_usd'   => $stake['value_usd'] ?? null,
+            'client_id' => $row['id'],
+            'client' => $row['name'],
+            'severity' => $severity,
+            'reason' => $reason,
+            'priority' => $priority,
+            'url' => "/admin/tenants/{$row['id']}",
+            'value_usd' => $stake['value_usd'] ?? null,
             'value_basis' => $stake['basis'] ?? 'severity',
-            'value_note'  => $stake['explanation'] ?? null,
+            'value_note' => $stake['explanation'] ?? null,
         ];
     }
 

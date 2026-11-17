@@ -371,7 +371,7 @@ class ContentAgent extends BaseAgent
                 // Gate 4, G4-3/ADR-0003: was calling OpenAIService directly,
                 // bypassing AIRouter — uncounted in ai_requests, and (before
                 // this call carried business context) unattributed even in
-                // ai_usage.
+                // ai_requests.
                 $text = $this->aiRouter !== null
                     ? $this->aiRouter->complete($prompt, 'gpt-4o-mini', 30, 0.0, provider: 'openai', businessId: $this->currentBusinessId)
                     : $this->openai->forBusiness($this->currentBusinessId)->complete($prompt, 'gpt-4o-mini', 30, 0.0);

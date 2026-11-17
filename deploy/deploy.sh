@@ -3,7 +3,7 @@
 # Deploys the `release` branch (promoted by CI only after tests pass).
 # Invoked by marketing-autodeploy.timer (see files in this directory) or manually.
 # If you change this file, copy it to the server path above.
-set -e
+set -euo pipefail
 APP=/home/marketing.avivahealthcare.org/public_html
 PHP=/usr/local/lsws/lsphp84/bin/php
 cd "$APP"
@@ -33,6 +33,7 @@ $PHP artisan view:clear || true
 
 $PHP artisan migrate --force 2>&1 | tail -5
 $PHP artisan db:seed --class=PlanSeeder --force 2>&1 | tail -3 || true
+$PHP artisan db:seed --class=AgentSkillsSeeder --force 2>&1 | tail -8
 $PHP artisan config:cache
 $PHP artisan route:cache
 $PHP artisan view:cache

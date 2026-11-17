@@ -2,20 +2,30 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BusinessScope;
+use App\Workflows\ExecutionEnvelope;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class Workflow extends Model
 {
     use HasUuids, SoftDeletes;
 
+    protected $attributes = [
+        'version' => 0,
+        'current_attempt' => 1,
+    ];
+
     protected static function booted(): void
     {
         // Tenant isolation for HTTP contexts. No-op in queue/console (no auth)
         // and for superadmins — see BusinessScope.
-        static::addGlobalScope(new \App\Models\Scopes\BusinessScope());
+        static::addGlobalScope(new BusinessScope);
 
         static::creating(function (self $model) {
             if (auth()->check() && auth()->user()->business_id) {
@@ -34,32 +44,43 @@ class Workflow extends Model
     }
 
     // ── Status constants ──────────────────────────────────────
-    const STATUS_INTAKE            = 'intake';
+    const STATUS_INTAKE = 'intake';
+
     const STATUS_CONTEXT_RETRIEVAL = 'context_retrieval';
-    const STATUS_PLANNING          = 'planning';
-    const STATUS_TASK_EXECUTION    = 'task_execution';
-    const STATUS_REVIEW            = 'review';
-    const STATUS_OWNER_APPROVAL    = 'owner_approval';
-    const STATUS_EXECUTION         = 'execution';
-    const STATUS_OBSERVATION       = 'observation';
-    const STATUS_LEARNING          = 'learning';
-    const STATUS_COMPLETED         = 'completed';
-    const STATUS_FAILED            = 'failed';
-    const STATUS_CANCELLED         = 'cancelled';
+
+    const STATUS_PLANNING = 'planning';
+
+    const STATUS_TASK_EXECUTION = 'task_execution';
+
+    const STATUS_REVIEW = 'review';
+
+    const STATUS_OWNER_APPROVAL = 'owner_approval';
+
+    const STATUS_EXECUTION = 'execution';
+
+    const STATUS_OBSERVATION = 'observation';
+
+    const STATUS_LEARNING = 'learning';
+
+    const STATUS_COMPLETED = 'completed';
+
+    const STATUS_FAILED = 'failed';
+
+    const STATUS_CANCELLED = 'cancelled';
 
     const VALID_TRANSITIONS = [
-        'intake'            => ['context_retrieval', 'failed', 'cancelled'],
+        'intake' => ['context_retrieval', 'failed', 'cancelled'],
         'context_retrieval' => ['planning', 'failed'],
-        'planning'          => ['task_execution', 'owner_approval', 'failed'],
-        'task_execution'    => ['review', 'failed'],
-        'review'            => ['owner_approval', 'execution', 'failed'],
-        'owner_approval'    => ['execution', 'failed', 'cancelled'],
-        'execution'         => ['observation', 'failed'],
-        'observation'       => ['learning', 'completed'],
-        'learning'          => ['completed'],
-        'completed'         => [],
-        'failed'            => ['intake'],
-        'cancelled'         => [],
+        'planning' => ['task_execution', 'owner_approval', 'failed'],
+        'task_execution' => ['review', 'failed'],
+        'review' => ['owner_approval', 'execution', 'failed'],
+        'owner_approval' => ['execution', 'failed', 'cancelled'],
+        'execution' => ['observation', 'failed'],
+        'observation' => ['learning', 'completed'],
+        'learning' => ['completed'],
+        'completed' => [],
+        'failed' => ['intake'],
+        'cancelled' => [],
     ];
 
     const TERMINAL_STATES = ['completed', 'failed', 'cancelled'];
@@ -70,6 +91,7 @@ class Workflow extends Model
         'input_payload', 'context', 'plan', 'output',
         'metadata', 'error_message',
         'retry_count', 'max_retries',
+        'version', 'current_attempt', 'processing_token', 'lease_expires_at',
         // chat_id / user_id are TELEGRAM ids (bigint). actor_user_id is the
         // authenticated application user (uuid) — never mix the two.
         'chat_id', 'user_id', 'actor_user_id',
@@ -82,17 +104,18 @@ class Workflow extends Model
     ];
 
     protected $casts = [
-        'input_payload'     => 'array',
-        'context'           => 'array',
-        'plan'              => 'array',
-        'output'            => 'array',
-        'metadata'          => 'array',
+        'input_payload' => 'array',
+        'context' => 'array',
+        'plan' => 'array',
+        'output' => 'array',
+        'metadata' => 'array',
         'requires_approval' => 'boolean',
-        'approval_granted'  => 'boolean',
-        'approved_at'       => 'datetime',
-        'scheduled_at'      => 'datetime',
-        'started_at'        => 'datetime',
-        'completed_at'      => 'datetime',
+        'approval_granted' => 'boolean',
+        'approved_at' => 'datetime',
+        'scheduled_at' => 'datetime',
+        'started_at' => 'datetime',
+        'completed_at' => 'datetime',
+        'lease_expires_at' => 'datetime',
     ];
 
     // ── State machine helpers ─────────────────────────────────
@@ -105,11 +128,12 @@ class Workflow extends Model
     public function transitionTo(string $newStatus, ?string $error = null): bool
     {
         if (! $this->canTransitionTo($newStatus)) {
-            \Illuminate\Support\Facades\Log::warning("Invalid workflow transition", [
-                'id'   => $this->id,
+            Log::warning('Invalid workflow transition', [
+                'id' => $this->id,
                 'from' => $this->status,
-                'to'   => $newStatus,
+                'to' => $newStatus,
             ]);
+
             return false;
         }
 
@@ -128,7 +152,23 @@ class Workflow extends Model
             $update['started_at'] = now();
         }
 
-        $this->update($update);
+        $update['version'] = DB::raw('version + 1');
+        $affected = self::withoutGlobalScopes()
+            ->where('id', $this->id)
+            ->where('status', $this->status)
+            ->where('version', $this->version)
+            ->update($update);
+
+        if ($affected === 0) {
+            Log::info('Workflow transition lost CAS race', [
+                'id' => $this->id, 'from' => $this->status, 'to' => $newStatus,
+            ]);
+
+            return false;
+        }
+
+        $this->refresh();
+
         return true;
     }
 
@@ -143,14 +183,14 @@ class Workflow extends Model
     {
         try {
             $this->logs()->create([
-                'level'   => $level,
-                'event'   => $event,
+                'level' => $level,
+                'event' => $event,
                 'message' => $message,
                 'context' => $context,
-                'source'  => 'workflow',
+                'source' => 'workflow',
             ]);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning("Could not write workflow log: " . $e->getMessage());
+            Log::warning('Could not write workflow log: '.$e->getMessage());
         }
     }
 
@@ -170,14 +210,19 @@ class Workflow extends Model
      * The immutable tenant/user/goal identity this workflow executes under.
      * Everything the workflow creates must be stamped from this.
      */
-    public function envelope(?WorkflowTask $task = null): \App\Workflows\ExecutionEnvelope
+    public function envelope(?WorkflowTask $task = null): ExecutionEnvelope
     {
-        return \App\Workflows\ExecutionEnvelope::fromWorkflow($this, $task);
+        return ExecutionEnvelope::fromWorkflow($this, $task);
+    }
+
+    public function currentTasks(): HasMany
+    {
+        return $this->tasks()->where('workflow_attempt', $this->current_attempt);
     }
 
     // ── Relationships ─────────────────────────────────────────
 
-    public function business(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
     }

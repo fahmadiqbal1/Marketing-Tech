@@ -4,12 +4,9 @@
 This project uses Graphify (https://github.com/Graphify-Labs/graphify), a lighter-weight
 knowledge-graph tool, in place of the previous GitNexus MCP integration (removed 2026-08-19).
 
-**Status: not yet indexed.** No `graphify-out/graph.json` exists in this repo — the first
-`/graphify` invocation will run the full extraction pipeline (dispatches parallel subagents for
-semantic extraction across the codebase; a real time/token cost, not instant). Deliberately not
-pre-built speculatively as part of the GitNexus→Graphify swap (2026-08-19) — build it lazily the
-first time a session actually needs deep cross-file codebase Q&A, matching the skill's own
-on-demand design, rather than spending that cost up front for a benefit no one has asked for yet.
+**Status: indexed.** `graphify-out/graph.json` was built on 2026-08-21 from 835 files
+(9,830 nodes / 14,675 edges). It currently contains deterministic AST extraction;
+semantic LLM enrichment can be added when a Graphify-supported API key is available.
 
 ## Always Do
 

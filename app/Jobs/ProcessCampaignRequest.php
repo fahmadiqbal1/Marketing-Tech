@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Business;
 use App\Models\ContentCalendar;
+use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -29,24 +30,31 @@ class ProcessCampaignRequest implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int   $tries   = 2;
-    public int   $timeout = 120;
+    public int $tries = 2;
+
+    public int $timeout = 120;
+
     public array $backoff = [20, 60];
 
     public function __construct(
-        private readonly int     $chatId,
-        private readonly string  $instruction,
+        private readonly string $businessId,
+        private readonly int $chatId,
+        private readonly string $instruction,
         private readonly ?string $mediaKey,     // storage key or null
-        private readonly string  $mediaType,    // 'image' | 'video' | 'none'
+        private readonly string $mediaType,    // 'image' | 'video' | 'none'
     ) {
         $this->onQueue('agents');
     }
 
     public function handle(TelegramBotService $telegram): void
     {
-        $business = $this->resolveBusiness();
+        $business = Business::find($this->businessId);
         if (! $business) {
-            Log::warning('ProcessCampaignRequest: no business for chat', ['chat_id' => $this->chatId]);
+            Log::warning('ProcessCampaignRequest: owning business no longer exists', [
+                'business_id' => $this->businessId,
+                'chat_id' => $this->chatId,
+            ]);
+
             return;
         }
 
@@ -66,16 +74,16 @@ class ProcessCampaignRequest implements ShouldQueue
         }
 
         $entry = ContentCalendar::create([
-            'id'                => (string) Str::uuid(),
-            'business_id'       => $business->id,
-            'title'             => Str::limit($this->instruction, 120),
-            'platform'          => $platform,
-            'content_type'      => $platform === 'tiktok' ? 'reel' : 'post',
-            'draft_content'     => $this->instruction,
-            'status'            => 'scheduled',
+            'id' => (string) Str::uuid(),
+            'business_id' => $business->id,
+            'title' => Str::limit($this->instruction, 120),
+            'platform' => $platform,
+            'content_type' => $platform === 'tiktok' ? 'reel' : 'post',
+            'draft_content' => $this->instruction,
+            'status' => 'scheduled',
             'moderation_status' => 'pending',
-            'scheduled_at'      => now()->addDay()->setTime(9, 0),
-            'metadata'          => $metadata,
+            'scheduled_at' => now()->addDay()->setTime(9, 0),
+            'metadata' => $metadata,
         ]);
 
         // Enrich → refines copy, hashtags, image/video, compliance, then fires
@@ -84,18 +92,18 @@ class ProcessCampaignRequest implements ShouldQueue
 
         // Bind the tenant bot so the ack uses the right token.
         try {
-            $bot = $telegram->forBusiness($business, app(\App\Services\ApiCredentialService::class));
+            $bot = $telegram->forBusiness($business, app(ApiCredentialService::class));
         } catch (\Throwable) {
             $bot = $telegram;
         }
         $bot->sendMessage(
             $this->chatId,
             "✅ Got it — drafting a *{$platform}* post from that. "
-            . "You'll get an approval card here shortly to review, edit, or approve."
+            ."You'll get an approval card here shortly to review, edit, or approve."
         );
 
         Log::info('ProcessCampaignRequest: routed to calendar pipeline', [
-            'chat_id'  => $this->chatId,
+            'chat_id' => $this->chatId,
             'entry_id' => $entry->id,
             'platform' => $platform,
         ]);
@@ -105,18 +113,16 @@ class ProcessCampaignRequest implements ShouldQueue
     {
         Log::error('ProcessCampaignRequest: failed', [
             'chat_id' => $this->chatId,
-            'error'   => $e->getMessage(),
+            'error' => $e->getMessage(),
         ]);
         try {
-            app(TelegramBotService::class)->sendMessage(
-                $this->chatId,
-                '⚠️ Could not start that post. Please try again or rephrase.'
-            );
-        } catch (\Throwable) {}
-    }
-
-    private function resolveBusiness(): ?Business
-    {
-        return Business::forTelegramChat($this->chatId);
+            $business = Business::find($this->businessId);
+            $telegram = app(TelegramBotService::class);
+            if ($business) {
+                $telegram = $telegram->forBusiness($business, app(ApiCredentialService::class));
+            }
+            $telegram->sendMessage($this->chatId, '⚠️ Could not start that post. Please try again or rephrase.');
+        } catch (\Throwable) {
+        }
     }
 }

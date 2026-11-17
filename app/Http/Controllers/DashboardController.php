@@ -2,52 +2,66 @@
 
 namespace App\Http\Controllers;
 
+use App\Agents\HiringAgent;
+use App\Jobs\EnrichCalendarEntryJob;
 use App\Jobs\EvaluateSocialAccount;
-use App\Jobs\TestSocialConnectionJob;
 use App\Jobs\GenerateCampaignConceptJob;
 use App\Jobs\IngestAiPlatformCapabilities;
 use App\Jobs\IngestGitHubRepo;
 use App\Jobs\IngestMcpServerCapabilities;
-use App\Models\McpServer;
+use App\Jobs\TestSocialConnectionJob;
 use App\Models\AgentJob;
+use App\Models\AgentStep;
+use App\Models\AgentTask;
+use App\Models\ApiCredential;
+use App\Models\Business;
 use App\Models\Campaign;
-use App\Models\SystemEvent;
 use App\Models\Candidate;
 use App\Models\ContentCalendar;
 use App\Models\ContentItem;
 use App\Models\CustomAiPlatform;
-use App\Models\HashtagSet;
-use App\Models\SocialAccount;
-use App\Services\IterationEngineService;
-use App\Services\Social\SocialPlatformService;
-use App\Services\Social\Platforms\InstagramService;
-use App\Services\Social\Platforms\TwitterService;
-use App\Services\Social\Platforms\LinkedInService;
-use App\Services\Social\Platforms\FacebookService;
-use App\Services\Social\Platforms\TikTokService;
-use App\Services\Social\Platforms\YouTubeService;
-use App\Models\AgentStep;
-use App\Models\AgentTask;
-use App\Models\ContentVariation;
 use App\Models\GeneratedOutput;
+use App\Models\HashtagSet;
+use App\Models\JobPosting;
 use App\Models\KnowledgeBase;
-use App\Services\CampaignContextService;
-use App\Services\Marketing\CampaignService;
-use App\Services\AI\AnthropicService;
-use App\Services\AI\GeminiService;
-use App\Services\AI\OpenAIService;
+use App\Models\McpServer;
+use App\Models\SocialAccount;
+use App\Models\SystemEvent;
 use App\Services\ApiCredentialService;
+use App\Services\BudgetAllocator;
+use App\Services\CampaignContextService;
+use App\Services\Content\CalendarApprovalService;
+use App\Services\Creative\CreativeSupplyChain;
 use App\Services\Dashboard\DashboardStatsService;
 use App\Services\Knowledge\VectorStoreService;
+use App\Services\ProviderDoctorService;
+use App\Services\Social\Platforms\BlueskyService;
+use App\Services\Social\Platforms\FacebookService;
+use App\Services\Social\Platforms\InstagramService;
+use App\Services\Social\Platforms\LinkedInService;
+use App\Services\Social\Platforms\MastodonService;
+use App\Services\Social\Platforms\ThreadsService;
+use App\Services\Social\Platforms\TikTokService;
+use App\Services\Social\Platforms\TwitterService;
+use App\Services\Social\Platforms\YouTubeService;
+use App\Services\Social\SocialPlatformService;
+use App\Services\Social\SocialPublisher;
 use App\Workflows\WorkflowDispatcher;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\View\View;
 
 /**
  * DashboardController – thin controller.
@@ -56,23 +70,62 @@ use Illuminate\Support\Str;
 class DashboardController extends Controller
 {
     public function __construct(
-        private readonly DashboardStatsService  $stats,
-        private readonly ApiCredentialService   $credentials,
+        private readonly DashboardStatsService $stats,
+        private readonly ApiCredentialService $credentials,
         private readonly CampaignContextService $campaignContext,
     ) {}
 
     // ── Page renders ──────────────────────────────────────────────────
 
-    public function overview()   { return view('overview'); }
-    public function workflows()  { return view('workflows'); }
-    public function jobs()       { return view('jobs'); }
-    public function campaigns()  { return view('campaigns'); }
-    public function candidates() { return view('candidates'); }
-    public function content()    { return view('content'); }
-    public function system()     { return view('system'); }
-    public function audit()      { return view('audit'); }
-    public function pipeline()   { return view('pipeline', ['agents' => config('agents.agents', [])]); }
-    public function knowledge()  { return view('knowledge'); }
+    public function overview()
+    {
+        return view('overview');
+    }
+
+    public function workflows()
+    {
+        return view('workflows');
+    }
+
+    public function jobs()
+    {
+        return view('jobs');
+    }
+
+    public function campaigns()
+    {
+        return view('campaigns');
+    }
+
+    public function candidates()
+    {
+        return view('candidates');
+    }
+
+    public function content()
+    {
+        return view('content');
+    }
+
+    public function system()
+    {
+        return view('system');
+    }
+
+    public function audit()
+    {
+        return view('audit');
+    }
+
+    public function pipeline()
+    {
+        return view('pipeline', ['agents' => config('agents.agents', [])]);
+    }
+
+    public function knowledge()
+    {
+        return view('knowledge');
+    }
 
     // ── API: Overview stats ───────────────────────────────────────────
 
@@ -86,6 +139,7 @@ class DashboardController extends Controller
     public function apiWorkflows(Request $request): JsonResponse
     {
         $workflows = $this->stats->getWorkflows($request->only(['status', 'type', 'search']));
+
         return response()->json($workflows);
     }
 
@@ -97,18 +151,21 @@ class DashboardController extends Controller
     public function apiWorkflowApprove(string $id): JsonResponse
     {
         $approved = app(WorkflowDispatcher::class)->approve($id, 'dashboard');
+
         return response()->json(['approved' => $approved]);
     }
 
     public function apiWorkflowCancel(string $id): JsonResponse
     {
         $cancelled = app(WorkflowDispatcher::class)->cancel($id);
+
         return response()->json(['cancelled' => $cancelled]);
     }
 
     public function apiWorkflowRetry(string $id): JsonResponse
     {
         $retried = app(WorkflowDispatcher::class)->retry($id);
+
         return response()->json(['retried' => $retried]);
     }
 
@@ -143,13 +200,13 @@ class DashboardController extends Controller
     public function apiCreateCampaign(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name'        => 'required|string|max:255',
-            'type'        => 'required|in:email,social,sms,push,ads',
-            'audience'    => 'nullable|string|max:255',
-            'subject'     => 'nullable|string|max:500',
+            'name' => 'required|string|max:255',
+            'type' => 'required|in:email,social,sms,push,ads',
+            'audience' => 'nullable|string|max:255',
+            'subject' => 'nullable|string|max:500',
             'schedule_at' => 'nullable|date',
-            'brief'       => 'nullable|string|max:2000',
-            'generate'    => 'nullable|boolean',
+            'brief' => 'nullable|string|max:2000',
+            'generate' => 'nullable|boolean',
         ]);
 
         // Campaign::booted() auto-fills business_id from the authenticated user
@@ -216,18 +273,18 @@ class DashboardController extends Controller
         $created = 0;
         foreach ($brief->publishableDeliverables() as $deliverable) {
             $entry = new ContentCalendar([
-                'business_id'   => $campaign->business_id,
-                'title'         => Str::limit($campaign->name . ' — ' . ucfirst($deliverable['platform']), 120),
-                'platform'      => $deliverable['platform'],
-                'content_type'  => $deliverable['content_type'],
-                'status'        => 'draft',
+                'business_id' => $campaign->business_id,
+                'title' => Str::limit($campaign->name.' — '.ucfirst($deliverable['platform']), 120),
+                'platform' => $deliverable['platform'],
+                'content_type' => $deliverable['content_type'],
+                'status' => 'draft',
                 'draft_content' => $deliverable['draft'],
-                'hashtags'      => $deliverable['hashtags'],
-                'campaign_id'   => $campaign->id,
-                'metadata'      => [
-                    'source'         => 'campaign_brief',
-                    'campaign_id'    => $campaign->id,
-                    'brief_version'  => $brief->schemaVersion,
+                'hashtags' => $deliverable['hashtags'],
+                'campaign_id' => $campaign->id,
+                'metadata' => [
+                    'source' => 'campaign_brief',
+                    'campaign_id' => $campaign->id,
+                    'brief_version' => $brief->schemaVersion,
                 ],
             ]);
 
@@ -235,7 +292,7 @@ class DashboardController extends Controller
             // applyInitialModeration() is the one place that decides whether
             // approved/auto_approved also becomes schedulable — see
             // CalendarApprovalService.
-            app(\App\Services\Content\CalendarApprovalService::class)->applyInitialModeration(
+            app(CalendarApprovalService::class)->applyInitialModeration(
                 $entry,
                 $context + ['text' => $deliverable['draft']],
             );
@@ -276,18 +333,18 @@ class DashboardController extends Controller
             return response()->json(['error' => 'Campaign is not awaiting review.'], 422);
         }
 
-        $concept   = (array) ($campaign->concept ?? []);
+        $concept = (array) ($campaign->concept ?? []);
         $revisions = (array) ($concept['revisions'] ?? []);
         $revisions[] = [
-            'comments'         => $validated['comments'],
-            'at'               => now()->toIso8601String(),
+            'comments' => $validated['comments'],
+            'at' => now()->toIso8601String(),
             'concept_snapshot' => Arr::except($concept, ['revisions']),
         ];
         $concept['revisions'] = $revisions;
 
         $campaign->update([
             'concept' => $concept,
-            'status'  => 'generating',
+            'status' => 'generating',
         ]);
 
         GenerateCampaignConceptJob::dispatch($campaign->id);
@@ -310,17 +367,17 @@ class DashboardController extends Controller
         $concept = (array) ($campaign->concept ?? []);
         $concept['denied'] = [
             'reason' => $validated['reason'] ?? null,
-            'at'     => now()->toIso8601String(),
+            'at' => now()->toIso8601String(),
         ];
 
         $campaign->update([
             'concept' => $concept,
-            'status'  => 'archived',
+            'status' => 'archived',
         ]);
 
         SystemEvent::emit(
             'campaign.denied',
-            "Campaign \"{$campaign->name}\" denied" . (! empty($validated['reason']) ? ": {$validated['reason']}" : '.'),
+            "Campaign \"{$campaign->name}\" denied".(! empty($validated['reason']) ? ": {$validated['reason']}" : '.'),
             'info',
             'marketing',
             $campaign->id,
@@ -342,6 +399,7 @@ class DashboardController extends Controller
     {
         try {
             $candidate = Candidate::findOrFail($id);
+
             return response()->json(['candidate' => $candidate]);
         } catch (\Throwable $e) {
             return response()->json(['error' => 'Not found'], 404);
@@ -353,7 +411,7 @@ class DashboardController extends Controller
         $validated = $request->validate([
             'pipeline_stage' => 'sometimes|string|in:new,screening,interview,offer,hired,rejected',
             'pipeline_notes' => 'sometimes|nullable|string|max:2000',
-            'score'          => 'sometimes|numeric|min:0|max:100',
+            'score' => 'sometimes|numeric|min:0|max:100',
         ]);
 
         try {
@@ -391,13 +449,13 @@ class DashboardController extends Controller
         ];
 
         // 1. Parse CV and create candidate
-        $agent = app(\App\Agents\HiringAgent::class);
+        $agent = app(HiringAgent::class);
         $parseResult = json_decode($agent->toolParseCV($args), true);
-        if (!($parseResult['success'] ?? false)) {
+        if (! ($parseResult['success'] ?? false)) {
             return response()->json(['error' => $parseResult['error'] ?? 'Failed to parse CV'], 422);
         }
         $candidateId = $parseResult['data']['candidate_id'] ?? null;
-        if (!$candidateId) {
+        if (! $candidateId) {
             return response()->json(['error' => 'Candidate creation failed'], 500);
         }
 
@@ -406,7 +464,7 @@ class DashboardController extends Controller
             'candidate_id' => $candidateId,
             'job_id' => $args['job_id'],
         ]), true);
-        if (!($scoreResult['success'] ?? false)) {
+        if (! ($scoreResult['success'] ?? false)) {
             return response()->json(['error' => $scoreResult['error'] ?? 'Failed to score candidate'], 500);
         }
 
@@ -422,13 +480,13 @@ class DashboardController extends Controller
         // $text) expects an int, a guaranteed TypeError silently swallowed by
         // this catch. Candidate-application alerts never reached the owner.
         try {
-            $jobPosting = \App\Models\JobPosting::find($args['job_id']);
-            $business   = $jobPosting?->business_id ? \App\Models\Business::find($jobPosting->business_id) : null;
-            $allowed    = (array) ($business?->settings['telegram_allowed_chat_ids'] ?? []);
+            $jobPosting = JobPosting::find($args['job_id']);
+            $business = $jobPosting?->business_id ? Business::find($jobPosting->business_id) : null;
+            $allowed = (array) ($business?->settings['telegram_allowed_chat_ids'] ?? []);
 
             if ($business && ! empty($allowed)) {
-                $tenantBot = $agent->telegram->forBusiness($business, app(\App\Services\ApiCredentialService::class));
-                $text      = "New candidate applied: " . ($parseResult['data']['name'] ?? 'Unknown');
+                $tenantBot = $agent->telegram->forBusiness($business, app(ApiCredentialService::class));
+                $text = 'New candidate applied: '.($parseResult['data']['name'] ?? 'Unknown');
                 foreach ($allowed as $chatId) {
                     $tenantBot->sendMessage((int) $chatId, $text);
                 }
@@ -445,6 +503,7 @@ class DashboardController extends Controller
     public function apiContent(Request $request): JsonResponse
     {
         $items = $this->stats->getContent($request->only(['type', 'status', 'search']));
+
         return response()->json($items);
     }
 
@@ -452,6 +511,7 @@ class DashboardController extends Controller
     {
         try {
             $item = ContentItem::findOrFail($id);
+
             return response()->json(['item' => $item]);
         } catch (\Throwable $e) {
             return response()->json(['error' => 'Not found'], 404);
@@ -463,6 +523,7 @@ class DashboardController extends Controller
     public function apiSystemEvents(Request $request): JsonResponse
     {
         $events = $this->stats->getSystemEvents($request->only(['level']));
+
         return response()->json($events);
     }
 
@@ -471,6 +532,7 @@ class DashboardController extends Controller
     public function apiAuditTimeline(Request $request): JsonResponse
     {
         $timeline = $this->stats->getAuditTimeline($request->only(['kind', 'severity']));
+
         return response()->json($timeline);
     }
 
@@ -479,16 +541,17 @@ class DashboardController extends Controller
     public function apiAiCosts(Request $request): JsonResponse
     {
         $days = (int) $request->query('days', 7);
+
         return response()->json($this->stats->getAiCosts($days));
     }
 
     /** Provider health for the System page — cached 5 min inside the service. */
-    public function apiKeysDoctor(Request $request, \App\Services\ProviderDoctorService $doctor): JsonResponse
+    public function apiKeysDoctor(Request $request, ProviderDoctorService $doctor): JsonResponse
     {
         $rows = $doctor->run(fresh: $request->boolean('fresh'));
 
         return response()->json([
-            'providers'   => $rows,
+            'providers' => $rows,
             'required_ok' => $doctor->allRequiredOk($rows),
         ]);
     }
@@ -500,6 +563,7 @@ class DashboardController extends Controller
         // Fail fast if schema is not fully migrated — prevents silent degradation
         if (! Schema::hasColumn('agent_steps', 'agent_job_id')) {
             Log::critical('Schema mismatch: agent_job_id missing from agent_steps. Run: php artisan migrate');
+
             return response()->json([
                 'error' => 'System not fully migrated. Please run: php artisan migrate',
             ], 500);
@@ -519,7 +583,7 @@ class DashboardController extends Controller
         // Running job counts — check both legacy AgentTask and modern AgentJob
         $runningLegacy = AgentTask::where('status', 'running')->count();
         $runningModern = AgentJob::where('status', 'running')->count();
-        $totalRunning  = $runningLegacy + $runningModern;
+        $totalRunning = $runningLegacy + $runningModern;
 
         // Per-agent running counts from modern system (agent_type matches config key)
         $runningPerAgent = AgentJob::where('status', 'running')
@@ -536,12 +600,12 @@ class DashboardController extends Controller
             ->pluck('cnt', 'category');
 
         // Count agent-skills entries per agent name (title contains agent name, case-insensitive)
-        $agentNames    = array_keys($agentDefs);
-        $skillCounts   = [];
+        $agentNames = array_keys($agentDefs);
+        $skillCounts = [];
         if (! empty($agentNames) && KnowledgeBase::where('category', 'agent-skills')->exists()) {
             foreach ($agentNames as $agentName) {
                 $skillCounts[$agentName] = KnowledgeBase::where('category', 'agent-skills')
-                    ->whereRaw('lower(title) like ?', ['%' . strtolower($agentName) . '%'])
+                    ->whereRaw('lower(title) like ?', ['%'.strtolower($agentName).'%'])
                     ->count();
             }
         }
@@ -550,27 +614,27 @@ class DashboardController extends Controller
 
         $agents = [];
         foreach ($agentDefs as $name => $def) {
-            $promptKey    = 'AGENT_' . strtoupper($name) . '_PROMPT';
+            $promptKey = 'AGENT_'.strtoupper($name).'_PROMPT';
             $customPrompt = $this->credentials->retrieve($promptKey);
-            $agents[]     = [
-                'name'            => $name,
-                'provider'        => $def['provider'] ?? 'openai',
-                'model'           => $def['model'] ?? 'gpt-4o',
-                'queue'           => $def['queue'] ?? $name,
-                'max_steps'       => $def['max_steps'] ?? 15,
-                'tools'           => $def['tools'] ?? [],
-                'system_prompt'   => $customPrompt ?? ($def['system_prompt'] ?? ''),
+            $agents[] = [
+                'name' => $name,
+                'provider' => $def['provider'] ?? 'openai',
+                'model' => $def['model'] ?? 'gpt-4o',
+                'queue' => $def['queue'] ?? $name,
+                'max_steps' => $def['max_steps'] ?? 15,
+                'tools' => $def['tools'] ?? [],
+                'system_prompt' => $customPrompt ?? ($def['system_prompt'] ?? ''),
                 'knowledge_count' => (int) ($knowledgeCounts[$name] ?? 0) + (int) ($skillCounts[strtolower($name)] ?? 0),
-                'recent_steps'    => $stepsByAgent->get($name, collect())->take(5)->values()->toArray(),
-                'active_jobs'     => (int) ($runningPerAgent[$name] ?? 0),
+                'recent_steps' => $stepsByAgent->get($name, collect())->take(5)->values()->toArray(),
+                'active_jobs' => (int) ($runningPerAgent[$name] ?? 0),
             ];
         }
 
         return response()->json([
-            'agents'            => $agents,
-            'total_running'     => $totalRunning,
+            'agents' => $agents,
+            'total_running' => $totalRunning,
             'total_steps_today' => AgentStep::whereDate('created_at', today())->count(),
-            'total_knowledge'   => $totalKnowledge,
+            'total_knowledge' => $totalKnowledge,
         ]);
     }
 
@@ -595,8 +659,8 @@ class DashboardController extends Controller
             ->orderByDesc('generated_outputs.created_at')
             ->limit(20)
             ->get(['generated_outputs.id', 'generated_outputs.type', 'generated_outputs.version',
-                   'generated_outputs.is_winner', 'generated_outputs.metadata', 'generated_outputs.created_at',
-                   'generated_outputs.agent_job_id']);
+                'generated_outputs.is_winner', 'generated_outputs.metadata', 'generated_outputs.created_at',
+                'generated_outputs.agent_job_id']);
 
         // Drafts created by accept() — lets the detail page link straight
         // through to the approval inbox once a concept has been actioned.
@@ -606,12 +670,12 @@ class DashboardController extends Controller
             ->get(['id', 'title', 'platform', 'status', 'moderation_status', 'created_at']);
 
         return response()->json([
-            'campaign_id'      => $id,
-            'campaign'         => $campaign,
-            'jobs'             => $jobs,
-            'outputs'          => $outputs,
-            'best_assets'      => $this->campaignContext->getBestPerformingAssets($id),
-            'context'          => $this->campaignContext->getCampaignContext($id),
+            'campaign_id' => $id,
+            'campaign' => $campaign,
+            'jobs' => $jobs,
+            'outputs' => $outputs,
+            'best_assets' => $this->campaignContext->getBestPerformingAssets($id),
+            'context' => $this->campaignContext->getCampaignContext($id),
             'calendar_entries' => $calendarEntries,
         ]);
     }
@@ -626,7 +690,7 @@ class DashboardController extends Controller
         if ($search = $request->query('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('title', 'ilike', "%{$search}%")
-                  ->orWhere('content', 'ilike', "%{$search}%");
+                    ->orWhere('content', 'ilike', "%{$search}%");
             });
         }
 
@@ -638,8 +702,8 @@ class DashboardController extends Controller
 
         // Stats
         $totalEntries = KnowledgeBase::whereNull('parent_id')->count();
-        $totalChunks  = KnowledgeBase::whereNotNull('parent_id')->count() + $totalEntries;
-        $categories   = KnowledgeBase::whereNull('parent_id')
+        $totalChunks = KnowledgeBase::whereNotNull('parent_id')->count() + $totalEntries;
+        $categories = KnowledgeBase::whereNull('parent_id')
             ->distinct('category')
             ->pluck('category')
             ->filter()
@@ -648,13 +712,13 @@ class DashboardController extends Controller
         // Agent skill cards — one per agent type from config
         $agentSkillCards = collect(config('agent_skills.agents', []))
             ->map(fn ($def, $name) => [
-                'agent'       => $name,
+                'agent' => $name,
                 'skill_count' => KnowledgeBase::where('category', 'agent-skills')
-                    ->whereRaw('lower(title) like ?', ['%' . strtolower($name) . '%'])
+                    ->whereRaw('lower(title) like ?', ['%'.strtolower($name).'%'])
                     ->whereNull('deleted_at')
                     ->count(),
-                'tools'       => array_keys($def['skills'] ?? []),
-                'mcp_tools'   => $def['mcp_tools'] ?? [],
+                'tools' => array_keys($def['skills'] ?? []),
+                'mcp_tools' => $def['mcp_tools'] ?? [],
             ])->values();
 
         // Category breakdown (top-level entries only, no soft-deleted)
@@ -665,53 +729,54 @@ class DashboardController extends Controller
             ->pluck('total', 'category');
 
         return response()->json([
-            'data'              => $paginated->items(),
-            'total'             => $paginated->total(),
-            'per_page'          => $paginated->perPage(),
-            'current_page'      => $paginated->currentPage(),
-            'last_page'         => $paginated->lastPage(),
-            'stats'             => [
+            'data' => $paginated->items(),
+            'total' => $paginated->total(),
+            'per_page' => $paginated->perPage(),
+            'current_page' => $paginated->currentPage(),
+            'last_page' => $paginated->lastPage(),
+            'stats' => [
                 'total_entries' => $totalEntries,
-                'total_chunks'  => $totalChunks,
-                'categories'    => $categories,
+                'total_chunks' => $totalChunks,
+                'categories' => $categories,
             ],
             'agent_skill_cards' => $agentSkillCards,
-            'category_breakdown'=> $categoryBreakdown,
-            'meta'              => ['database_available' => true],
+            'category_breakdown' => $categoryBreakdown,
+            'meta' => ['database_available' => true],
         ]);
     }
 
     public function apiKnowledgeCreate(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'title'    => 'required|string|max:255',
-            'content'  => 'required|string',
+            'title' => 'required|string|max:255',
+            'content' => 'required|string',
             'category' => 'nullable|string|max:100',
-            'tags'     => 'nullable|array',
+            'tags' => 'nullable|array',
         ]);
 
         try {
             $vectorStore = app(VectorStoreService::class);
             $id = $vectorStore->store(
-                title:      $validated['title'],
-                content:    $validated['content'],
-                tags:       $validated['tags'] ?? [],
-                category:   $validated['category'] ?? 'general',
-                businessId: \Illuminate\Support\Facades\Auth::user()->business_id,
+                title: $validated['title'],
+                content: $validated['content'],
+                tags: $validated['tags'] ?? [],
+                category: $validated['category'] ?? 'general',
+                businessId: Auth::user()->business_id,
             );
+
             return response()->json(['id' => $id, 'message' => 'Knowledge stored successfully.'], 201);
         } catch (\Throwable $e) {
-            return response()->json(['error' => 'Failed to store knowledge: ' . $e->getMessage()], 500);
+            return response()->json(['error' => 'Failed to store knowledge: '.$e->getMessage()], 500);
         }
     }
 
     public function apiKnowledgeGitHub(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'repo_url'     => 'required|string|url',
-            'category'     => 'nullable|string|max:100',
+            'repo_url' => 'required|string|url',
+            'category' => 'nullable|string|max:100',
             'github_token' => 'nullable|string|max:255',
-            'branch'       => 'nullable|string|max:100',
+            'branch' => 'nullable|string|max:100',
         ]);
 
         // Ensure it's a GitHub URL
@@ -724,18 +789,18 @@ class DashboardController extends Controller
             : $this->credentials->retrieve('GITHUB_TOKEN');
 
         IngestGitHubRepo::dispatch(
-            repoUrl:      $validated['repo_url'],
-            category:     $validated['category'] ?? 'general',
-            extensions:   ['md', 'txt', 'php', 'js', 'ts', 'py', 'json', 'yaml', 'yml'],
-            githubToken:  $token,
-            branch:       $validated['branch'] ?? 'main',
-            businessId:   \Illuminate\Support\Facades\Auth::user()->business_id,
+            repoUrl: $validated['repo_url'],
+            category: $validated['category'] ?? 'general',
+            extensions: ['md', 'txt', 'php', 'js', 'ts', 'py', 'json', 'yaml', 'yml'],
+            githubToken: $token,
+            branch: $validated['branch'] ?? 'main',
+            businessId: Auth::user()->business_id,
         )->onQueue('low');
 
         return response()->json([
             'dispatched' => true,
-            'message'    => 'Import queued. Files will appear in the knowledge base shortly.',
-            'repo'       => $validated['repo_url'],
+            'message' => 'Import queued. Files will appear in the knowledge base shortly.',
+            'repo' => $validated['repo_url'],
         ]);
     }
 
@@ -746,20 +811,26 @@ class DashboardController extends Controller
             return response()->json(['error' => 'repo_url required'], 422);
         }
         // Normalize before hashing — must match IngestGitHubRepo::normalizeRepoUrl()
-        $repoUrl  = strtolower(rtrim(preg_replace('#\.git$#', '', trim($repoUrl)), '/'));
-        $cacheKey = 'github-import:' . md5($repoUrl);
-        $status   = Cache::get($cacheKey);
+        $repoUrl = strtolower(rtrim(preg_replace('#\.git$#', '', trim($repoUrl)), '/'));
+        $cacheKey = 'github-import:'.md5($repoUrl);
+        $status = Cache::get($cacheKey);
         if (! $status) {
             return response()->json(['status' => 'not_found']);
         }
+
         return response()->json($status);
     }
 
     public function apiKnowledgeDelete(string $id): JsonResponse
     {
-        // Delete the entry and all its chunks
-        $deleted = KnowledgeBase::where('id', $id)
-            ->orWhere('parent_id', $id)
+        $businessId = auth()->user()?->business_id;
+        abort_if(empty($businessId), 403);
+
+        // Shared doctrine is inherited, not tenant-owned. A tenant may delete
+        // only its own document and chunks.
+        $deleted = KnowledgeBase::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where(fn ($query) => $query->where('id', $id)->orWhere('parent_id', $id))
             ->delete();
 
         return response()->json(['deleted' => $deleted > 0]);
@@ -776,7 +847,7 @@ class DashboardController extends Controller
         ]);
 
         $provider = $validated['provider'];
-        $start    = (int) round(microtime(true) * 1000);
+        $start = (int) round(microtime(true) * 1000);
 
         try {
             switch ($provider) {
@@ -789,7 +860,7 @@ class DashboardController extends Controller
                         ->timeout(10)
                         ->get('https://api.openai.com/v1/models');
                     if ($response->failed()) {
-                        throw new \RuntimeException('OpenAI responded with HTTP ' . $response->status() . ': ' . ($response->json('error.message') ?? 'Unknown error'));
+                        throw new \RuntimeException('OpenAI responded with HTTP '.$response->status().': '.($response->json('error.message') ?? 'Unknown error'));
                     }
                     $modelCount = count($response->json('data') ?? []);
                     $message = "Connected. {$modelCount} models available.";
@@ -801,15 +872,15 @@ class DashboardController extends Controller
                         throw new \RuntimeException('Anthropic API key is not configured.');
                     }
                     $response = Http::withHeaders([
-                        'x-api-key'         => $key,
+                        'x-api-key' => $key,
                         'anthropic-version' => '2023-06-01',
-                        'content-type'      => 'application/json',
+                        'content-type' => 'application/json',
                     ])->timeout(10)->post('https://api.anthropic.com/v1/messages/count_tokens', [
-                        'model'    => 'claude-haiku-4-5-20251001',
+                        'model' => 'claude-haiku-4-5-20251001',
                         'messages' => [['role' => 'user', 'content' => 'ping']],
                     ]);
                     if ($response->failed()) {
-                        throw new \RuntimeException('Anthropic responded with HTTP ' . $response->status() . ': ' . ($response->json('error.message') ?? 'Unknown error'));
+                        throw new \RuntimeException('Anthropic responded with HTTP '.$response->status().': '.($response->json('error.message') ?? 'Unknown error'));
                     }
                     $tokens = $response->json('input_tokens') ?? '?';
                     $message = "Connected. Token count: {$tokens}.";
@@ -823,7 +894,7 @@ class DashboardController extends Controller
                     $response = Http::timeout(10)
                         ->get("https://generativelanguage.googleapis.com/v1beta/models?key={$key}");
                     if ($response->failed()) {
-                        throw new \RuntimeException('Gemini responded with HTTP ' . $response->status() . ': ' . ($response->json('error.message') ?? 'Unknown error'));
+                        throw new \RuntimeException('Gemini responded with HTTP '.$response->status().': '.($response->json('error.message') ?? 'Unknown error'));
                     }
                     $modelCount = count($response->json('models') ?? []);
                     $message = "Connected. {$modelCount} models available.";
@@ -832,11 +903,11 @@ class DashboardController extends Controller
                 case 'omnivoice':
                     // Local, self-hosted, no API key — cheap GET /health probe.
                     $baseUrl = rtrim((string) config('media.omnivoice.base_url', 'http://127.0.0.1:3900'), '/');
-                    $response = Http::timeout(10)->get($baseUrl . '/health');
+                    $response = Http::timeout(10)->get($baseUrl.'/health');
                     if ($response->failed() || $response->json('status') !== 'ok') {
-                        throw new \RuntimeException('OmniVoice responded with HTTP ' . $response->status() . ' — container may not be running.');
+                        throw new \RuntimeException('OmniVoice responded with HTTP '.$response->status().' — container may not be running.');
                     }
-                    $message = 'Connected. Version: ' . ($response->json('version') ?? 'unknown') . '.';
+                    $message = 'Connected. Version: '.($response->json('version') ?? 'unknown').'.';
                     break;
 
                 case 'telegram':
@@ -847,10 +918,10 @@ class DashboardController extends Controller
                     $response = Http::timeout(10)
                         ->get("https://api.telegram.org/bot{$token}/getMe");
                     if ($response->failed()) {
-                        throw new \RuntimeException('Telegram responded with HTTP ' . $response->status());
+                        throw new \RuntimeException('Telegram responded with HTTP '.$response->status());
                     }
                     if (! ($response->json('ok') ?? false)) {
-                        throw new \RuntimeException('Telegram error: ' . ($response->json('description') ?? 'Unknown'));
+                        throw new \RuntimeException('Telegram error: '.($response->json('description') ?? 'Unknown'));
                     }
                     $botName = $response->json('result.username') ?? 'unknown';
                     $message = "Connected. Bot: @{$botName}.";
@@ -863,9 +934,7 @@ class DashboardController extends Controller
                         throw new \RuntimeException("Unknown provider: {$provider}. Register it under Custom Platforms first.");
                     }
                     // Same fallback chain as AIRouter — auth-scoped → platform-wide.
-                    $apiKey = $this->credentials->retrieve($platform->api_key_env)
-                        ?? $this->credentials->retrieveAnyStored($platform->api_key_env)
-                        ?? '';
+                    $apiKey = $this->credentials->retrieve($platform->api_key_env) ?? '';
                     if (empty($apiKey)) {
                         throw new \RuntimeException("API key for {$platform->name} is not configured.");
                     }
@@ -876,7 +945,7 @@ class DashboardController extends Controller
                         $headers['Authorization'] = "Bearer {$apiKey}";
                     }
                     $resp = Http::withHeaders($headers)->timeout(10)->post(
-                        rtrim($platform->api_base_url, '/') . '/chat/completions',
+                        rtrim($platform->api_base_url, '/').'/chat/completions',
                         ['model' => $platform->default_model, 'messages' => [['role' => 'user', 'content' => 'ping']], 'max_tokens' => 5]
                     );
                     if ($resp->failed()) {
@@ -892,9 +961,9 @@ class DashboardController extends Controller
             $latencyMs = (int) round(microtime(true) * 1000) - $start;
 
             return response()->json([
-                'success'    => true,
-                'provider'   => $provider,
-                'message'    => $message,
+                'success' => true,
+                'provider' => $provider,
+                'message' => $message,
                 'latency_ms' => $latencyMs,
             ]);
 
@@ -902,9 +971,9 @@ class DashboardController extends Controller
             $latencyMs = (int) round(microtime(true) * 1000) - $start;
 
             return response()->json([
-                'success'    => false,
-                'provider'   => $provider,
-                'message'    => $e->getMessage(),
+                'success' => false,
+                'provider' => $provider,
+                'message' => $e->getMessage(),
                 'latency_ms' => $latencyMs,
             ], 422);
         }
@@ -916,12 +985,12 @@ class DashboardController extends Controller
     {
         $agents = array_keys(config('agents.agents', []));
         if (! in_array($name, $agents)) {
-            return response()->json(['error' => 'Unknown agent: ' . $name], 404);
+            return response()->json(['error' => 'Unknown agent: '.$name], 404);
         }
 
         $validated = $request->validate(['prompt' => 'required|string|min:10|max:5000']);
 
-        $promptKey = 'AGENT_' . strtoupper($name) . '_PROMPT';
+        $promptKey = 'AGENT_'.strtoupper($name).'_PROMPT';
         $this->credentials->store($name, $promptKey, $validated['prompt']);
 
         return response()->json(['saved' => true, 'agent' => $name]);
@@ -933,17 +1002,17 @@ class DashboardController extends Controller
     {
         $validated = $request->validate([
             'provider' => 'required|string|max:100',
-            'api_key'  => 'required|string|min:10',
-            'model'    => 'nullable|string|max:100',
+            'api_key' => 'required|string|min:10',
+            'model' => 'nullable|string|max:100',
         ]);
 
         $provider = $validated['provider'];
 
-        $envKey = match($provider) {
-            'anthropic'  => 'ANTHROPIC_API_KEY',
-            'gemini'     => 'GEMINI_API_KEY',
-            'openai'     => 'OPENAI_API_KEY',
-            default      => CustomAiPlatform::where('name', $provider)->value('api_key_env'),
+        $envKey = match ($provider) {
+            'anthropic' => 'ANTHROPIC_API_KEY',
+            'gemini' => 'GEMINI_API_KEY',
+            'openai' => 'OPENAI_API_KEY',
+            default => CustomAiPlatform::where('name', $provider)->value('api_key_env'),
         };
 
         // Safety: never silently fall back to OPENAI_API_KEY for an unknown
@@ -957,10 +1026,10 @@ class DashboardController extends Controller
         $this->credentials->store($provider, $envKey, $validated['api_key']);
 
         if (! empty($validated['model'])) {
-            $modelKey = match($provider) {
+            $modelKey = match ($provider) {
                 'anthropic' => 'ANTHROPIC_DEFAULT_MODEL',
-                'gemini'    => 'GEMINI_DEFAULT_MODEL',
-                default     => 'OPENAI_DEFAULT_MODEL',
+                'gemini' => 'GEMINI_DEFAULT_MODEL',
+                default => 'OPENAI_DEFAULT_MODEL',
             };
             $this->credentials->store($provider, $modelKey, $validated['model']);
         }
@@ -973,15 +1042,15 @@ class DashboardController extends Controller
     public function apiCustomPlatforms(): JsonResponse
     {
         $platforms = CustomAiPlatform::orderBy('name')->get()->map(fn ($p) => [
-            'id'           => $p->id,
-            'name'         => $p->name,
-            'website_url'  => $p->website_url,
+            'id' => $p->id,
+            'name' => $p->name,
+            'website_url' => $p->website_url,
             'api_base_url' => $p->api_base_url,
             'default_model' => $p->default_model,
-            'api_key_env'  => $p->api_key_env,
-            'auth_type'    => $p->auth_type,
-            'is_active'    => $p->is_active,
-            'configured'   => ! empty($this->credentials->retrieve($p->api_key_env)),
+            'api_key_env' => $p->api_key_env,
+            'auth_type' => $p->auth_type,
+            'is_active' => $p->is_active,
+            'configured' => ! empty($this->credentials->retrieve($p->api_key_env)),
         ]);
 
         return response()->json(['data' => $platforms]);
@@ -990,20 +1059,20 @@ class DashboardController extends Controller
     public function apiCustomPlatformCreate(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name'          => 'required|string|max:80|unique:custom_ai_platforms,name',
-            'website_url'   => 'nullable|url|max:255',
-            'api_base_url'  => 'required|url|max:255',
+            'name' => 'required|string|max:80|unique:custom_ai_platforms,name',
+            'website_url' => 'nullable|url|max:255',
+            'api_base_url' => 'required|url|max:255',
             'default_model' => 'required|string|max:100',
-            'api_key'       => 'required|string|min:8|max:500',
-            'auth_type'     => 'required|in:bearer,x-api-key',
-            'auth_header'   => 'nullable|string|max:100',
+            'api_key' => 'required|string|min:8|max:500',
+            'auth_type' => 'required|in:bearer,x-api-key',
+            'auth_header' => 'nullable|string|max:100',
         ]);
 
         // Derive the internal env-key pointer from the platform name — the user
         // pastes the actual API key (fixes the Groq bug: the form used to demand
         // an ENV VAR NAME while inviting a pasted key, so real keys never got
         // stored anywhere the app could read them back from).
-        $envKey = 'CUSTOM_' . Str::upper(Str::slug($validated['name'], '_')) . '_API_KEY';
+        $envKey = 'CUSTOM_'.Str::upper(Str::slug($validated['name'], '_')).'_API_KEY';
 
         if (CustomAiPlatform::where('api_key_env', $envKey)->exists()) {
             return response()->json([
@@ -1012,13 +1081,13 @@ class DashboardController extends Controller
         }
 
         $platform = CustomAiPlatform::create([
-            'name'          => $validated['name'],
-            'website_url'   => $validated['website_url'] ?? null,
-            'api_base_url'  => $validated['api_base_url'],
+            'name' => $validated['name'],
+            'website_url' => $validated['website_url'] ?? null,
+            'api_base_url' => $validated['api_base_url'],
             'default_model' => $validated['default_model'],
-            'api_key_env'   => $envKey,
-            'auth_type'     => $validated['auth_type'],
-            'auth_header'   => $validated['auth_header'] ?? null,
+            'api_key_env' => $envKey,
+            'auth_type' => $validated['auth_type'],
+            'auth_header' => $validated['auth_header'] ?? null,
         ]);
 
         // Platform-level (business_id null) — matches AIRouter/CustomAiPlatform's
@@ -1046,7 +1115,7 @@ class DashboardController extends Controller
         // OmniVoice server media:register-mcp installs) — never another
         // tenant's. See McpServer's docblock for why this is filtered here
         // rather than via a global scope.
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        $businessId = Auth::user()->business_id;
 
         $servers = McpServer::where(function ($q) use ($businessId) {
             $q->whereNull('business_id');
@@ -1061,18 +1130,18 @@ class DashboardController extends Controller
     public function apiMcpServerCreate(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name'      => 'required|string|max:100',
+            'name' => 'required|string|max:100',
             'transport' => 'required|in:stdio,sse,http',
-            'command'   => 'nullable|string|max:500',
-            'url'       => 'nullable|url|max:500',
-            'args'      => 'nullable|array',
-            'env_vars'  => 'nullable|array',
+            'command' => 'nullable|string|max:500',
+            'url' => 'nullable|url|max:500',
+            'args' => 'nullable|array',
+            'env_vars' => 'nullable|array',
         ]);
 
         // A server created from a tenant's own dashboard is theirs alone —
         // platform-wide (business_id null) servers are operator-provisioned
         // only (e.g. media:register-mcp), never created through this endpoint.
-        $validated['business_id'] = \Illuminate\Support\Facades\Auth::user()->business_id;
+        $validated['business_id'] = Auth::user()->business_id;
 
         $server = McpServer::create($validated);
         IngestMcpServerCapabilities::dispatch($server->id);
@@ -1084,7 +1153,7 @@ class DashboardController extends Controller
     {
         // Only a server this tenant owns — never a platform-wide (null) one,
         // never another tenant's.
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        $businessId = Auth::user()->business_id;
 
         McpServer::where('id', $id)->where('business_id', $businessId)->firstOrFail()->delete();
 
@@ -1093,7 +1162,7 @@ class DashboardController extends Controller
 
     // ─── Social Media — Page & OAuth ─────────────────────────────────────────
 
-    public function social(): \Illuminate\View\View
+    public function social(): View
     {
         return view('social');
     }
@@ -1108,15 +1177,15 @@ class DashboardController extends Controller
      */
     private function loadTenantCredentialsIntoConfig(string $platform): void
     {
-        $businessId = \Illuminate\Support\Facades\Auth::user()?->business_id;
+        $businessId = Auth::user()?->business_id;
         if (! $businessId) {
             return;
         }
 
-        $idEnvKey     = $platform === 'tiktok' ? 'SOCIAL_TIKTOK_CLIENT_KEY' : 'SOCIAL_' . strtoupper($platform) . '_CLIENT_ID';
-        $secretEnvKey = 'SOCIAL_' . strtoupper($platform) . '_CLIENT_SECRET';
+        $idEnvKey = $platform === 'tiktok' ? 'SOCIAL_TIKTOK_CLIENT_KEY' : 'SOCIAL_'.strtoupper($platform).'_CLIENT_ID';
+        $secretEnvKey = 'SOCIAL_'.strtoupper($platform).'_CLIENT_SECRET';
 
-        $clientId     = $this->credentials->retrieve($idEnvKey, $businessId);
+        $clientId = $this->credentials->retrieve($idEnvKey, $businessId);
         $clientSecret = $this->credentials->retrieve($secretEnvKey, $businessId);
 
         if (! $clientId || ! $clientSecret) {
@@ -1125,7 +1194,7 @@ class DashboardController extends Controller
 
         $idConfigKey = $platform === 'tiktok' ? 'services.tiktok.client_key' : "services.{$platform}.client_id";
         config([
-            $idConfigKey                       => $clientId,
+            $idConfigKey => $clientId,
             "services.{$platform}.client_secret" => $clientSecret,
         ]);
 
@@ -1138,10 +1207,10 @@ class DashboardController extends Controller
         }
     }
 
-    public function socialInstagramRedirect(): \Illuminate\Http\RedirectResponse
+    public function socialInstagramRedirect(): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('instagram');
-        $instagram = new InstagramService();
+        $instagram = new InstagramService;
 
         if (! $instagram->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'Instagram API credentials are not configured. Set SOCIAL_INSTAGRAM_CLIENT_ID and SOCIAL_INSTAGRAM_CLIENT_SECRET in .env');
@@ -1153,12 +1222,12 @@ class DashboardController extends Controller
         return redirect($data['url']);
     }
 
-    public function socialInstagramCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialInstagramCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('instagram');
 
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'Instagram authorization denied: ' . $request->get('error_description'));
+            return redirect('/dashboard/social')->with('error', 'Instagram authorization denied: '.$request->get('error_description'));
         }
 
         if ($request->get('state') !== session('oauth_instagram_state')) {
@@ -1166,15 +1235,15 @@ class DashboardController extends Controller
         }
         session()->forget('oauth_instagram_state');
 
-        $code      = $request->get('code');
-        $instagram = new InstagramService();
+        $code = $request->get('code');
+        $instagram = new InstagramService;
 
         try {
             $tokenData = $instagram->exchangeCode($code);
 
             // Fetch user profile to get platform_user_id and handle
-            $profile = \Illuminate\Support\Facades\Http::get('https://graph.instagram.com/me', [
-                'fields'       => 'id,username',
+            $profile = Http::get('https://graph.instagram.com/me', [
+                'fields' => 'id,username',
                 'access_token' => $tokenData['access_token'],
             ])->json();
 
@@ -1182,11 +1251,11 @@ class DashboardController extends Controller
                 ['platform' => 'instagram', 'handle' => $profile['username'] ?? 'unknown'],
                 [
                     'platform_user_id' => $profile['id'] ?? null,
-                    'access_token'     => $tokenData['access_token'],
+                    'access_token' => $tokenData['access_token'],
                     'token_expires_at' => isset($tokenData['expires_in']) ? now()->addSeconds($tokenData['expires_in']) : null,
-                    'is_connected'     => true,
-                    'last_error'       => null,
-                    'last_synced_at'   => now(),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'instagram');
@@ -1195,101 +1264,106 @@ class DashboardController extends Controller
             return redirect('/dashboard/social')->with('success', 'Instagram connected successfully');
         } catch (\Throwable $e) {
             Log::error('Instagram OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect Instagram: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect Instagram: '.$e->getMessage());
         }
     }
 
     // ─── Social OAuth — Twitter ───────────────────────────────────────────────
 
-    public function socialTwitterRedirect(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialTwitterRedirect(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('twitter');
-        $svc = new TwitterService();
+        $svc = new TwitterService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'Twitter API credentials not configured. Save them in the Credentials tab first.');
         }
         $codeVerifier = bin2hex(random_bytes(32));
         $data = $svc->getAuthorizationUrl($codeVerifier);
         session(['oauth_twitter_verifier' => $data['code_verifier'], 'oauth_twitter_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialTwitterCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialTwitterCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('twitter');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'Twitter authorization denied: ' . $request->get('error_description'));
+            return redirect('/dashboard/social')->with('error', 'Twitter authorization denied: '.$request->get('error_description'));
         }
         if ($request->get('state') !== session('oauth_twitter_state')) {
             return redirect('/dashboard/social')->with('error', 'Twitter OAuth state mismatch — possible CSRF.');
         }
-        $svc = new TwitterService();
+        $svc = new TwitterService;
         try {
-            $tokenData    = $svc->exchangeCode($request->get('code'), session('oauth_twitter_verifier'));
-            $profile      = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+            $tokenData = $svc->exchangeCode($request->get('code'), session('oauth_twitter_verifier'));
+            $profile = Http::withToken($tokenData['access_token'])
                 ->get('https://api.twitter.com/2/users/me', ['user.fields' => 'username'])->json();
-            $userId       = $profile['data']['id']       ?? null;
-            $username     = $profile['data']['username'] ?? 'unknown';
+            $userId = $profile['data']['id'] ?? null;
+            $username = $profile['data']['username'] ?? 'unknown';
             $account = SocialAccount::updateOrCreate(
                 ['platform' => 'twitter', 'handle' => $username],
                 [
                     'platform_user_id' => $userId,
-                    'access_token'     => $tokenData['access_token'],
-                    'refresh_token'    => $tokenData['refresh_token'] ?? null,
+                    'access_token' => $tokenData['access_token'],
+                    'refresh_token' => $tokenData['refresh_token'] ?? null,
                     'token_expires_at' => isset($tokenData['expires_in']) ? now()->addSeconds($tokenData['expires_in']) : null,
-                    'is_connected'     => true,
-                    'last_error'       => null,
-                    'last_synced_at'   => now(),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'twitter');
             TestSocialConnectionJob::dispatch($account);
             session()->forget(['oauth_twitter_verifier', 'oauth_twitter_state']);
+
             return redirect('/dashboard/social')->with('success', 'Twitter / X connected successfully.');
         } catch (\Throwable $e) {
             Log::error('Twitter OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect Twitter: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect Twitter: '.$e->getMessage());
         }
     }
 
     // ─── Social OAuth — LinkedIn ──────────────────────────────────────────────
 
-    public function socialLinkedInRedirect(): \Illuminate\Http\RedirectResponse
+    public function socialLinkedInRedirect(): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('linkedin');
-        $svc = new LinkedInService();
+        $svc = new LinkedInService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'LinkedIn API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_linkedin_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialLinkedInCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialLinkedInCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('linkedin');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'LinkedIn authorization denied: ' . $request->get('error_description'));
+            return redirect('/dashboard/social')->with('error', 'LinkedIn authorization denied: '.$request->get('error_description'));
         }
         if ($request->get('state') !== session('oauth_linkedin_state')) {
             return redirect('/dashboard/social')->with('error', 'LinkedIn OAuth state mismatch — possible CSRF.');
         }
-        $svc = new LinkedInService();
+        $svc = new LinkedInService;
         try {
             $tokenData = $svc->exchangeCode($request->get('code'));
             // OIDC userinfo endpoint — works with the modern openid+profile+email scopes.
             // Old /v2/me required deprecated r_liteprofile.
-            $profile   = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+            $profile = Http::withToken($tokenData['access_token'])
                 ->get('https://api.linkedin.com/v2/userinfo')->json();
-            $userId    = $profile['sub']  ?? null;  // OIDC subject = LinkedIn person URN suffix
-            $name      = $profile['name'] ?? trim(($profile['given_name'] ?? '') . ' ' . ($profile['family_name'] ?? '')) ?: 'unknown';
+            $userId = $profile['sub'] ?? null;  // OIDC subject = LinkedIn person URN suffix
+            $name = $profile['name'] ?? trim(($profile['given_name'] ?? '').' '.($profile['family_name'] ?? '')) ?: 'unknown';
 
             // Fetch organizations the user admins — store for org selection
-            $orgsResponse = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+            $orgsResponse = Http::withToken($tokenData['access_token'])
                 ->withHeaders(['X-Restli-Protocol-Version' => '2.0.0'])
                 ->get('https://api.linkedin.com/v2/organizationAcls', [
-                    'q'    => 'roleAssignee',
+                    'q' => 'roleAssignee',
                     'role' => 'ADMINISTRATOR',
                 ]);
 
@@ -1297,14 +1371,16 @@ class DashboardController extends Controller
             if ($orgsResponse->ok()) {
                 foreach ($orgsResponse->json('elements', []) as $acl) {
                     $orgUrn = $acl['organization'] ?? null;
-                    if (! $orgUrn) continue;
+                    if (! $orgUrn) {
+                        continue;
+                    }
 
                     // Resolve a human-readable name. organizationAcls returns just the URN;
                     // hit /v2/organizations/{id} to get localizedName. Fail open to the URN.
-                    $orgId   = (int) str_replace('urn:li:organization:', '', $orgUrn);
+                    $orgId = (int) str_replace('urn:li:organization:', '', $orgUrn);
                     $orgName = $orgUrn;
                     if ($orgId > 0) {
-                        $orgDetail = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+                        $orgDetail = Http::withToken($tokenData['access_token'])
                             ->withHeaders(['X-Restli-Protocol-Version' => '2.0.0'])
                             ->timeout(8)
                             ->get("https://api.linkedin.com/v2/organizations/{$orgId}");
@@ -1320,8 +1396,8 @@ class DashboardController extends Controller
             // Prefer the org whose name fuzzy-matches the business name (e.g.
             // "Aviva Healthcare" tenant → "Aviva Healthcare" LinkedIn page).
             // Fall back to first in list. Owner can switch via the picker.
-            $business      = \Illuminate\Support\Facades\Auth::user()->business;
-            $businessName  = mb_strtolower($business?->name ?? '');
+            $business = Auth::user()->business;
+            $businessName = mb_strtolower($business?->name ?? '');
             $defaultOrgUrn = null;
             foreach ($organizations as $org) {
                 if ($businessName && stripos(mb_strtolower($org['name']), $businessName) !== false) {
@@ -1335,102 +1411,106 @@ class DashboardController extends Controller
                 ['platform' => 'linkedin', 'handle' => $userId ?? $name],
                 [
                     'platform_user_id' => $userId,
-                    'display_name'     => $name,
-                    'access_token'     => $tokenData['access_token'],
-                    'refresh_token'    => $tokenData['refresh_token'] ?? null,
+                    'display_name' => $name,
+                    'access_token' => $tokenData['access_token'],
+                    'refresh_token' => $tokenData['refresh_token'] ?? null,
                     'token_expires_at' => isset($tokenData['expires_in']) ? now()->addSeconds($tokenData['expires_in']) : null,
-                    'metadata'         => [
-                        'organization_urn'  => $defaultOrgUrn,
-                        'organizations'     => $organizations,
+                    'metadata' => [
+                        'organization_urn' => $defaultOrgUrn,
+                        'organizations' => $organizations,
                     ],
-                    'is_connected'     => true,
-                    'last_error'       => null,
-                    'last_synced_at'   => now(),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'linkedin');
             TestSocialConnectionJob::dispatch($account);
             session()->forget('oauth_linkedin_state');
-            $orgMsg = $defaultOrgUrn ? ' (' . count($organizations) . ' organization(s) found)' : '';
+            $orgMsg = $defaultOrgUrn ? ' ('.count($organizations).' organization(s) found)' : '';
+
             return redirect('/dashboard/social')->with('success', "LinkedIn connected successfully{$orgMsg}.");
         } catch (\Throwable $e) {
             Log::error('LinkedIn OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect LinkedIn: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect LinkedIn: '.$e->getMessage());
         }
     }
 
     // ─── Social OAuth — Facebook ──────────────────────────────────────────────
 
-    public function socialFacebookRedirect(): \Illuminate\Http\RedirectResponse
+    public function socialFacebookRedirect(): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('facebook');
-        $svc = new FacebookService();
+        $svc = new FacebookService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'Facebook API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_facebook_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialFacebookCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialFacebookCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('facebook');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'Facebook authorization denied: ' . $request->get('error_description'));
+            return redirect('/dashboard/social')->with('error', 'Facebook authorization denied: '.$request->get('error_description'));
         }
         $receivedState = (string) $request->get('state');
         $expectedState = (string) session('oauth_facebook_state');
         if ($receivedState !== $expectedState) {
-            \Illuminate\Support\Facades\Log::warning('[FB OAuth] state mismatch', [
+            Log::warning('[FB OAuth] state mismatch', [
                 'received_present' => $receivedState !== '',
                 'expected_present' => $expectedState !== '',
-                'received_len'     => strlen($receivedState),
-                'expected_len'     => strlen($expectedState),
-                'session_id'       => session()->getId(),
+                'received_len' => strlen($receivedState),
+                'expected_len' => strlen($expectedState),
+                'session_id' => session()->getId(),
             ]);
             $hint = $expectedState === ''
                 ? 'no stored state in this session — likely opened in a new tab or session expired'
                 : ($receivedState === ''
                     ? 'Facebook returned no state parameter'
                     : 'states differ — likely a stale retry, click Connect once more from a single fresh tab');
+
             return redirect('/dashboard/social')->with('error', "Facebook OAuth state mismatch ({$hint}).");
         }
-        $svc = new FacebookService();
+        $svc = new FacebookService;
         try {
-            $tokenData   = $svc->exchangeCode($request->get('code'));
-            $userToken   = $tokenData['user_access_token'];
+            $tokenData = $svc->exchangeCode($request->get('code'));
+            $userToken = $tokenData['user_access_token'];
 
             // Fetch ALL managed pages and create/update a SocialAccount per page
-            $pagesResponse = \Illuminate\Support\Facades\Http::get(
+            $pagesResponse = Http::get(
                 'https://graph.facebook.com/v19.0/me/accounts',
                 ['access_token' => $userToken]
             );
 
-            $pages     = $pagesResponse->ok() ? $pagesResponse->json('data', []) : [];
+            $pages = $pagesResponse->ok() ? $pagesResponse->json('data', []) : [];
             $pageCount = 0;
 
             $igCount = 0;
             foreach ($pages as $page) {
-                $pageId    = $page['id'];
-                $pageName  = $page['name'] ?? 'Facebook Page';
+                $pageId = $page['id'];
+                $pageName = $page['name'] ?? 'Facebook Page';
                 $pageToken = $page['access_token'] ?? $userToken;
 
                 $fbAccount = SocialAccount::updateOrCreate(
                     ['platform' => 'facebook', 'handle' => $pageId],
                     [
                         'platform_user_id' => $pageId,
-                        'display_name'     => $pageName,
-                        'access_token'     => $pageToken,
+                        'display_name' => $pageName,
+                        'access_token' => $pageToken,
                         'token_expires_at' => null, // page tokens don't expire
-                        'metadata'         => [
+                        'metadata' => [
                             'user_access_token' => $userToken,
-                            'page_id'           => $pageId,
-                            'page_name'         => $pageName,
+                            'page_id' => $pageId,
+                            'page_name' => $pageName,
                         ],
-                        'is_connected'  => true,
-                        'last_error'    => null,
-                        'last_synced_at'=> now(),
+                        'is_connected' => true,
+                        'last_error' => null,
+                        'last_synced_at' => now(),
                     ]
                 );
                 EvaluateSocialAccount::dispatch($fbAccount->id, 'facebook');
@@ -1442,13 +1522,13 @@ class DashboardController extends Controller
                 // so this is how Postiz/Buffer/Hootsuite handle IG — no separate
                 // IG OAuth flow needed. The page access token is used for posting.
                 try {
-                    $igLinkResp = \Illuminate\Support\Facades\Http::get(
+                    $igLinkResp = Http::get(
                         "https://graph.facebook.com/v19.0/{$pageId}",
                         ['fields' => 'instagram_business_account', 'access_token' => $pageToken]
                     );
                     $igId = $igLinkResp->json('instagram_business_account.id');
                     if ($igId) {
-                        $igInfo = \Illuminate\Support\Facades\Http::get(
+                        $igInfo = Http::get(
                             "https://graph.facebook.com/v19.0/{$igId}",
                             ['fields' => 'username,name,profile_picture_url,followers_count', 'access_token' => $pageToken]
                         )->json();
@@ -1457,19 +1537,19 @@ class DashboardController extends Controller
                             ['platform' => 'instagram', 'handle' => $igHandle],
                             [
                                 'platform_user_id' => $igId,
-                                'display_name'     => $igInfo['name'] ?? $igInfo['username'] ?? $igHandle,
-                                'access_token'     => $pageToken, // page token grants IG access
+                                'display_name' => $igInfo['name'] ?? $igInfo['username'] ?? $igHandle,
+                                'access_token' => $pageToken, // page token grants IG access
                                 'token_expires_at' => null,
-                                'follower_count'   => (int) ($igInfo['followers_count'] ?? 0),
-                                'metadata'         => [
-                                    'ig_business_id'    => $igId,
-                                    'linked_page_id'    => $pageId,
-                                    'linked_page_name'  => $pageName,
-                                    'profile_picture'   => $igInfo['profile_picture_url'] ?? null,
+                                'follower_count' => (int) ($igInfo['followers_count'] ?? 0),
+                                'metadata' => [
+                                    'ig_business_id' => $igId,
+                                    'linked_page_id' => $pageId,
+                                    'linked_page_name' => $pageName,
+                                    'profile_picture' => $igInfo['profile_picture_url'] ?? null,
                                 ],
-                                'is_connected'  => true,
-                                'last_error'    => null,
-                                'last_synced_at'=> now(),
+                                'is_connected' => true,
+                                'last_error' => null,
+                                'last_synced_at' => now(),
                             ]
                         );
                         EvaluateSocialAccount::dispatch($igAccount->id, 'instagram');
@@ -1477,25 +1557,25 @@ class DashboardController extends Controller
                         $igCount++;
                     }
                 } catch (\Throwable $e) {
-                    Log::warning("[Instagram] auto-link failed for page {$pageId}: " . $e->getMessage());
+                    Log::warning("[Instagram] auto-link failed for page {$pageId}: ".$e->getMessage());
                 }
             }
 
             // Fallback: if no pages returned, store with the single page from exchangeCode
             if ($pageCount === 0) {
-                $pageId   = $tokenData['page_id']   ?? 'page';
+                $pageId = $tokenData['page_id'] ?? 'page';
                 $pageName = $tokenData['page_name'] ?? 'Facebook Page';
                 $fbAccount = SocialAccount::updateOrCreate(
                     ['platform' => 'facebook', 'handle' => $pageId],
                     [
                         'platform_user_id' => $pageId,
-                        'display_name'     => $pageName,
-                        'access_token'     => $tokenData['page_access_token'],
+                        'display_name' => $pageName,
+                        'access_token' => $tokenData['page_access_token'],
                         'token_expires_at' => null,
-                        'metadata'         => ['user_access_token' => $userToken, 'page_id' => $pageId, 'page_name' => $pageName],
-                        'is_connected'     => true,
-                        'last_error'       => null,
-                        'last_synced_at'   => now(),
+                        'metadata' => ['user_access_token' => $userToken, 'page_id' => $pageId, 'page_name' => $pageName],
+                        'is_connected' => true,
+                        'last_error' => null,
+                        'last_synced_at' => now(),
                     ]
                 );
                 EvaluateSocialAccount::dispatch($fbAccount->id, 'facebook');
@@ -1505,123 +1585,131 @@ class DashboardController extends Controller
 
             session()->forget('oauth_facebook_state');
             $igSuffix = ($igCount ?? 0) > 0 ? " · {$igCount} Instagram account(s) auto-linked" : '';
+
             return redirect('/dashboard/social')->with('success', "Facebook connected: {$pageCount} page(s) linked{$igSuffix}.");
         } catch (\Throwable $e) {
             Log::error('Facebook OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect Facebook: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect Facebook: '.$e->getMessage());
         }
     }
 
     // ─── Social OAuth — TikTok ────────────────────────────────────────────────
 
-    public function socialTikTokRedirect(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialTikTokRedirect(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('tiktok');
-        $svc = new TikTokService();
+        $svc = new TikTokService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'TikTok API credentials not configured. Save them in the Credentials tab first.');
         }
         $codeVerifier = bin2hex(random_bytes(32));
         $data = $svc->getAuthorizationUrl($codeVerifier);
         session(['oauth_tiktok_verifier' => $data['code_verifier'], 'oauth_tiktok_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialTikTokCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialTikTokCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('tiktok');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'TikTok authorization denied: ' . $request->get('error_description', $request->get('error')));
+            return redirect('/dashboard/social')->with('error', 'TikTok authorization denied: '.$request->get('error_description', $request->get('error')));
         }
         if ($request->get('state') !== session('oauth_tiktok_state')) {
             return redirect('/dashboard/social')->with('error', 'TikTok OAuth state mismatch — possible CSRF.');
         }
-        $svc = new TikTokService();
+        $svc = new TikTokService;
         try {
             $tokenData = $svc->exchangeCode($request->get('code'), session('oauth_tiktok_verifier'));
-            $openId    = $tokenData['open_id'] ?? null;
+            $openId = $tokenData['open_id'] ?? null;
             // Fetch creator info — v2 endpoint is GET on open.tiktokapis.com with
             // `fields` as a query parameter. The legacy open.tiktok.com host 404s.
-            $profile   = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+            $profile = Http::withToken($tokenData['access_token'])
                 ->get('https://open.tiktokapis.com/v2/user/info/', ['fields' => 'open_id,display_name,avatar_url'])
                 ->json('data.user', []);
-            $handle    = $openId ?? 'tiktok_user';
+            $handle = $openId ?? 'tiktok_user';
             $account = SocialAccount::updateOrCreate(
                 ['platform' => 'tiktok', 'handle' => $handle],
                 [
                     'platform_user_id' => $openId,
-                    'display_name'     => $profile['display_name'] ?? null,
-                    'access_token'     => $tokenData['access_token'],
-                    'refresh_token'    => $tokenData['refresh_token'] ?? null,
+                    'display_name' => $profile['display_name'] ?? null,
+                    'access_token' => $tokenData['access_token'],
+                    'refresh_token' => $tokenData['refresh_token'] ?? null,
                     'token_expires_at' => isset($tokenData['expires_in']) ? now()->addSeconds($tokenData['expires_in']) : null,
-                    'is_connected'     => true,
-                    'last_error'       => null,
-                    'last_synced_at'   => now(),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'tiktok');
             TestSocialConnectionJob::dispatch($account);
             session()->forget(['oauth_tiktok_verifier', 'oauth_tiktok_state']);
+
             return redirect('/dashboard/social')->with('success', 'TikTok connected successfully.');
         } catch (\Throwable $e) {
             Log::error('TikTok OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect TikTok: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect TikTok: '.$e->getMessage());
         }
     }
 
     // ─── Social OAuth — YouTube ───────────────────────────────────────────────
 
-    public function socialYouTubeRedirect(): \Illuminate\Http\RedirectResponse
+    public function socialYouTubeRedirect(): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('youtube');
-        $svc = new YouTubeService();
+        $svc = new YouTubeService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'YouTube API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_youtube_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialYouTubeCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialYouTubeCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('youtube');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'YouTube authorization denied: ' . $request->get('error'));
+            return redirect('/dashboard/social')->with('error', 'YouTube authorization denied: '.$request->get('error'));
         }
         if ($request->get('state') !== session('oauth_youtube_state')) {
             return redirect('/dashboard/social')->with('error', 'YouTube OAuth state mismatch — possible CSRF.');
         }
-        $svc = new YouTubeService();
+        $svc = new YouTubeService;
         try {
             $tokenData = $svc->exchangeCode($request->get('code'));
             // Fetch channel info
-            $channel   = \Illuminate\Support\Facades\Http::withToken($tokenData['access_token'])
+            $channel = Http::withToken($tokenData['access_token'])
                 ->get('https://www.googleapis.com/youtube/v3/channels', ['part' => 'snippet', 'mine' => 'true'])
                 ->json('items.0', []);
-            $channelId    = $channel['id']                       ?? null;
-            $channelTitle = $channel['snippet']['title']         ?? 'YouTube Channel';
-            $handle       = $channel['snippet']['customUrl']     ?? $channelId ?? 'youtube';
+            $channelId = $channel['id'] ?? null;
+            $channelTitle = $channel['snippet']['title'] ?? 'YouTube Channel';
+            $handle = $channel['snippet']['customUrl'] ?? $channelId ?? 'youtube';
             $account = SocialAccount::updateOrCreate(
                 ['platform' => 'youtube', 'handle' => ltrim($handle, '@')],
                 [
                     'platform_user_id' => $channelId,
-                    'display_name'     => $channelTitle,
-                    'access_token'     => $tokenData['access_token'],
-                    'refresh_token'    => $tokenData['refresh_token'] ?? null,
+                    'display_name' => $channelTitle,
+                    'access_token' => $tokenData['access_token'],
+                    'refresh_token' => $tokenData['refresh_token'] ?? null,
                     'token_expires_at' => isset($tokenData['expires_in']) ? now()->addSeconds($tokenData['expires_in']) : null,
-                    'is_connected'     => true,
-                    'last_error'       => null,
-                    'last_synced_at'   => now(),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'youtube');
             TestSocialConnectionJob::dispatch($account);
             session()->forget('oauth_youtube_state');
+
             return redirect('/dashboard/social')->with('success', "YouTube channel \"{$channelTitle}\" connected successfully.");
         } catch (\Throwable $e) {
             Log::error('YouTube OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect YouTube: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect YouTube: '.$e->getMessage());
         }
     }
 
@@ -1645,16 +1733,17 @@ class DashboardController extends Controller
         $scope = $request->get('scope');
         if ($scope === 'inbox') {
             $query->whereIn('moderation_status', ['pending', 'rejected'])
-                  ->orWhere(function ($q) {
-                      $q->whereIn('status', ['scheduled', 'draft'])
+                ->orWhere(function ($q) {
+                    $q->whereIn('status', ['scheduled', 'draft'])
                         ->whereIn('moderation_status', ['pending', 'approved']);
-                  });
+                });
         } elseif ($scope !== 'all' && $week = $request->get('week')) {
             try {
-                $start = \Carbon\Carbon::parse($week)->startOfWeek();
-                $end   = $start->copy()->endOfWeek();
+                $start = Carbon::parse($week)->startOfWeek();
+                $end = $start->copy()->endOfWeek();
                 $query->whereBetween('scheduled_at', [$start, $end]);
-            } catch (\Throwable) {}
+            } catch (\Throwable) {
+            }
         }
 
         $entries = $query->orderBy('scheduled_at')->paginate((int) $request->get('per_page', 50));
@@ -1665,36 +1754,36 @@ class DashboardController extends Controller
     public function apiCreateCalendarEntry(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'title'             => 'required|string|max:255',
-            'platform'          => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
-            'content_type'      => 'required|in:reel,story,post,thread,carousel,live,ad,video,short',
-            'draft_content'     => 'nullable|string',
-            'status'            => 'in:draft,scheduled,pending_approval',
+            'title' => 'required|string|max:255',
+            'platform' => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
+            'content_type' => 'required|in:reel,story,post,thread,carousel,live,ad,video,short',
+            'draft_content' => 'nullable|string',
+            'status' => 'in:draft,scheduled,pending_approval',
             'moderation_status' => 'sometimes|in:pending,approved,rejected,auto_approved',
-            'scheduled_at'      => 'nullable|date',
-            'hashtags'          => 'nullable|array',
-            'metadata'          => 'nullable|array',
-            'enrich_with_ai'    => 'sometimes|boolean',
+            'scheduled_at' => 'nullable|date',
+            'hashtags' => 'nullable|array',
+            'metadata' => 'nullable|array',
+            'enrich_with_ai' => 'sometimes|boolean',
             // Optional uploaded video — overrides AI video generation. Max 50MB
             // matches TikTok's published-video limit. Common containers only.
-            'video'             => 'nullable|file|mimetypes:video/mp4,video/quicktime,video/webm|max:51200',
+            'video' => 'nullable|file|mimetypes:video/mp4,video/quicktime,video/webm|max:51200',
         ]);
 
         // Handle uploaded video — store it and pre-populate metadata.video so the
         // enrich job skips AI generation for this entry.
         if ($request->hasFile('video')) {
-            $file       = $request->file('video');
-            $storageKey = 'uploads/videos/' . \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
+            $file = $request->file('video');
+            $storageKey = 'uploads/videos/'.Str::uuid().'.'.$file->getClientOriginalExtension();
             try {
-                \Illuminate\Support\Facades\Storage::disk('minio')->put($storageKey, file_get_contents($file->getRealPath()));
+                Storage::disk('minio')->put($storageKey, file_get_contents($file->getRealPath()));
             } catch (\Throwable) {
-                \Illuminate\Support\Facades\Storage::put($storageKey, file_get_contents($file->getRealPath()));
+                Storage::put($storageKey, file_get_contents($file->getRealPath()));
             }
-            $validated['metadata']            = (array) ($validated['metadata'] ?? []);
-            $validated['metadata']['video']   = [
+            $validated['metadata'] = (array) ($validated['metadata'] ?? []);
+            $validated['metadata']['video'] = [
                 'storage_key' => $storageKey,
-                'source'      => 'manual_upload',
-                'duration'    => null,
+                'source' => 'manual_upload',
+                'duration' => null,
             ];
         }
         unset($validated['video']);
@@ -1704,12 +1793,13 @@ class DashboardController extends Controller
         // conversion the wall-clock time would be stored as UTC and posts would
         // fire 5 hours late for Pakistan tenants.
         if (! empty($validated['scheduled_at'])) {
-            $business = \Illuminate\Support\Facades\Auth::user()?->business;
+            $business = Auth::user()?->business;
             $tz = (string) ($business?->settings['timezone'] ?? 'Asia/Karachi');
             try {
-                $validated['scheduled_at'] = \Carbon\Carbon::parse($validated['scheduled_at'], $tz)
+                $validated['scheduled_at'] = Carbon::parse($validated['scheduled_at'], $tz)
                     ->setTimezone('UTC');
-            } catch (\Throwable) { /* keep as-is if parse fails */ }
+            } catch (\Throwable) { /* keep as-is if parse fails */
+            }
         }
 
         // Default to 'pending' so the owner sees a TG approval card. The DB default
@@ -1722,10 +1812,10 @@ class DashboardController extends Controller
         // Validate platform/content_type combo
         $invalid = [
             'instagram' => ['thread', 'video'],
-            'twitter'   => ['reel', 'story', 'carousel', 'video', 'short'],
-            'linkedin'  => ['reel', 'story', 'video', 'short'],
-            'facebook'  => ['thread', 'short'],
-            'youtube'   => ['thread', 'story', 'live', 'ad'],
+            'twitter' => ['reel', 'story', 'carousel', 'video', 'short'],
+            'linkedin' => ['reel', 'story', 'video', 'short'],
+            'facebook' => ['thread', 'short'],
+            'youtube' => ['thread', 'story', 'live', 'ad'],
         ];
 
         if (isset($invalid[$validated['platform']]) && in_array($validated['content_type'], $invalid[$validated['platform']])) {
@@ -1738,7 +1828,7 @@ class DashboardController extends Controller
         // Don't block on failed posts, rejected drafts, or empty placeholders that
         // are still in the system (so old junk doesn't block fresh entries).
         if (! empty($validated['scheduled_at'])) {
-            $time = \Carbon\Carbon::parse($validated['scheduled_at']);
+            $time = Carbon::parse($validated['scheduled_at']);
             $conflict = ContentCalendar::where('platform', $validated['platform'])
                 ->whereNotIn('status', ['failed', 'draft'])
                 ->whereNotIn('moderation_status', ['rejected'])
@@ -1770,7 +1860,7 @@ class DashboardController extends Controller
         // The agent updates the same calendar entry — owner gets the refined
         // version on their TG approval card.
         if ($enrich) {
-            \App\Jobs\EnrichCalendarEntryJob::dispatch($entry->id);
+            EnrichCalendarEntryJob::dispatch($entry->id);
         }
 
         return response()->json($entry, 201);
@@ -1778,34 +1868,35 @@ class DashboardController extends Controller
 
     public function apiUpdateCalendarEntry(Request $request, string $id): JsonResponse
     {
-        $entry     = ContentCalendar::findOrFail($id);
+        $entry = ContentCalendar::findOrFail($id);
         // status/moderation_status are deliberately NOT accepted here (ADR-0002,
         // G2-1) — generic edit can no longer set publication state directly.
         // Approve/reject/publish are separate, named commands
         // (CalendarApprovalService, SocialPublisher) that own their own
         // transitions and guard the current state before changing it.
         $validated = $request->validate([
-            'title'                => 'sometimes|string|max:255',
-            'draft_content'        => 'nullable|string',
-            'scheduled_at'         => 'nullable|date',
-            'hashtags'             => 'nullable|array',
-            'metadata'             => 'nullable|array',
+            'title' => 'sometimes|string|max:255',
+            'draft_content' => 'nullable|string',
+            'scheduled_at' => 'nullable|date',
+            'hashtags' => 'nullable|array',
+            'metadata' => 'nullable|array',
         ]);
 
         // Same tz handling as create — datetime-local input is wall-clock in
         // the business's tz; convert to UTC before storing.
         if (! empty($validated['scheduled_at'])) {
-            $business = \Illuminate\Support\Facades\Auth::user()?->business;
+            $business = Auth::user()?->business;
             $tz = (string) ($business?->settings['timezone'] ?? 'Asia/Karachi');
             try {
-                $validated['scheduled_at'] = \Carbon\Carbon::parse($validated['scheduled_at'], $tz)
+                $validated['scheduled_at'] = Carbon::parse($validated['scheduled_at'], $tz)
                     ->setTimezone('UTC');
-            } catch (\Throwable) {}
+            } catch (\Throwable) {
+            }
         }
 
         // Scheduling conflict check on reschedule
         if (! empty($validated['scheduled_at'])) {
-            $time = \Carbon\Carbon::parse($validated['scheduled_at']);
+            $time = Carbon::parse($validated['scheduled_at']);
             $conflict = ContentCalendar::where('platform', $entry->platform)
                 ->where('id', '!=', $entry->id)
                 ->where('status', '!=', 'failed')
@@ -1826,7 +1917,7 @@ class DashboardController extends Controller
             && $validated['draft_content'] !== $entry->draft_content;
 
         if ($contentChanged && in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
-            app(\App\Services\Content\CalendarApprovalService::class)
+            app(CalendarApprovalService::class)
                 ->invalidateApproval($entry, 'draft_content edited after approval');
             $entry->refresh();
         }
@@ -1846,7 +1937,7 @@ class DashboardController extends Controller
             ->where('id', $id)
             ->firstOrFail();
 
-        $userBusinessId = \Illuminate\Support\Facades\Auth::user()?->business_id;
+        $userBusinessId = Auth::user()?->business_id;
         if ($userBusinessId && $entry->business_id && $entry->business_id !== $userBusinessId) {
             return response()->json(['error' => 'Not your entry'], 403);
         }
@@ -1865,10 +1956,10 @@ class DashboardController extends Controller
         $entry = ContentCalendar::findOrFail($id);
 
         try {
-            $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
-                entry:         $entry,
+            $entry = app(CalendarApprovalService::class)->approve(
+                entry: $entry,
                 operatorEmail: auth()->user()?->email ?? 'operator',
-                via:           'dashboard',
+                via: 'dashboard',
             );
         } catch (\DomainException $e) {
             return response()->json(['error' => $e->getMessage()], 409);
@@ -1886,7 +1977,7 @@ class DashboardController extends Controller
     public function apiFanOutCalendarEntry(Request $request, string $id): JsonResponse
     {
         $validated = $request->validate([
-            'platforms'   => 'required|array|min:1|max:5',
+            'platforms' => 'required|array|min:1|max:5',
             'platforms.*' => 'required|string|in:tiktok,instagram,facebook,twitter,linkedin',
         ]);
 
@@ -1896,7 +1987,7 @@ class DashboardController extends Controller
             return response()->json(['error' => 'Only an approved idea can be fanned out.'], 422);
         }
 
-        $result = app(\App\Services\Creative\CreativeSupplyChain::class)
+        $result = app(CreativeSupplyChain::class)
             ->fanOut($entry, $validated['platforms']);
 
         return response()->json($result, 201);
@@ -1909,11 +2000,11 @@ class DashboardController extends Controller
         // A rejection is a decision too, and the more informative one: it is the
         // clearest signal the platform gets that output quality slipped.
         try {
-            $entry = app(\App\Services\Content\CalendarApprovalService::class)->reject(
-                entry:         $entry,
-                reason:        $request->get('reason'),
+            $entry = app(CalendarApprovalService::class)->reject(
+                entry: $entry,
+                reason: $request->get('reason'),
                 operatorEmail: auth()->user()?->email ?? 'operator',
-                via:           'dashboard',
+                via: 'dashboard',
             );
         } catch (\DomainException $e) {
             return response()->json(['error' => $e->getMessage()], 409);
@@ -1943,27 +2034,27 @@ class DashboardController extends Controller
         // manual: true — an operator clicking this button must be able to
         // publish a fully-approved item even while SOCIAL_AUTO_POST_ENABLED
         // is off (that flag governs the scheduler's unattended behavior).
-        $publication = app(\App\Services\Social\SocialPublisher::class)->publishEntry($entry, manual: true);
-        $outcome     = $publication['outcome'];
+        $publication = app(SocialPublisher::class)->publishEntry($entry, manual: true);
+        $outcome = $publication['outcome'];
 
         $succeeded = in_array($outcome, [
-            \App\Services\Social\SocialPublisher::OUTCOME_PUBLISHED,
-            \App\Services\Social\SocialPublisher::OUTCOME_SIMULATED,
-            \App\Services\Social\SocialPublisher::OUTCOME_DUPLICATE,
+            SocialPublisher::OUTCOME_PUBLISHED,
+            SocialPublisher::OUTCOME_SIMULATED,
+            SocialPublisher::OUTCOME_DUPLICATE,
         ], true);
 
         if (! $succeeded) {
             return response()->json([
-                'error'   => $publication['reason'] ?? "Publish refused: {$outcome}",
+                'error' => $publication['reason'] ?? "Publish refused: {$outcome}",
                 'outcome' => $outcome,
             ], 422);
         }
 
         return response()->json([
             'published' => true,
-            'simulated' => $outcome === \App\Services\Social\SocialPublisher::OUTCOME_SIMULATED,
-            'post_id'   => $publication['result']['post_id'] ?? $entry->fresh()->external_post_id,
-            'entry'     => $entry->fresh(),
+            'simulated' => $outcome === SocialPublisher::OUTCOME_SIMULATED,
+            'post_id' => $publication['result']['post_id'] ?? $entry->fresh()->external_post_id,
+            'entry' => $entry->fresh(),
         ]);
     }
 
@@ -1971,20 +2062,21 @@ class DashboardController extends Controller
 
     public function apiHashtagSets(Request $request): JsonResponse
     {
-        $platform   = $request->get('platform');
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        $platform = $request->get('platform');
+        $businessId = Auth::user()->business_id;
         // HashtagSet is BusinessScope-guarded, so the query below is already
         // tenant-correct — but Cache::remember() doesn't know that. Without
         // business_id in the key, the first tenant to hit this endpoint after
         // an hour's TTL expiry would have their hashtag sets served to every
         // other tenant for the next hour.
-        $cacheKey = "hashtag-sets:{$businessId}:" . ($platform ?? 'all');
+        $cacheKey = "hashtag-sets:{$businessId}:".($platform ?? 'all');
 
         $sets = Cache::remember($cacheKey, 3600, function () use ($platform) {
             $query = HashtagSet::orderByDesc('usage_count');
             if ($platform) {
                 $query->forPlatform($platform);
             }
+
             return $query->get();
         });
 
@@ -1994,19 +2086,19 @@ class DashboardController extends Controller
     public function apiCreateHashtagSet(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'name'       => 'required|string|max:255',
-            'platform'   => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
-            'niche'      => 'nullable|string|max:100',
-            'tags'       => 'required|array|min:1',
-            'tags.*'     => 'string',
+            'name' => 'required|string|max:255',
+            'platform' => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
+            'niche' => 'nullable|string|max:100',
+            'tags' => 'required|array|min:1',
+            'tags.*' => 'string',
             'reach_tier' => 'in:low,medium,high',
         ]);
 
         $set = HashtagSet::create($validated);
 
         // Bust cache (tenant-scoped — see apiHashtagSets())
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
-        Cache::forget("hashtag-sets:{$businessId}:" . $validated['platform']);
+        $businessId = Auth::user()->business_id;
+        Cache::forget("hashtag-sets:{$businessId}:".$validated['platform']);
         Cache::forget("hashtag-sets:{$businessId}:all");
 
         return response()->json($set, 201);
@@ -2015,11 +2107,11 @@ class DashboardController extends Controller
     public function apiDeleteHashtagSet(string $id): JsonResponse
     {
         $set = HashtagSet::findOrFail($id);
-        $platform   = $set->platform;
+        $platform = $set->platform;
         $businessId = $set->business_id;
         $set->delete();
 
-        Cache::forget("hashtag-sets:{$businessId}:" . $platform);
+        Cache::forget("hashtag-sets:{$businessId}:".$platform);
         Cache::forget("hashtag-sets:{$businessId}:all");
 
         return response()->json(['deleted' => true]);
@@ -2039,6 +2131,7 @@ class DashboardController extends Controller
                 // a refresh_token is stored).
                 $arr = $a->toArray();
                 $arr['has_refresh_token'] = ! empty($a->refresh_token);
+
                 return $arr;
             });
 
@@ -2048,12 +2141,12 @@ class DashboardController extends Controller
     public function apiUpsertSocialAccount(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'platform'         => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
-            'handle'           => 'required|string|max:255',
-            'display_name'     => 'nullable|string|max:255',
-            'access_token'     => 'nullable|string',
-            'follower_count'   => 'nullable|integer|min:0',
-            'metadata'         => 'nullable|array',
+            'platform' => 'required|in:tiktok,instagram,facebook,twitter,linkedin,youtube',
+            'handle' => 'required|string|max:255',
+            'display_name' => 'nullable|string|max:255',
+            'access_token' => 'nullable|string',
+            'follower_count' => 'nullable|integer|min:0',
+            'metadata' => 'nullable|array',
         ]);
 
         $account = SocialAccount::updateOrCreate(
@@ -2068,7 +2161,7 @@ class DashboardController extends Controller
 
     public function apiPatchSocialAccount(Request $request, string $id): JsonResponse
     {
-        $account   = SocialAccount::findOrFail($id);
+        $account = SocialAccount::findOrFail($id);
         $validated = $request->validate(['metadata' => 'required|array']);
 
         // Merge into existing metadata so callers can update a single key
@@ -2106,21 +2199,21 @@ class DashboardController extends Controller
 
             return $query->get(['id', 'title', 'category', 'tags', 'created_at'])
                 ->map(fn ($k) => [
-                    'type'       => 'analytical_insight',
-                    'id'         => $k->id,
-                    'title'      => $k->title,
-                    'category'   => $k->category,
-                    'age_days'   => $k->created_at->diffInDays(now()),
+                    'type' => 'analytical_insight',
+                    'id' => $k->id,
+                    'title' => $k->title,
+                    'category' => $k->category,
+                    'age_days' => $k->created_at->diffInDays(now()),
                     'confidence' => $k->created_at->diffInDays(now()) < 7 ? 'high'
                         : ($k->created_at->diffInDays(now()) < 30 ? 'medium' : 'low'),
                 ]);
         });
 
         return response()->json([
-            'platform'   => $platform,
-            'insights'   => $insights,
+            'platform' => $platform,
+            'insights' => $insights,
             'cached_for' => '15 minutes',
-            'note'       => 'Insights derived from knowledge base entries only.',
+            'note' => 'Insights derived from knowledge base entries only.',
         ]);
     }
 
@@ -2128,7 +2221,7 @@ class DashboardController extends Controller
     {
         $connectedAccounts = SocialAccount::connected()->get(['platform', 'handle', 'token_expires_at', 'last_synced_at', 'last_error']);
 
-        $scheduledThisWeek  = ContentCalendar::where('status', 'scheduled')
+        $scheduledThisWeek = ContentCalendar::where('status', 'scheduled')
             ->whereBetween('scheduled_at', [now(), now()->addWeek()])
             ->count();
 
@@ -2141,13 +2234,13 @@ class DashboardController extends Controller
         $tokensExpiringSoon = $connectedAccounts->filter(fn ($a) => $a->token_expires_at && $a->token_expires_at->lt(now()->addHours(24)))->count();
 
         return response()->json([
-            'connected_accounts'   => $connectedAccounts,
-            'scheduled_this_week'  => $scheduledThisWeek,
-            'pending_approval'     => $pendingApproval,
-            'failed_last_24h'      => $failedPosts,
+            'connected_accounts' => $connectedAccounts,
+            'scheduled_this_week' => $scheduledThisWeek,
+            'pending_approval' => $pendingApproval,
+            'failed_last_24h' => $failedPosts,
             'tokens_expiring_soon' => $tokensExpiringSoon,
-            'auto_post_enabled'    => config('services.social.auto_post_enabled', false),
-            'timestamp'            => now()->toIso8601String(),
+            'auto_post_enabled' => config('services.social.auto_post_enabled', false),
+            'timestamp' => now()->toIso8601String(),
         ]);
     }
 
@@ -2157,34 +2250,34 @@ class DashboardController extends Controller
     {
         $platforms = [
             'instagram' => ['id_key' => 'SOCIAL_INSTAGRAM_CLIENT_ID', 'secret_key' => 'SOCIAL_INSTAGRAM_CLIENT_SECRET'],
-            'twitter'   => ['id_key' => 'SOCIAL_TWITTER_CLIENT_ID',   'secret_key' => 'SOCIAL_TWITTER_CLIENT_SECRET'],
-            'linkedin'  => ['id_key' => 'SOCIAL_LINKEDIN_CLIENT_ID',  'secret_key' => 'SOCIAL_LINKEDIN_CLIENT_SECRET'],
-            'facebook'  => ['id_key' => 'SOCIAL_FACEBOOK_CLIENT_ID',  'secret_key' => 'SOCIAL_FACEBOOK_CLIENT_SECRET'],
-            'tiktok'    => ['id_key' => 'SOCIAL_TIKTOK_CLIENT_KEY',   'secret_key' => 'SOCIAL_TIKTOK_CLIENT_SECRET'],
-            'youtube'   => ['id_key' => 'SOCIAL_YOUTUBE_CLIENT_ID',   'secret_key' => 'SOCIAL_YOUTUBE_CLIENT_SECRET'],
+            'twitter' => ['id_key' => 'SOCIAL_TWITTER_CLIENT_ID',   'secret_key' => 'SOCIAL_TWITTER_CLIENT_SECRET'],
+            'linkedin' => ['id_key' => 'SOCIAL_LINKEDIN_CLIENT_ID',  'secret_key' => 'SOCIAL_LINKEDIN_CLIENT_SECRET'],
+            'facebook' => ['id_key' => 'SOCIAL_FACEBOOK_CLIENT_ID',  'secret_key' => 'SOCIAL_FACEBOOK_CLIENT_SECRET'],
+            'tiktok' => ['id_key' => 'SOCIAL_TIKTOK_CLIENT_KEY',   'secret_key' => 'SOCIAL_TIKTOK_CLIENT_SECRET'],
+            'youtube' => ['id_key' => 'SOCIAL_YOUTUBE_CLIENT_ID',   'secret_key' => 'SOCIAL_YOUTUBE_CLIENT_SECRET'],
         ];
 
-        $callbackBase = config('app.url') . '/oauth';
-        $setupGuides  = [
-            'twitter'   => 'https://developer.twitter.com/en/portal/dashboard',
+        $callbackBase = config('app.url').'/oauth';
+        $setupGuides = [
+            'twitter' => 'https://developer.twitter.com/en/portal/dashboard',
             'instagram' => 'https://developers.facebook.com/apps/',
-            'facebook'  => 'https://developers.facebook.com/apps/',
-            'linkedin'  => 'https://www.linkedin.com/developers/apps',
-            'tiktok'    => 'https://developers.tiktok.com/',
-            'youtube'   => 'https://console.cloud.google.com/',
+            'facebook' => 'https://developers.facebook.com/apps/',
+            'linkedin' => 'https://www.linkedin.com/developers/apps',
+            'tiktok' => 'https://developers.tiktok.com/',
+            'youtube' => 'https://console.cloud.google.com/',
         ];
 
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        $businessId = Auth::user()->business_id;
 
         $result = [];
         foreach ($platforms as $platform => $keys) {
-            $clientId     = $this->credentials->retrieve($keys['id_key']) ?? '';
+            $clientId = $this->credentials->retrieve($keys['id_key']) ?? '';
             $clientSecret = $this->credentials->retrieve($keys['secret_key']) ?? '';
-            $hasValue     = ! empty($clientId) && ! str_contains($clientId, 'CHANGE_ME')
+            $hasValue = ! empty($clientId) && ! str_contains($clientId, 'CHANGE_ME')
                          && ! empty($clientSecret) && ! str_contains($clientSecret, 'CHANGE_ME');
 
-            $source  = $this->credentials->source($keys['id_key']);
-            $credRow = \App\Models\ApiCredential::forBusiness($source === 'business' ? $businessId : null)
+            $source = $this->credentials->source($keys['id_key']);
+            $credRow = ApiCredential::forBusiness($source === 'business' ? $businessId : null)
                 ->where('env_key', $keys['id_key'])
                 ->first();
 
@@ -2192,7 +2285,7 @@ class DashboardController extends Controller
             // health-checked SocialAccount exists for THIS business.
             // verified credentials alone (without a connected account) =
             // 'awaiting_connect' (amber, not green) per the "no fake green" rule.
-            $liveAccount = \App\Models\SocialAccount::withoutGlobalScopes()
+            $liveAccount = SocialAccount::withoutGlobalScopes()
                 ->where('business_id', $businessId)
                 ->where('platform', $platform)
                 ->where('is_connected', true)
@@ -2204,26 +2297,26 @@ class DashboardController extends Controller
                 ->first();
 
             $status = match (true) {
-                ! $hasValue                              => 'not_configured',
-                $liveAccount !== null                    => 'live',                 // GREEN — end-to-end working
+                ! $hasValue => 'not_configured',
+                $liveAccount !== null => 'live',                 // GREEN — end-to-end working
                 $credRow?->is_valid && $credRow?->validated_at => 'awaiting_connect', // AMBER — creds OK, not connected
-                $hasValue                                => 'saved',                // AMBER — creds saved, not verified
-                default                                  => 'not_configured',
+                $hasValue => 'saved',                // AMBER — creds saved, not verified
+                default => 'not_configured',
             };
 
             $result[] = [
-                'platform'         => $platform,
-                'client_id'        => $hasValue ? substr($clientId, 0, 8) . str_repeat('*', max(0, strlen($clientId) - 8)) : '',
-                'client_secret'    => $hasValue ? str_repeat('*', 16) : '',
-                'is_configured'    => $hasValue,
-                'is_connected'     => $liveAccount !== null,
+                'platform' => $platform,
+                'client_id' => $hasValue ? substr($clientId, 0, 8).str_repeat('*', max(0, strlen($clientId) - 8)) : '',
+                'client_secret' => $hasValue ? str_repeat('*', 16) : '',
+                'is_configured' => $hasValue,
+                'is_connected' => $liveAccount !== null,
                 'connected_handle' => $liveAccount?->handle,
-                'status'           => $status,
-                'source'           => $source,
-                'validated_at'     => $credRow?->validated_at?->toIso8601String(),
-                'last_test_error'  => null,
-                'callback_url'     => "{$callbackBase}/{$platform}/callback",
-                'setup_guide'      => $setupGuides[$platform] ?? '#',
+                'status' => $status,
+                'source' => $source,
+                'validated_at' => $credRow?->validated_at?->toIso8601String(),
+                'last_test_error' => null,
+                'callback_url' => "{$callbackBase}/{$platform}/callback",
+                'setup_guide' => $setupGuides[$platform] ?? '#',
             ];
         }
 
@@ -2233,19 +2326,19 @@ class DashboardController extends Controller
     public function apiStoreSocialCredentials(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'platform'      => 'required|string|in:instagram,twitter,linkedin,facebook,tiktok,youtube',
-            'client_id'     => 'required|string|min:4',
+            'platform' => 'required|string|in:instagram,twitter,linkedin,facebook,tiktok,youtube',
+            'client_id' => 'required|string|min:4',
             'client_secret' => 'required|string|min:4',
-            'bearer_token'  => 'nullable|string|min:4',
+            'bearer_token' => 'nullable|string|min:4',
         ]);
 
         $platform = $validated['platform'];
 
-        $idKey     = match ($platform) {
+        $idKey = match ($platform) {
             'tiktok' => 'SOCIAL_TIKTOK_CLIENT_KEY',
-            default  => 'SOCIAL_' . strtoupper($platform) . '_CLIENT_ID',
+            default => 'SOCIAL_'.strtoupper($platform).'_CLIENT_ID',
         };
-        $secretKey = 'SOCIAL_' . strtoupper($platform) . '_CLIENT_SECRET';
+        $secretKey = 'SOCIAL_'.strtoupper($platform).'_CLIENT_SECRET';
 
         $this->credentials->store($platform, $idKey, $validated['client_id']);
         $this->credentials->store($platform, $secretKey, $validated['client_secret']);
@@ -2259,15 +2352,15 @@ class DashboardController extends Controller
         // Subsequent requests pick them up via SocialCredentialServiceProvider::boot().
         $configKeys = [
             'instagram' => ['client_id' => 'services.instagram.client_id', 'client_secret' => 'services.instagram.client_secret'],
-            'twitter'   => ['client_id' => 'services.twitter.client_id',   'client_secret' => 'services.twitter.client_secret'],
-            'linkedin'  => ['client_id' => 'services.linkedin.client_id',  'client_secret' => 'services.linkedin.client_secret'],
-            'facebook'  => ['client_id' => 'services.facebook.client_id',  'client_secret' => 'services.facebook.client_secret'],
-            'tiktok'    => ['client_id' => 'services.tiktok.client_key',   'client_secret' => 'services.tiktok.client_secret'],
-            'youtube'   => ['client_id' => 'services.youtube.client_id',   'client_secret' => 'services.youtube.client_secret'],
+            'twitter' => ['client_id' => 'services.twitter.client_id',   'client_secret' => 'services.twitter.client_secret'],
+            'linkedin' => ['client_id' => 'services.linkedin.client_id',  'client_secret' => 'services.linkedin.client_secret'],
+            'facebook' => ['client_id' => 'services.facebook.client_id',  'client_secret' => 'services.facebook.client_secret'],
+            'tiktok' => ['client_id' => 'services.tiktok.client_key',   'client_secret' => 'services.tiktok.client_secret'],
+            'youtube' => ['client_id' => 'services.youtube.client_id',   'client_secret' => 'services.youtube.client_secret'],
         ][$platform] ?? null;
         if ($configKeys) {
             config([
-                $configKeys['client_id']     => $validated['client_id'],
+                $configKeys['client_id'] => $validated['client_id'],
                 $configKeys['client_secret'] => $validated['client_secret'],
             ]);
         }
@@ -2277,11 +2370,11 @@ class DashboardController extends Controller
 
     public function apiVerifySocialCredentials(Request $request, string $platform): JsonResponse
     {
-        $clientId     = $this->credentials->retrieve(match ($platform) {
+        $clientId = $this->credentials->retrieve(match ($platform) {
             'tiktok' => 'SOCIAL_TIKTOK_CLIENT_KEY',
-            default  => 'SOCIAL_' . strtoupper($platform) . '_CLIENT_ID',
+            default => 'SOCIAL_'.strtoupper($platform).'_CLIENT_ID',
         });
-        $clientSecret = $this->credentials->retrieve('SOCIAL_' . strtoupper($platform) . '_CLIENT_SECRET');
+        $clientSecret = $this->credentials->retrieve('SOCIAL_'.strtoupper($platform).'_CLIENT_SECRET');
 
         if (empty($clientId) || empty($clientSecret)) {
             return response()->json(['verified' => false, 'error' => 'Credentials not configured.'], 422);
@@ -2289,16 +2382,16 @@ class DashboardController extends Controller
 
         try {
             [$verified, $platformUser, $error] = match ($platform) {
-                'twitter'   => $this->verifyTwitterAppCredentials($clientId, $clientSecret),
+                'twitter' => $this->verifyTwitterAppCredentials($clientId, $clientSecret),
                 'instagram' => $this->verifyMetaAppCredentials($clientId, $clientSecret),
-                'facebook'  => $this->verifyMetaAppCredentials($clientId, $clientSecret),
-                'linkedin'  => $this->verifyLinkedInAppCredentials($clientId, $clientSecret),
-                'tiktok'    => $this->verifyTikTokAppCredentials($clientId, $clientSecret),
+                'facebook' => $this->verifyMetaAppCredentials($clientId, $clientSecret),
+                'linkedin' => $this->verifyLinkedInAppCredentials($clientId, $clientSecret),
+                'tiktok' => $this->verifyTikTokAppCredentials($clientId, $clientSecret),
                 // Google doesn't expose a pre-OAuth credential check (no client_credentials
                 // grant for Google OAuth 2.0). The only honest verification is the actual
                 // OAuth handshake. Accept format-valid credentials and let Connect prove them.
-                'youtube'   => $this->verifyYouTubeCredentialsFormat($clientId, $clientSecret),
-                default     => [false, null, 'Unknown platform'],
+                'youtube' => $this->verifyYouTubeCredentialsFormat($clientId, $clientSecret),
+                default => [false, null, 'Unknown platform'],
             };
         } catch (\Throwable $e) {
             return response()->json(['verified' => false, 'error' => $e->getMessage()], 422);
@@ -2306,9 +2399,9 @@ class DashboardController extends Controller
 
         if ($verified) {
             // Mark credential row as validated
-            \App\Models\ApiCredential::where('env_key', match ($platform) {
+            ApiCredential::where('env_key', match ($platform) {
                 'tiktok' => 'SOCIAL_TIKTOK_CLIENT_KEY',
-                default  => 'SOCIAL_' . strtoupper($platform) . '_CLIENT_ID',
+                default => 'SOCIAL_'.strtoupper($platform).'_CLIENT_ID',
             })->update(['validated_at' => now()]);
         }
 
@@ -2317,15 +2410,15 @@ class DashboardController extends Controller
         }
 
         return response()->json([
-            'verified'      => true,
+            'verified' => true,
             // 'awaiting_connect' is the honest post-verify state: credentials
             // recognized by the platform, but no OAuth-connected account yet.
             // Only the apiSocialCredentials response promotes this to 'live'
             // once a healthy SocialAccount row exists for the business.
-            'status'        => 'awaiting_connect',
-            'platform'      => $platform,
+            'status' => 'awaiting_connect',
+            'platform' => $platform,
             'platform_user' => $platformUser,
-            'tested_at'     => now()->toIso8601String(),
+            'tested_at' => now()->toIso8601String(),
         ]);
     }
 
@@ -2343,7 +2436,7 @@ class DashboardController extends Controller
      */
     private function verifyTwitterAppCredentials(string $clientId, string $clientSecret): array
     {
-        $clientId     = trim($clientId);
+        $clientId = trim($clientId);
         $clientSecret = trim($clientSecret);
 
         if (! preg_match('#^[A-Za-z0-9_\-]{20,}$#', $clientId)) {
@@ -2352,29 +2445,30 @@ class DashboardController extends Controller
         if (strlen($clientSecret) < 40) {
             return [false, null, 'Twitter: Client Secret looks too short — re-copy from the X developer portal.'];
         }
+
         return [true, 'X App — verify via Connect', null];
     }
 
     private function verifyMetaAppCredentials(string $appId, string $appSecret): array
     {
         $response = Http::timeout(10)->get('https://graph.facebook.com/oauth/access_token', [
-            'client_id'     => $appId,
+            'client_id' => $appId,
             'client_secret' => $appSecret,
-            'grant_type'    => 'client_credentials',
+            'grant_type' => 'client_credentials',
         ]);
 
         if ($response->successful() && ! empty($response->json('access_token'))) {
             return [true, 'Meta App', null];
         }
 
-        return [false, null, 'Meta: ' . ($response->json('error.message') ?? $response->status())];
+        return [false, null, 'Meta: '.($response->json('error.message') ?? $response->status())];
     }
 
     private function verifyLinkedInAppCredentials(string $clientId, string $clientSecret): array
     {
         $response = Http::timeout(10)->asForm()->post('https://www.linkedin.com/oauth/v2/accessToken', [
-            'grant_type'    => 'client_credentials',
-            'client_id'     => $clientId,
+            'grant_type' => 'client_credentials',
+            'client_id' => $clientId,
             'client_secret' => $clientSecret,
         ]);
 
@@ -2393,7 +2487,7 @@ class DashboardController extends Controller
             return [true, 'LinkedIn App (creds OK — connect via OAuth)', null];
         }
 
-        return [false, null, 'LinkedIn: ' . ($errorDesc ?: $response->status())];
+        return [false, null, 'LinkedIn: '.($errorDesc ?: $response->status())];
     }
 
     /**
@@ -2408,7 +2502,7 @@ class DashboardController extends Controller
      */
     private function verifyTikTokAppCredentials(string $clientKey, string $clientSecret): array
     {
-        $clientKey    = trim($clientKey);
+        $clientKey = trim($clientKey);
         $clientSecret = trim($clientSecret);
 
         if (! preg_match('/^[a-z0-9]{16,32}$/i', $clientKey)) {
@@ -2418,6 +2512,7 @@ class DashboardController extends Controller
             return [false, null, 'TikTok: Client Secret looks too short — re-copy from the TikTok Developer Portal.'];
         }
         $mode = str_starts_with($clientKey, 'sb') ? 'Sandbox' : 'Production';
+
         return [true, "TikTok App ({$mode}) — verify via Connect", null];
     }
 
@@ -2434,11 +2529,12 @@ class DashboardController extends Controller
     private function verifyYouTubeCredentialsFormat(string $clientId, string $clientSecret): array
     {
         if (! str_ends_with($clientId, '.apps.googleusercontent.com')) {
-            return [false, null, "YouTube: Client ID should end with .apps.googleusercontent.com (got '" . mb_substr($clientId, -40) . "')"];
+            return [false, null, "YouTube: Client ID should end with .apps.googleusercontent.com (got '".mb_substr($clientId, -40)."')"];
         }
         if (mb_strlen($clientSecret) < 20) {
             return [false, null, 'YouTube: Client Secret looks too short — re-copy from Google Cloud Console.'];
         }
+
         // Don't reject on GOCSPX- prefix (older long-lived secrets don't have it).
         return [true, 'YouTube App (verify via Connect)', null];
     }
@@ -2452,10 +2548,10 @@ class DashboardController extends Controller
         // tenant's connected account. Found live 2026-08-20 via adversarial
         // audit — confirmed reachable at POST /dashboard/api/social-accounts/{id}/test
         // with only `auth` middleware, no ownership check of its own.
-        $account = \App\Models\SocialAccount::findOrFail($id);
+        $account = SocialAccount::findOrFail($id);
 
         try {
-            $result = app(\App\Services\Social\SocialPlatformService::class)
+            $result = app(SocialPlatformService::class)
                 ->driver($account->platform)
                 ->testConnection($account);
         } catch (\Throwable $e) {
@@ -2464,33 +2560,33 @@ class DashboardController extends Controller
 
         $account->update([
             'connection_healthy' => $result['healthy'],
-            'last_tested_at'     => now(),
-            'last_error'         => $result['error'] ?? null,
+            'last_tested_at' => now(),
+            'last_error' => $result['error'] ?? null,
         ]);
 
         return response()->json([
-            'healthy'    => $result['healthy'],
-            'tested_at'  => now()->toIso8601String(),
-            'error'      => $result['error'] ?? null,
+            'healthy' => $result['healthy'],
+            'tested_at' => now()->toIso8601String(),
+            'error' => $result['error'] ?? null,
         ]);
     }
 
     public function apiSocialQuotaStatus(): JsonResponse
     {
         $platforms = ['twitter', 'instagram', 'linkedin', 'facebook', 'tiktok', 'youtube'];
-        $limits    = ['youtube' => 6, 'tiktok' => 200, 'linkedin' => 150, 'instagram' => 200, 'twitter' => 500, 'facebook' => 200];
-        $today     = now()->toDateString();
-        $result    = [];
+        $limits = ['youtube' => 6, 'tiktok' => 200, 'linkedin' => 150, 'instagram' => 200, 'twitter' => 500, 'facebook' => 200];
+        $today = now()->toDateString();
+        $result = [];
 
         foreach ($platforms as $platform) {
-            $used      = (int) \Illuminate\Support\Facades\Redis::get("social:quota:{$platform}:{$today}");
-            $limit     = $limits[$platform] ?? 100;
-            $retryAfter = \Illuminate\Support\Facades\Redis::get("social:retry_after:{$platform}");
+            $used = (int) Redis::get("social:quota:{$platform}:{$today}");
+            $limit = $limits[$platform] ?? 100;
+            $retryAfter = Redis::get("social:retry_after:{$platform}");
             $result[$platform] = [
-                'used'          => $used,
-                'limit'         => $limit,
-                'resets_at'     => now()->endOfDay()->toIso8601String(),
-                'rate_limited'  => (bool) $retryAfter,
+                'used' => $used,
+                'limit' => $limit,
+                'resets_at' => now()->endOfDay()->toIso8601String(),
+                'rate_limited' => (bool) $retryAfter,
                 'retry_after_s' => $retryAfter ? (int) $retryAfter : null,
             ];
         }
@@ -2500,10 +2596,10 @@ class DashboardController extends Controller
 
     // ── Intelligence Dashboard ────────────────────────────────────
 
-    public function intelligence(): \Illuminate\View\View
+    public function intelligence(): View
     {
         return view('intelligence', [
-            'layerEnabled'  => (bool) config('agents.strategic_layer_enabled', false),
+            'layerEnabled' => (bool) config('agents.strategic_layer_enabled', false),
             'banditEnabled' => (bool) config('agents.bandit_model_selection', false),
             'strategicMode' => (string) config('agents.strategic_mode', 'shadow'),
         ]);
@@ -2512,7 +2608,7 @@ class DashboardController extends Controller
     public function apiIntelligenceStats(): JsonResponse
     {
         // Strategic decision summary
-        $decisions = \Illuminate\Support\Facades\DB::table('strategic_decisions')
+        $decisions = DB::table('strategic_decisions')
             ->selectRaw('
                 COUNT(*) as total,
                 AVG(confidence) as avg_confidence,
@@ -2526,45 +2622,45 @@ class DashboardController extends Controller
             ->first();
 
         // Model performance leaderboard
-        $modelPerformance = \Illuminate\Support\Facades\DB::table('model_performance')
+        $modelPerformance = DB::table('model_performance')
             ->orderByDesc('score')
             ->limit(10)
             ->get(['model_name', 'task_type', 'pulls', 'score', 'avg_latency_ms', 'avg_cost_usd']);
 
         // Budget status
-        $budgets = \App\Services\BudgetAllocator::getStatus();
+        $budgets = BudgetAllocator::getStatus();
 
         // Recent strategic insights
-        $insights = \Illuminate\Support\Facades\DB::table('strategic_insights')
+        $insights = DB::table('strategic_insights')
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderByDesc('confidence')
             ->limit(12)
             ->get(['domain', 'insight', 'confidence', 'sample_size', 'extracted_at']);
 
         // Domain outcome scores (last 30 days)
-        $outcomes = \Illuminate\Support\Facades\DB::table('agent_outcomes')
-            ->select('domain', \Illuminate\Support\Facades\DB::raw('AVG(value) as avg_score, COUNT(*) as count'))
+        $outcomes = DB::table('agent_outcomes')
+            ->select('domain', DB::raw('AVG(value) as avg_score, COUNT(*) as count'))
             ->where('created_at', '>=', now()->subDays(30))
             ->groupBy('domain')
             ->get();
 
         // User feedback distribution
-        $feedback = \Illuminate\Support\Facades\DB::table('agent_feedback')
-            ->select('user_action', \Illuminate\Support\Facades\DB::raw('COUNT(*) as count'))
+        $feedback = DB::table('agent_feedback')
+            ->select('user_action', DB::raw('COUNT(*) as count'))
             ->where('created_at', '>=', now()->subDays(30))
             ->groupBy('user_action')
             ->pluck('count', 'user_action');
 
         return response()->json([
-            'decisions'        => $decisions,
-            'model_performance'=> $modelPerformance,
-            'budgets'          => $budgets,
-            'insights'         => $insights,
-            'outcomes'         => $outcomes,
-            'feedback'         => $feedback,
-            'strategic_mode'   => config('agents.strategic_mode', 'shadow'),
-            'layer_enabled'    => config('agents.strategic_layer_enabled', false),
-            'bandit_enabled'   => config('agents.bandit_model_selection', false),
+            'decisions' => $decisions,
+            'model_performance' => $modelPerformance,
+            'budgets' => $budgets,
+            'insights' => $insights,
+            'outcomes' => $outcomes,
+            'feedback' => $feedback,
+            'strategic_mode' => config('agents.strategic_mode', 'shadow'),
+            'layer_enabled' => config('agents.strategic_layer_enabled', false),
+            'bandit_enabled' => config('agents.bandit_model_selection', false),
         ]);
     }
 
@@ -2572,36 +2668,36 @@ class DashboardController extends Controller
     public function apiConnectBluesky(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'handle'       => 'required|string|min:3|max:255',
+            'handle' => 'required|string|min:3|max:255',
             'app_password' => 'required|string|min:8|max:255',
         ]);
 
         // Live-verify via login. If creds bad, fail fast and DON'T save.
         try {
-            $svc     = new \App\Services\Social\Platforms\BlueskyService();
-            $stub    = new SocialAccount(['handle' => $validated['handle'], 'access_token' => $validated['app_password']]);
-            $health  = $svc->testConnection($stub);
+            $svc = new BlueskyService;
+            $stub = new SocialAccount(['handle' => $validated['handle'], 'access_token' => $validated['app_password']]);
+            $health = $svc->testConnection($stub);
             if (! ($health['healthy'] ?? false)) {
                 return response()->json(['error' => $health['error'] ?? 'Bluesky login failed.'], 422);
             }
         } catch (\Throwable $e) {
-            return response()->json(['error' => 'Bluesky verification error: ' . $e->getMessage()], 422);
+            return response()->json(['error' => 'Bluesky verification error: '.$e->getMessage()], 422);
         }
 
         $account = SocialAccount::updateOrCreate(
             ['platform' => 'bluesky', 'handle' => $validated['handle']],
             [
-                'platform_user_id'    => $validated['handle'],
-                'display_name'        => $validated['handle'],
-                'access_token'        => $validated['app_password'],
-                'refresh_token'       => null,
-                'token_expires_at'    => null,
-                'is_connected'        => true,
-                'connection_healthy'  => true,
-                'last_tested_at'      => now(),
-                'last_error'          => null,
-                'last_synced_at'      => now(),
-                'metadata'            => ['source' => 'manual_app_password'],
+                'platform_user_id' => $validated['handle'],
+                'display_name' => $validated['handle'],
+                'access_token' => $validated['app_password'],
+                'refresh_token' => null,
+                'token_expires_at' => null,
+                'is_connected' => true,
+                'connection_healthy' => true,
+                'last_tested_at' => now(),
+                'last_error' => null,
+                'last_synced_at' => now(),
+                'metadata' => ['source' => 'manual_app_password'],
             ]
         );
 
@@ -2612,17 +2708,17 @@ class DashboardController extends Controller
     public function apiConnectMastodon(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'instance'     => 'required|url|max:255',
+            'instance' => 'required|url|max:255',
             'access_token' => 'required|string|min:20|max:512',
         ]);
         $instance = rtrim($validated['instance'], '/');
 
         try {
-            $svc    = new \App\Services\Social\Platforms\MastodonService();
-            $stub   = new SocialAccount([
-                'platform'     => 'mastodon',
+            $svc = new MastodonService;
+            $stub = new SocialAccount([
+                'platform' => 'mastodon',
                 'access_token' => $validated['access_token'],
-                'metadata'     => ['instance' => $instance],
+                'metadata' => ['instance' => $instance],
             ]);
             $health = $svc->testConnection($stub);
             if (! ($health['healthy'] ?? false)) {
@@ -2630,26 +2726,26 @@ class DashboardController extends Controller
             }
 
             // Pull the verified account info for nice display_name + user_id.
-            $info = \Illuminate\Support\Facades\Http::withToken($validated['access_token'])
-                ->get($instance . '/api/v1/accounts/verify_credentials')
+            $info = Http::withToken($validated['access_token'])
+                ->get($instance.'/api/v1/accounts/verify_credentials')
                 ->json();
         } catch (\Throwable $e) {
-            return response()->json(['error' => 'Mastodon verification error: ' . $e->getMessage()], 422);
+            return response()->json(['error' => 'Mastodon verification error: '.$e->getMessage()], 422);
         }
 
-        $handle = ($info['username'] ?? 'user') . '@' . parse_url($instance, PHP_URL_HOST);
+        $handle = ($info['username'] ?? 'user').'@'.parse_url($instance, PHP_URL_HOST);
         $account = SocialAccount::updateOrCreate(
             ['platform' => 'mastodon', 'handle' => $handle],
             [
-                'platform_user_id'   => (string) ($info['id'] ?? $handle),
-                'display_name'       => $info['display_name'] ?? $info['username'] ?? $handle,
-                'access_token'       => $validated['access_token'],
-                'is_connected'       => true,
+                'platform_user_id' => (string) ($info['id'] ?? $handle),
+                'display_name' => $info['display_name'] ?? $info['username'] ?? $handle,
+                'access_token' => $validated['access_token'],
+                'is_connected' => true,
                 'connection_healthy' => true,
-                'last_tested_at'     => now(),
-                'last_error'         => null,
-                'last_synced_at'     => now(),
-                'metadata'           => ['instance' => $instance, 'username' => $info['username'] ?? null],
+                'last_tested_at' => now(),
+                'last_error' => null,
+                'last_synced_at' => now(),
+                'metadata' => ['instance' => $instance, 'username' => $info['username'] ?? null],
             ]
         );
 
@@ -2657,34 +2753,35 @@ class DashboardController extends Controller
     }
 
     // ── Threads OAuth — separate Meta app from Facebook ─────────────────
-    public function socialThreadsRedirect(): \Illuminate\Http\RedirectResponse
+    public function socialThreadsRedirect(): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('threads');
-        $svc = new \App\Services\Social\Platforms\ThreadsService();
+        $svc = new ThreadsService;
         if (! $svc->isConfigured()) {
             return redirect('/dashboard/social')->with('error', 'Threads API credentials not configured. Save them in the Credentials tab first.');
         }
         $data = $svc->getAuthorizationUrl();
         session(['oauth_threads_state' => $data['state']]);
+
         return redirect($data['url']);
     }
 
-    public function socialThreadsCallback(Request $request): \Illuminate\Http\RedirectResponse
+    public function socialThreadsCallback(Request $request): RedirectResponse
     {
         $this->loadTenantCredentialsIntoConfig('threads');
         if ($request->has('error')) {
-            return redirect('/dashboard/social')->with('error', 'Threads authorization denied: ' . $request->get('error_description', $request->get('error')));
+            return redirect('/dashboard/social')->with('error', 'Threads authorization denied: '.$request->get('error_description', $request->get('error')));
         }
         if ($request->get('state') !== session('oauth_threads_state')) {
             return redirect('/dashboard/social')->with('error', 'Threads OAuth state mismatch — possible CSRF.');
         }
         try {
-            $svc       = new \App\Services\Social\Platforms\ThreadsService();
+            $svc = new ThreadsService;
             $tokenData = $svc->exchangeCode($request->get('code'));
 
             $userId = $tokenData['user_id'] ?? 'me';
-            $info   = \Illuminate\Support\Facades\Http::get('https://graph.threads.net/v1.0/me', [
-                'fields'       => 'id,username,name',
+            $info = Http::get('https://graph.threads.net/v1.0/me', [
+                'fields' => 'id,username,name',
                 'access_token' => $tokenData['access_token'],
             ])->json();
 
@@ -2692,23 +2789,25 @@ class DashboardController extends Controller
             $account = SocialAccount::updateOrCreate(
                 ['platform' => 'threads', 'handle' => $handle],
                 [
-                    'platform_user_id'   => (string) ($info['id'] ?? $userId),
-                    'display_name'       => $info['name'] ?? $info['username'] ?? $handle,
-                    'access_token'       => $tokenData['access_token'],
-                    'refresh_token'      => null,
-                    'token_expires_at'   => now()->addSeconds($tokenData['expires_in'] ?? 5184000),
-                    'is_connected'       => true,
-                    'last_error'         => null,
-                    'last_synced_at'     => now(),
+                    'platform_user_id' => (string) ($info['id'] ?? $userId),
+                    'display_name' => $info['name'] ?? $info['username'] ?? $handle,
+                    'access_token' => $tokenData['access_token'],
+                    'refresh_token' => null,
+                    'token_expires_at' => now()->addSeconds($tokenData['expires_in'] ?? 5184000),
+                    'is_connected' => true,
+                    'last_error' => null,
+                    'last_synced_at' => now(),
                 ]
             );
             EvaluateSocialAccount::dispatch($account->id, 'threads');
             TestSocialConnectionJob::dispatch($account);
             session()->forget('oauth_threads_state');
+
             return redirect('/dashboard/social')->with('success', "Threads connected (@{$handle}).");
         } catch (\Throwable $e) {
             Log::error('Threads OAuth callback failed', ['error' => $e->getMessage()]);
-            return redirect('/dashboard/social')->with('error', 'Failed to connect Threads: ' . $e->getMessage());
+
+            return redirect('/dashboard/social')->with('error', 'Failed to connect Threads: '.$e->getMessage());
         }
     }
 }

@@ -5,9 +5,9 @@ namespace App\Agents;
 use App\Models\AgentJob;
 use App\Models\ContextGraphNode;
 use App\Models\KnowledgeBase;
+use App\Services\AI\AIRouter;
 use App\Services\AI\AnthropicService;
 use App\Services\AI\GeminiService;
-use App\Services\AI\AIRouter;
 use App\Services\AI\OpenAIService;
 use App\Services\AI\SwarmOrchestratorService;
 use App\Services\ApiCredentialService;
@@ -16,19 +16,18 @@ use App\Services\IterationEngineService;
 use App\Services\Knowledge\ContextGraphService;
 use App\Services\Knowledge\VectorStoreService;
 use App\Services\Telegram\TelegramBotService;
-use Illuminate\Support\Facades\Log;
 
 class KnowledgeAgent extends BaseAgent
 {
     protected string $agentType = 'knowledge';
 
     public function __construct(
-        OpenAIService          $openai,
-        AnthropicService       $anthropic,
-        GeminiService          $gemini,
-        TelegramBotService     $telegram,
-        VectorStoreService     $knowledge,
-        ApiCredentialService   $credentials,
+        OpenAIService $openai,
+        AnthropicService $anthropic,
+        GeminiService $gemini,
+        TelegramBotService $telegram,
+        VectorStoreService $knowledge,
+        ApiCredentialService $credentials,
         IterationEngineService $iterationEngine,
         CampaignContextService $campaignContext,
         private readonly ContextGraphService $contextGraph,
@@ -46,14 +45,14 @@ class KnowledgeAgent extends BaseAgent
     protected function executeTool(string $name, array $args, AgentJob $job): mixed
     {
         return match ($name) {
-            'store_knowledge'      => $this->toolStoreKnowledge($args),
-            'search_knowledge'     => $this->toolSearchKnowledge($args, $job),
-            'create_graph_node'    => $this->toolCreateGraphNode($args),
-            'create_graph_edge'    => $this->toolCreateGraphEdge($args),
-            'traverse_graph'       => $this->toolTraverseGraph($args),
-            'get_related_context'  => $this->toolGetRelatedContext($args),
-            'summarise_knowledge'  => $this->toolSummariseKnowledge($args),
-            'delete_knowledge'     => $this->toolDeleteKnowledge($args),
+            'store_knowledge' => $this->toolStoreKnowledge($args),
+            'search_knowledge' => $this->toolSearchKnowledge($args, $job),
+            'create_graph_node' => $this->toolCreateGraphNode($args),
+            'create_graph_edge' => $this->toolCreateGraphEdge($args),
+            'traverse_graph' => $this->toolTraverseGraph($args),
+            'get_related_context' => $this->toolGetRelatedContext($args),
+            'summarise_knowledge' => $this->toolSummariseKnowledge($args),
+            'delete_knowledge' => $this->toolDeleteKnowledge($args),
             default => $this->toolResult(false, null, "Unknown tool: {$name}"),
         };
     }
@@ -64,16 +63,16 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'store_knowledge',
+                    'name' => 'store_knowledge',
                     'description' => 'Store a fact, document, or learning in the knowledge base with semantic embedding',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'title'    => ['type' => 'string'],
-                            'content'  => ['type' => 'string'],
+                            'title' => ['type' => 'string'],
+                            'content' => ['type' => 'string'],
                             'category' => ['type' => 'string', 'description' => 'e.g. brand, strategy, product, hiring, marketing'],
-                            'tags'     => ['type' => 'array', 'items' => ['type' => 'string']],
-                            'source'   => ['type' => 'string', 'description' => 'Where this came from'],
+                            'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'source' => ['type' => 'string', 'description' => 'Where this came from'],
                         ],
                         'required' => ['title', 'content'],
                     ],
@@ -82,14 +81,14 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'search_knowledge',
+                    'name' => 'search_knowledge',
                     'description' => 'Semantically search the knowledge base',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'query'    => ['type' => 'string'],
+                            'query' => ['type' => 'string'],
                             'category' => ['type' => 'string'],
-                            'limit'    => ['type' => 'integer'],
+                            'limit' => ['type' => 'integer'],
                         ],
                         'required' => ['query'],
                     ],
@@ -98,18 +97,18 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'create_graph_node',
+                    'name' => 'create_graph_node',
                     'description' => 'Add a node to the context graph for long-term relational memory',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'type'       => ['type' => 'string', 'enum' => ['fact', 'campaign', 'candidate', 'experiment', 'result', 'learning', 'entity']],
-                            'category'   => ['type' => 'string'],
-                            'title'      => ['type' => 'string'],
-                            'content'    => ['type' => 'string'],
+                            'type' => ['type' => 'string', 'enum' => ['fact', 'campaign', 'candidate', 'experiment', 'result', 'learning', 'entity']],
+                            'category' => ['type' => 'string'],
+                            'title' => ['type' => 'string'],
+                            'content' => ['type' => 'string'],
                             'importance' => ['type' => 'integer', 'description' => '1-10'],
                             'attributes' => ['type' => 'object'],
-                            'tags'       => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
                         ],
                         'required' => ['type', 'title', 'content'],
                     ],
@@ -118,16 +117,16 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'create_graph_edge',
+                    'name' => 'create_graph_edge',
                     'description' => 'Create a relationship between two context graph nodes',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
                             'source_node_id' => ['type' => 'string'],
                             'target_node_id' => ['type' => 'string'],
-                            'relation_type'  => ['type' => 'string', 'enum' => ['caused', 'improved', 'related_to', 'followed_by', 'contradicts', 'supports']],
-                            'strength'       => ['type' => 'number', 'description' => '0.0-1.0'],
-                            'description'    => ['type' => 'string'],
+                            'relation_type' => ['type' => 'string', 'enum' => ['caused', 'improved', 'related_to', 'followed_by', 'contradicts', 'supports']],
+                            'strength' => ['type' => 'number', 'description' => '0.0-1.0'],
+                            'description' => ['type' => 'string'],
                         ],
                         'required' => ['source_node_id', 'target_node_id', 'relation_type'],
                     ],
@@ -136,15 +135,15 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'traverse_graph',
+                    'name' => 'traverse_graph',
                     'description' => 'Follow relationships from a node to discover connected knowledge',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'node_id'        => ['type' => 'string'],
+                            'node_id' => ['type' => 'string'],
                             'relation_types' => ['type' => 'array', 'items' => ['type' => 'string']],
-                            'depth'          => ['type' => 'integer', 'description' => 'Max traversal depth 1-3'],
-                            'direction'      => ['type' => 'string', 'enum' => ['outgoing', 'incoming', 'both']],
+                            'depth' => ['type' => 'integer', 'description' => 'Max traversal depth 1-3'],
+                            'direction' => ['type' => 'string', 'enum' => ['outgoing', 'incoming', 'both']],
                         ],
                         'required' => ['node_id'],
                     ],
@@ -153,15 +152,15 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'get_related_context',
+                    'name' => 'get_related_context',
                     'description' => 'Get semantically related context for a given topic or query',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'query'    => ['type' => 'string'],
-                            'type'     => ['type' => 'string'],
+                            'query' => ['type' => 'string'],
+                            'type' => ['type' => 'string'],
                             'category' => ['type' => 'string'],
-                            'limit'    => ['type' => 'integer'],
+                            'limit' => ['type' => 'integer'],
                         ],
                         'required' => ['query'],
                     ],
@@ -170,12 +169,12 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'summarise_knowledge',
+                    'name' => 'summarise_knowledge',
                     'description' => 'Get an AI-generated summary of stored knowledge on a topic',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
-                            'topic'    => ['type' => 'string'],
+                            'topic' => ['type' => 'string'],
                             'category' => ['type' => 'string'],
                         ],
                         'required' => ['topic'],
@@ -185,10 +184,10 @@ class KnowledgeAgent extends BaseAgent
             [
                 'type' => 'function',
                 'function' => [
-                    'name'        => 'delete_knowledge',
+                    'name' => 'delete_knowledge',
                     'description' => 'Remove a knowledge node by ID',
-                    'parameters'  => [
-                        'type'       => 'object',
+                    'parameters' => [
+                        'type' => 'object',
                         'properties' => [
                             'node_id' => ['type' => 'string'],
                             'confirm' => ['type' => 'boolean'],
@@ -206,13 +205,14 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $id = $this->knowledge->store(
-                title:      $args['title'],
-                content:    $args['content'],
-                tags:       $args['tags']     ?? [],
-                category:   $args['category'] ?? 'general',
-                source:     $args['source']   ?? 'agent',
+                title: $args['title'],
+                content: $args['content'],
+                tags: $args['tags'] ?? [],
+                category: $args['category'] ?? 'general',
+                source: $args['source'] ?? 'agent',
                 businessId: $this->currentBusinessId,
             );
+
             return $this->toolResult(true, ['id' => $id, 'title' => $args['title']]);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -223,11 +223,12 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $results = $this->knowledge->search(
-                query:      $args['query'],
-                topK:       $args['limit']    ?? 5,
-                category:   $args['category'] ?? null,
+                query: $args['query'],
+                topK: $args['limit'] ?? 5,
+                category: $args['category'] ?? null,
                 businessId: $job->business_id,
             );
+
             return $this->toolResult(true, $results);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -238,15 +239,16 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $node = $this->contextGraph->createNode(
-                type:       $args['type'],
-                title:      $args['title'],
-                content:    $args['content'],
-                category:   $args['category']   ?? null,
-                importance: $args['importance']  ?? 5,
-                attributes: $args['attributes']  ?? [],
-                tags:       $args['tags']        ?? [],
+                type: $args['type'],
+                title: $args['title'],
+                content: $args['content'],
+                category: $args['category'] ?? null,
+                importance: $args['importance'] ?? 5,
+                attributes: $args['attributes'] ?? [],
+                tags: $args['tags'] ?? [],
                 businessId: $this->currentBusinessId,
             );
+
             return $this->toolResult(true, ['node_id' => $node->id, 'title' => $node->title]);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -257,12 +259,14 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $edge = $this->contextGraph->createEdge(
-                sourceId:     $args['source_node_id'],
-                targetId:     $args['target_node_id'],
+                sourceId: $args['source_node_id'],
+                targetId: $args['target_node_id'],
                 relationType: $args['relation_type'],
-                strength:     $args['strength']    ?? 1.0,
-                description:  $args['description'] ?? null,
+                strength: $args['strength'] ?? 1.0,
+                description: $args['description'] ?? null,
+                businessId: $this->currentBusinessId,
             );
+
             return $this->toolResult(true, ['edge_id' => $edge->id, 'relation' => $edge->relation_type]);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -279,11 +283,12 @@ class KnowledgeAgent extends BaseAgent
             // since it was written, silently swallowed by the catch below.
             // Found while adding tenant scoping here, 2026-08-20.
             $nodes = $this->contextGraph->traverse(
-                startNodeIds:  [$args['node_id']],
-                relationType:  $args['relation_types'][0] ?? '',
-                maxHops:       min($args['depth'] ?? 2, 3),
-                businessId:    $this->currentBusinessId,
+                startNodeIds: [$args['node_id']],
+                relationType: $args['relation_types'][0] ?? '',
+                maxHops: min($args['depth'] ?? 2, 3),
+                businessId: $this->currentBusinessId,
             );
+
             return $this->toolResult(true, $nodes);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -294,16 +299,17 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $embedding = $this->openai->embed($args['query']);
-            $nodes     = ContextGraphNode::semanticSearch(
-                embedding:  $embedding,
-                topK:       $args['limit']    ?? 8,
-                type:       $args['type']     ?? null,
-                category:   $args['category'] ?? null,
+            $nodes = ContextGraphNode::semanticSearch(
+                embedding: $embedding,
+                topK: $args['limit'] ?? 8,
+                type: $args['type'] ?? null,
+                category: $args['category'] ?? null,
                 businessId: $this->currentBusinessId,
             );
             foreach ($nodes as $node) {
                 ContextGraphNode::find($node->id)?->markAccessed();
             }
+
             return $this->toolResult(true, $nodes->toArray());
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());
@@ -314,13 +320,18 @@ class KnowledgeAgent extends BaseAgent
     {
         try {
             $embedding = $this->openai->embed($args['topic']);
-            $items     = KnowledgeBase::semanticSearch($embedding, 10, $args['category'] ?? null);
+            $items = KnowledgeBase::semanticSearch(
+                embedding: $embedding,
+                topK: 10,
+                category: $args['category'] ?? null,
+                businessId: $this->currentBusinessId,
+            );
 
             if ($items->isEmpty()) {
                 return $this->toolResult(true, ['summary' => 'No knowledge found on this topic.', 'items_found' => 0]);
             }
 
-            $knowledgeText = $items->map(fn($i) => "**{$i->title}**\n{$i->content}")->implode("\n\n");
+            $knowledgeText = $items->map(fn ($i) => "**{$i->title}**\n{$i->content}")->implode("\n\n");
 
             $summary = $this->anthropic->complete(
                 prompt: "Summarise this knowledge about '{$args['topic']}' into a concise, useful overview:\n\n{$knowledgeText}",
@@ -329,8 +340,8 @@ class KnowledgeAgent extends BaseAgent
             );
 
             return $this->toolResult(true, [
-                'topic'       => $args['topic'],
-                'summary'     => $summary,
+                'topic' => $args['topic'],
+                'summary' => $summary,
                 'items_found' => $items->count(),
             ]);
         } catch (\Throwable $e) {
@@ -345,6 +356,7 @@ class KnowledgeAgent extends BaseAgent
         }
         try {
             $deleted = ContextGraphNode::destroy($args['node_id']);
+
             return $this->toolResult(true, ['deleted' => $deleted > 0, 'node_id' => $args['node_id']]);
         } catch (\Throwable $e) {
             return $this->toolResult(false, null, $e->getMessage());

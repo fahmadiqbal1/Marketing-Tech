@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AiRequest;
 use App\Models\Business;
 use App\Models\Campaign;
 use App\Models\OutcomeEvent;
@@ -26,9 +27,13 @@ class OutcomeLedgerTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $user;
+
     private OutcomeLedger $ledger;
+
     private Carbon $from;
+
     private Carbon $to;
 
     protected function setUp(): void
@@ -36,19 +41,19 @@ class OutcomeLedgerTest extends TestCase
         parent::setUp();
 
         $this->business = Business::factory()->create(['settings' => ['onboarding_completed' => true]]);
-        $this->user     = User::factory()->create(['business_id' => $this->business->id]);
-        $this->ledger   = app(OutcomeLedger::class);
-        $this->from     = Carbon::now()->subDays(7)->startOfDay();
-        $this->to       = Carbon::now()->endOfDay();
+        $this->user = User::factory()->create(['business_id' => $this->business->id]);
+        $this->ledger = app(OutcomeLedger::class);
+        $this->from = Carbon::now()->subDays(7)->startOfDay();
+        $this->to = Carbon::now()->endOfDay();
     }
 
     private function campaign(string $name = 'Autumn push'): Campaign
     {
         return Campaign::create([
             'business_id' => $this->business->id,
-            'name'        => $name,
-            'type'        => 'social',
-            'status'      => 'active',
+            'name' => $name,
+            'type' => 'social',
+            'status' => 'active',
         ]);
     }
 
@@ -59,13 +64,13 @@ class OutcomeLedgerTest extends TestCase
         $campaign = $this->campaign();
 
         $event = $this->ledger->record(
-            businessId:  $this->business->id,
-            stage:       OutcomeStage::Conversion,
-            occurredAt:  Carbon::now(),
-            source:      'manual',
-            dedupeKey:   'k1',
+            businessId: $this->business->id,
+            stage: OutcomeStage::Conversion,
+            occurredAt: Carbon::now(),
+            source: 'manual',
+            dedupeKey: 'k1',
             attribution: AttributionModel::Declared,
-            campaignId:  $campaign->id,
+            campaignId: $campaign->id,
         );
 
         $this->assertNotNull($event);
@@ -77,10 +82,10 @@ class OutcomeLedgerTest extends TestCase
     {
         $args = [
             'businessId' => $this->business->id,
-            'stage'      => OutcomeStage::Lead,
+            'stage' => OutcomeStage::Lead,
             'occurredAt' => Carbon::now(),
-            'source'     => 'manual',
-            'dedupeKey'  => 'same-key',
+            'source' => 'manual',
+            'dedupeKey' => 'same-key',
         ];
 
         $this->assertNotNull($this->ledger->record(...$args));
@@ -96,13 +101,13 @@ class OutcomeLedgerTest extends TestCase
         // Caller passes a campaign but no attribution — the link must be dropped,
         // or "unattributed" leaks into campaign ROAS through the back door.
         $event = $this->ledger->record(
-            businessId:  $this->business->id,
-            stage:       OutcomeStage::Lead,
-            occurredAt:  Carbon::now(),
-            source:      'intake_form',
-            dedupeKey:   'k2',
+            businessId: $this->business->id,
+            stage: OutcomeStage::Lead,
+            occurredAt: Carbon::now(),
+            source: 'intake_form',
+            dedupeKey: 'k2',
             attribution: AttributionModel::None,
-            campaignId:  $campaign->id,
+            campaignId: $campaign->id,
         );
 
         $this->assertNull($event->campaign_id);
@@ -114,10 +119,10 @@ class OutcomeLedgerTest extends TestCase
     {
         PatientEnquiry::create([
             'business_id' => $this->business->id,
-            'source'      => 'website',
-            'name'        => 'A Patient',
-            'phone'       => '0300',
-            'status'      => 'new',
+            'source' => 'website',
+            'name' => 'A Patient',
+            'phone' => '0300',
+            'status' => 'new',
         ]);
 
         $written = $this->ledger->ingestEnquiries($this->business, $this->from, $this->to);
@@ -137,11 +142,11 @@ class OutcomeLedgerTest extends TestCase
 
         PatientEnquiry::create([
             'business_id' => $this->business->id,
-            'source'      => 'campaign',
-            'source_ref'  => $campaign->id,
-            'name'        => 'B Patient',
-            'phone'       => '0301',
-            'status'      => 'new',
+            'source' => 'campaign',
+            'source_ref' => $campaign->id,
+            'name' => 'B Patient',
+            'phone' => '0301',
+            'status' => 'new',
         ]);
 
         $this->ledger->ingestEnquiries($this->business, $this->from, $this->to);
@@ -156,18 +161,18 @@ class OutcomeLedgerTest extends TestCase
         $other = Business::factory()->create();
         $foreignCampaign = Campaign::create([
             'business_id' => $other->id,
-            'name'        => 'Theirs',
-            'type'        => 'social',
-            'status'      => 'active',
+            'name' => 'Theirs',
+            'type' => 'social',
+            'status' => 'active',
         ]);
 
         PatientEnquiry::create([
             'business_id' => $this->business->id,
-            'source'      => 'campaign',
-            'source_ref'  => $foreignCampaign->id,
-            'name'        => 'C Patient',
-            'phone'       => '0302',
-            'status'      => 'new',
+            'source' => 'campaign',
+            'source_ref' => $foreignCampaign->id,
+            'name' => 'C Patient',
+            'phone' => '0302',
+            'status' => 'new',
         ]);
 
         $this->ledger->ingestEnquiries($this->business, $this->from, $this->to);
@@ -181,10 +186,10 @@ class OutcomeLedgerTest extends TestCase
     {
         PatientEnquiry::create([
             'business_id' => $this->business->id,
-            'source'      => 'website',
-            'name'        => 'D Patient',
-            'phone'       => '0303',
-            'status'      => 'converted',
+            'source' => 'website',
+            'name' => 'D Patient',
+            'phone' => '0303',
+            'status' => 'converted',
         ]);
 
         $this->ledger->ingestEnquiries($this->business, $this->from, $this->to);
@@ -197,15 +202,15 @@ class OutcomeLedgerTest extends TestCase
 
     public function test_ai_spend_is_ledgered_once_per_window(): void
     {
-        // ai_usage has a bigint id and no updated_at — see the table definition.
-        \Illuminate\Support\Facades\DB::table('ai_usage')->insert([
-            'business_id'   => $this->business->id,
-            'provider'      => 'anthropic',
-            'input_tokens'  => 1000,
-            'output_tokens' => 500,
-            'image_count'   => 0,
-            'cost_usd'      => 12.50,
-            'created_at'    => Carbon::now()->subDay(),
+        AiRequest::create([
+            'business_id' => $this->business->id,
+            'provider' => 'anthropic',
+            'model' => 'claude-sonnet-4-6',
+            'request_type' => 'chat',
+            'tokens_in' => 1000,
+            'tokens_out' => 500,
+            'cost_usd' => 12.50,
+            'requested_at' => Carbon::now()->subDay(),
         ]);
 
         $this->assertSame(1, $this->ledger->ingestAiSpend($this->business, $this->from, $this->to));
@@ -221,7 +226,7 @@ class OutcomeLedgerTest extends TestCase
     public function test_rollup_computes_cpl_cac_and_roas(): void
     {
         $campaign = $this->campaign();
-        $now      = Carbon::now();
+        $now = Carbon::now();
 
         $this->ledger->record($this->business->id, OutcomeStage::Spend, $now, 'manual', 's1', valueUsd: 100.0);
         $this->ledger->record($this->business->id, OutcomeStage::Lead, $now, 'manual', 'l1', quantity: 10, attribution: AttributionModel::Declared, campaignId: $campaign->id);
@@ -232,14 +237,14 @@ class OutcomeLedgerTest extends TestCase
 
         $this->assertSame(10.0, $m['cpl_usd']);   // 100 / 10
         $this->assertSame(25.0, $m['cac_usd']);   // 100 / 4
-        $this->assertSame(4.0,  $m['roas']);      // 400 / 100
+        $this->assertSame(4.0, $m['roas']);      // 400 / 100
         $this->assertSame(40.0, $m['conversion_rate']);
     }
 
     public function test_rollup_reports_attribution_coverage(): void
     {
         $campaign = $this->campaign();
-        $now      = Carbon::now();
+        $now = Carbon::now();
 
         $this->ledger->record($this->business->id, OutcomeStage::Lead, $now, 'manual', 'a1', quantity: 3, attribution: AttributionModel::Declared, campaignId: $campaign->id);
         $this->ledger->record($this->business->id, OutcomeStage::Lead, $now, 'intake_form', 'a2', quantity: 7, attribution: AttributionModel::None);
@@ -270,13 +275,13 @@ class OutcomeLedgerTest extends TestCase
     {
         $this->ledger->record(
             businessId: $this->business->id,
-            stage:      OutcomeStage::Click,
+            stage: OutcomeStage::Click,
             occurredAt: Carbon::now(),
-            source:     'inferred',
-            dedupeKey:  'sim1',
-            quantity:   40,
+            source: 'inferred',
+            dedupeKey: 'sim1',
+            quantity: 40,
             confidence: 0.10,
-            metadata:   ['simulated' => true],
+            metadata: ['simulated' => true],
         );
 
         $caveats = $this->ledger->rollup($this->business, $this->from, $this->to)['caveats'];
@@ -286,9 +291,9 @@ class OutcomeLedgerTest extends TestCase
 
     public function test_by_campaign_ranks_on_business_outcome(): void
     {
-        $weak   = $this->campaign('Weak');
+        $weak = $this->campaign('Weak');
         $strong = $this->campaign('Strong');
-        $now    = Carbon::now();
+        $now = Carbon::now();
 
         $this->ledger->record($this->business->id, OutcomeStage::Click, $now, 'platform_api', 'w1', quantity: 900, attribution: AttributionModel::Declared, campaignId: $weak->id);
         $this->ledger->record($this->business->id, OutcomeStage::Conversion, $now, 'manual', 's2', quantity: 6, attribution: AttributionModel::Declared, campaignId: $strong->id);
@@ -315,10 +320,10 @@ class OutcomeLedgerTest extends TestCase
 
         $this->actingAs($this->user)
             ->postJson('/dashboard/api/outcomes', [
-                'stage'       => 'revenue',
-                'value_usd'   => 250,
+                'stage' => 'revenue',
+                'value_usd' => 250,
                 'campaign_id' => $campaign->id,
-                'note'        => 'Two bookings from the autumn push',
+                'note' => 'Two bookings from the autumn push',
             ])
             ->assertCreated();
 
@@ -333,9 +338,9 @@ class OutcomeLedgerTest extends TestCase
         $other = Business::factory()->create();
         $foreign = Campaign::create([
             'business_id' => $other->id,
-            'name'        => 'Theirs',
-            'type'        => 'social',
-            'status'      => 'active',
+            'name' => 'Theirs',
+            'type' => 'social',
+            'status' => 'active',
         ]);
 
         $this->actingAs($this->user)

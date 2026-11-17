@@ -22,7 +22,7 @@ class KnowledgeBase extends Model
      */
     protected static function booted(): void
     {
-        static::addGlobalScope(new TenantOrSharedScope());
+        static::addGlobalScope(new TenantOrSharedScope);
         static::creating(function (self $model) {
             // Only auto-tenant the row if the caller didn't pass anything. Passing
             // null explicitly (shared) is honoured.
@@ -41,7 +41,8 @@ class KnowledgeBase extends Model
 
     public static function semanticSearch(
         array $embedding, int $topK = 5,
-        ?string $category = null, array $categories = []
+        ?string $category = null, array $categories = [],
+        ?string $businessId = null,
     ): Collection {
         if (DB::connection()->getDriverName() !== 'pgsql') {
             return collect();
@@ -55,9 +56,15 @@ class KnowledgeBase extends Model
         $query = DB::table('knowledge_base')
             ->selectRaw('*, 1 - (embedding <=> ?::vector) as similarity', [$vec])
             ->whereRaw('1 - (embedding <=> ?::vector) >= 0.65', [$vec])
+            ->where(function ($query) use ($businessId) {
+                $query->whereNull('business_id');
+                if ($businessId !== null) {
+                    $query->orWhere('business_id', $businessId);
+                }
+            })
             ->orderByRaw('embedding <=> ?::vector', [$vec])
             ->limit($topK);
-        if (!empty($categories)) {
+        if (! empty($categories)) {
             $query->whereIn('category', $categories);
         } elseif ($category) {
             $query->where('category', $category);

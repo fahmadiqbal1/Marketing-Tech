@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Agents\ContentAgent;
 use App\Jobs\RunAgentJob;
 use App\Models\AgentJob;
 use App\Models\Business;
 use App\Models\Workflow;
 use App\Models\WorkflowTask;
+use App\Workflows\WorkflowDispatcher;
 use App\Workflows\WorkflowTaskRunner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -37,12 +39,12 @@ class OrchestratorConcurrencyTest extends TestCase
     private function makeWorkflow(): Workflow
     {
         return Workflow::create([
-            'business_id'   => $this->business->id,
-            'name'          => 'Concurrency workflow',
-            'type'          => 'agent_dag',
-            'status'        => Workflow::STATUS_TASK_EXECUTION,
-            'user_id'       => 0,
-            'chat_id'       => 0,
+            'business_id' => $this->business->id,
+            'name' => 'Concurrency workflow',
+            'type' => 'agent_dag',
+            'status' => Workflow::STATUS_TASK_EXECUTION,
+            'user_id' => 0,
+            'chat_id' => 0,
             'input_payload' => ['instruction' => 'do the thing'],
         ]);
     }
@@ -50,16 +52,16 @@ class OrchestratorConcurrencyTest extends TestCase
     private function makeTask(Workflow $workflow, array $overrides = []): WorkflowTask
     {
         return WorkflowTask::create(array_merge([
-            'business_id'    => $this->business->id,
-            'workflow_id'    => $workflow->id,
-            'name'           => 'Task A',
-            'type'           => 'agent_run',
-            'status'         => 'running',
-            'sequence'       => 0,
-            'agent_type'     => 'content',
+            'business_id' => $this->business->id,
+            'workflow_id' => $workflow->id,
+            'name' => 'Task A',
+            'type' => 'agent_run',
+            'status' => 'running',
+            'sequence' => 0,
+            'agent_type' => 'content',
             'attempt_number' => 1,
-            'max_retries'    => 2,
-            'started_at'     => now(),
+            'max_retries' => 2,
+            'started_at' => now(),
         ], $overrides));
     }
 
@@ -69,10 +71,10 @@ class OrchestratorConcurrencyTest extends TestCase
     {
         $job = AgentJob::create([
             'business_id' => $this->business->id,
-            'agent_type'  => 'content',
-            'agent_class' => \App\Agents\ContentAgent::class,
+            'agent_type' => 'content',
+            'agent_class' => ContentAgent::class,
             'instruction' => 'Write a post',
-            'status'      => 'pending',
+            'status' => 'pending',
         ]);
 
         // The claim is a conditional UPDATE — simulate the race by running it
@@ -97,11 +99,11 @@ class OrchestratorConcurrencyTest extends TestCase
         // repeats token spend and any non-idempotent tool side effects.
         $job = AgentJob::create([
             'business_id' => $this->business->id,
-            'agent_type'  => 'content',
-            'agent_class' => \App\Agents\ContentAgent::class,
+            'agent_type' => 'content',
+            'agent_class' => ContentAgent::class,
             'instruction' => 'Write a post',
-            'status'      => 'running',
-            'started_at'  => now(),
+            'status' => 'running',
+            'started_at' => now(),
         ]);
 
         // handle() must return without invoking the agent. If it did invoke
@@ -118,8 +120,8 @@ class OrchestratorConcurrencyTest extends TestCase
     public function test_success_and_failure_callbacks_cannot_both_settle_the_same_task(): void
     {
         $workflow = $this->makeWorkflow();
-        $task     = $this->makeTask($workflow);
-        $runner   = app(WorkflowTaskRunner::class);
+        $task = $this->makeTask($workflow);
+        $runner = app(WorkflowTaskRunner::class);
 
         // Both callbacks believe they are reporting for attempt 1.
         $runner->recordAsyncCompletion($task, ['ok' => true], false, 1);
@@ -134,8 +136,8 @@ class OrchestratorConcurrencyTest extends TestCase
     public function test_a_callback_from_a_superseded_attempt_is_ignored(): void
     {
         $workflow = $this->makeWorkflow();
-        $task     = $this->makeTask($workflow, ['attempt_number' => 2]);
-        $runner   = app(WorkflowTaskRunner::class);
+        $task = $this->makeTask($workflow, ['attempt_number' => 2]);
+        $runner = app(WorkflowTaskRunner::class);
 
         // A late callback from attempt 1 — the task was reaped and retried
         // while that run was still in flight.
@@ -151,8 +153,8 @@ class OrchestratorConcurrencyTest extends TestCase
     public function test_a_lost_failure_race_does_not_inflate_retry_count(): void
     {
         $workflow = $this->makeWorkflow();
-        $task     = $this->makeTask($workflow, ['retry_count' => 0]);
-        $runner   = app(WorkflowTaskRunner::class);
+        $task = $this->makeTask($workflow, ['retry_count' => 0]);
+        $runner = app(WorkflowTaskRunner::class);
 
         // Two failure callbacks race. retry_count is incremented inside the
         // same atomic UPDATE, so the loser cannot bump the counter for a
@@ -166,7 +168,7 @@ class OrchestratorConcurrencyTest extends TestCase
     public function test_an_already_settled_task_is_never_reopened(): void
     {
         $workflow = $this->makeWorkflow();
-        $task     = $this->makeTask($workflow, ['status' => 'failed', 'completed_at' => now()]);
+        $task = $this->makeTask($workflow, ['status' => 'failed', 'completed_at' => now()]);
 
         app(WorkflowTaskRunner::class)->recordAsyncCompletion($task, ['ok' => true], false, 1);
 
@@ -191,8 +193,35 @@ class OrchestratorConcurrencyTest extends TestCase
     public function test_a_non_agent_task_keeps_its_configured_timeout(): void
     {
         $workflow = $this->makeWorkflow();
-        $task     = $this->makeTask($workflow, ['type' => 'skill_exec', 'timeout_seconds' => 120]);
+        $task = $this->makeTask($workflow, ['type' => 'skill_exec', 'timeout_seconds' => 120]);
 
         $this->assertSame(120, $task->effectiveTimeoutSeconds());
+    }
+
+    public function test_workflow_transition_is_version_fenced(): void
+    {
+        $workflow = $this->makeWorkflow();
+        $stale = Workflow::withoutGlobalScopes()->findOrFail($workflow->id);
+
+        $this->assertTrue($workflow->transitionTo(Workflow::STATUS_REVIEW));
+        $this->assertFalse(
+            $stale->transitionTo(Workflow::STATUS_REVIEW),
+            'a stale in-memory workflow must lose the version CAS'
+        );
+        $this->assertSame(1, $workflow->fresh()->version);
+    }
+
+    public function test_retry_archives_old_tasks_and_starts_a_new_workflow_attempt(): void
+    {
+        $workflow = $this->makeWorkflow();
+        $workflow->forceFill(['status' => Workflow::STATUS_FAILED])->save();
+        $oldTask = $this->makeTask($workflow, ['workflow_attempt' => 1]);
+
+        $this->assertTrue(app(WorkflowDispatcher::class)->retry($workflow->id));
+
+        $workflow->refresh();
+        $this->assertSame(2, $workflow->current_attempt);
+        $this->assertSame('cancelled', $oldTask->fresh()->status);
+        $this->assertSame(0, $workflow->currentTasks()->count());
     }
 }

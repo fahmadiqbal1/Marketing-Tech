@@ -3,10 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Services\AI\AIRouter;
 use App\Services\AI\AnthropicService;
 use App\Services\AI\OpenAIService;
-use App\Services\ApiCredentialService;
 use App\Services\AiCostTrackerService;
+use App\Services\ApiCredentialService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -40,18 +41,18 @@ class AiCostAttributionTest extends TestCase
 
         Http::fake(['api.anthropic.com/*' => Http::response([
             'content' => [['type' => 'text', 'text' => 'hi']],
-            'usage'   => ['input_tokens' => 1000, 'output_tokens' => 500],
+            'usage' => ['input_tokens' => 1000, 'output_tokens' => 500],
         ], 200)]);
 
         app(AnthropicService::class)
             ->forBusiness($this->business->id)
             ->chat(messages: [['role' => 'user', 'content' => 'hello']], model: 'claude-sonnet-4-6');
 
-        $this->assertDatabaseHas('ai_usage', [
+        $this->assertDatabaseHas('ai_requests', [
             'business_id' => $this->business->id,
-            'provider'    => 'anthropic',
+            'provider' => 'anthropic',
         ]);
-        $this->assertDatabaseMissing('ai_usage', ['business_id' => null]);
+        $this->assertDatabaseMissing('ai_requests', ['business_id' => null]);
     }
 
     public function test_openai_service_now_records_cost_at_all(): void
@@ -60,16 +61,16 @@ class AiCostAttributionTest extends TestCase
 
         Http::fake(['api.openai.com/*' => Http::response([
             'choices' => [['message' => ['content' => 'hi']]],
-            'usage'   => ['prompt_tokens' => 800, 'completion_tokens' => 200],
+            'usage' => ['prompt_tokens' => 800, 'completion_tokens' => 200],
         ], 200)]);
 
         app(OpenAIService::class)
             ->forBusiness($this->business->id)
             ->chat(messages: [['role' => 'user', 'content' => 'hello']]);
 
-        $this->assertDatabaseHas('ai_usage', [
+        $this->assertDatabaseHas('ai_requests', [
             'business_id' => $this->business->id,
-            'provider'    => 'openai',
+            'provider' => 'openai',
         ]);
     }
 
@@ -79,13 +80,13 @@ class AiCostAttributionTest extends TestCase
 
         Http::fake(['api.anthropic.com/*' => Http::response([
             'content' => [['type' => 'text', 'text' => 'hi']],
-            'usage'   => ['input_tokens' => 100, 'output_tokens' => 50],
+            'usage' => ['input_tokens' => 100, 'output_tokens' => 50],
         ], 200)]);
 
-        app(\App\Services\AI\AIRouter::class)->chat(
-            messages:   [['role' => 'user', 'content' => 'hello']],
-            model:      'claude-sonnet-4-6',
-            provider:   'anthropic',
+        app(AIRouter::class)->chat(
+            messages: [['role' => 'user', 'content' => 'hello']],
+            model: 'claude-sonnet-4-6',
+            provider: 'anthropic',
             businessId: $this->business->id,
         );
 

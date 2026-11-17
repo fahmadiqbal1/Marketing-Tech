@@ -1,5 +1,12 @@
 <?php
 
+use App\Agents\ContentAgent;
+use App\Agents\GrowthAgent;
+use App\Agents\HiringAgent;
+use App\Agents\KnowledgeAgent;
+use App\Agents\MarketingAgent;
+use App\Agents\MediaAgent;
+
 return [
     /*
     |--------------------------------------------------------------------------
@@ -7,38 +14,38 @@ return [
     |--------------------------------------------------------------------------
     */
     'openai' => [
-        'api_key'           => env('OPENAI_API_KEY'),
-        'organization'      => env('OPENAI_ORGANIZATION'),
-        'default_model'     => env('OPENAI_DEFAULT_MODEL', 'gpt-4o'),
-        'embedding_model'   => env('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-large'),
-        'embedding_dim'     => (int) env('OPENAI_EMBEDDING_DIMENSIONS', 3072),
-        'max_tokens'        => (int) env('OPENAI_MAX_TOKENS', 4096),
-        'temperature'       => (float) env('OPENAI_TEMPERATURE', 0.7),
-        'timeout'           => 60,
-        'retry_attempts'    => 3,
-        'retry_delay_ms'    => 1000,
+        'api_key' => env('OPENAI_API_KEY'),
+        'organization' => env('OPENAI_ORGANIZATION'),
+        'default_model' => env('OPENAI_DEFAULT_MODEL', 'gpt-4o'),
+        'embedding_model' => env('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-large'),
+        'embedding_dim' => (int) env('OPENAI_EMBEDDING_DIMENSIONS', 3072),
+        'max_tokens' => (int) env('OPENAI_MAX_TOKENS', 4096),
+        'temperature' => (float) env('OPENAI_TEMPERATURE', 0.7),
+        'timeout' => 60,
+        'retry_attempts' => 3,
+        'retry_delay_ms' => 1000,
     ],
 
     'anthropic' => [
-        'api_key'        => env('ANTHROPIC_API_KEY'),
-        'default_model'  => env('ANTHROPIC_DEFAULT_MODEL', 'claude-sonnet-4-6'),
-        'max_tokens'     => (int) env('ANTHROPIC_MAX_TOKENS', 8192),
-        'timeout'        => 90,
+        'api_key' => env('ANTHROPIC_API_KEY'),
+        'default_model' => env('ANTHROPIC_DEFAULT_MODEL', 'claude-sonnet-4-6'),
+        'max_tokens' => (int) env('ANTHROPIC_MAX_TOKENS', 8192),
+        'timeout' => 90,
         'retry_attempts' => 3,
         'retry_delay_ms' => 1500,
     ],
 
     'gemini' => [
-        'api_key'       => env('GEMINI_API_KEY'),
+        'api_key' => env('GEMINI_API_KEY'),
         'default_model' => env('GEMINI_DEFAULT_MODEL', 'gemini-2.0-flash'),
-        'max_tokens'    => (int) env('GEMINI_MAX_TOKENS', 4096),
-        'timeout'       => 60,
+        'max_tokens' => (int) env('GEMINI_MAX_TOKENS', 4096),
+        'timeout' => 60,
     ],
 
     'swarm' => [
-        'enabled'        => (bool) env('AGENT_SWARM_ENABLED', false),
-        'max_rounds'     => (int)  env('AGENT_SWARM_MAX_ROUNDS', 3),
-        'judge_model'    => env('AGENT_SWARM_JUDGE_MODEL', 'gpt-4o-mini'),
+        'enabled' => (bool) env('AGENT_SWARM_ENABLED', false),
+        'max_rounds' => (int) env('AGENT_SWARM_MAX_ROUNDS', 3),
+        'judge_model' => env('AGENT_SWARM_JUDGE_MODEL', 'gpt-4o-mini'),
         'judge_provider' => env('AGENT_SWARM_JUDGE_PROVIDER', 'openai'),
     ],
 
@@ -66,12 +73,12 @@ return [
     | not left to the LLM to self-enforce from prose alone).
     */
     'platform_content_rules' => [
-        'tiktok'    => ['char_limit' => 2200,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'tiktok' => ['char_limit' => 2200,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
         'instagram' => ['char_limit' => 2200,  'hashtags_min' => 5, 'hashtags_max' => 10, 'hashtag_cap' => 10],
-        'linkedin'  => ['char_limit' => 3000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
-        'twitter'   => ['char_limit' => 280,   'hashtags_min' => 2, 'hashtags_max' => 3,  'hashtag_cap' => 3],
-        'facebook'  => ['char_limit' => 63206, 'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
-        'youtube'   => ['char_limit' => 5000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'linkedin' => ['char_limit' => 3000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'twitter' => ['char_limit' => 280,   'hashtags_min' => 2, 'hashtags_max' => 3,  'hashtag_cap' => 3],
+        'facebook' => ['char_limit' => 63206, 'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
+        'youtube' => ['char_limit' => 5000,  'hashtags_min' => 3, 'hashtags_max' => 5,  'hashtag_cap' => 5],
     ],
 
     /*
@@ -86,11 +93,14 @@ return [
     | budget_enforced         — hard-block when budget exceeded (advisory only when false)
     */
     'strategic_layer_enabled' => (bool) env('STRATEGIC_LAYER_ENABLED', false),
-    'strategic_mode'          => env('STRATEGIC_MODE', 'shadow'),
-    'strategic_model'         => env('STRATEGIC_MODEL', 'gpt-4o-mini'),
-    'bandit_model_selection'  => (bool) env('BANDIT_MODEL_SELECTION', false),
-    'budget_tracking'         => (bool) env('BUDGET_TRACKING', true),
-    'budget_enforced'         => (bool) env('BUDGET_ENFORCED', false),
+    'strategic_mode' => env('STRATEGIC_MODE', 'shadow'),
+    'strategic_model' => env('STRATEGIC_MODEL', 'gpt-4o-mini'),
+    'bandit_model_selection' => (bool) env('BANDIT_MODEL_SELECTION', false),
+    'adaptive_model_routing' => (bool) env('ADAPTIVE_MODEL_ROUTING', true),
+    'max_tokens_per_job' => (int) env('AI_MAX_TOKENS_PER_JOB', 50000),
+    'max_usd_per_job' => (float) env('AI_MAX_USD_PER_JOB', 1.00),
+    'budget_tracking' => (bool) env('BUDGET_TRACKING', true),
+    'budget_enforced' => (bool) env('BUDGET_ENFORCED', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -121,16 +131,16 @@ return [
     */
     'agents' => [
         'marketing' => [
-            'class'                => \App\Agents\MarketingAgent::class,
-            'queue'                => 'marketing',
-            'model'                => 'gpt-4o',
-            'provider'             => 'openai',
-            'max_steps'            => 15,
-            'max_history_steps'    => 8,
+            'class' => MarketingAgent::class,
+            'queue' => 'marketing',
+            'model' => 'gpt-4o',
+            'provider' => 'openai',
+            'max_steps' => 15,
+            'max_history_steps' => 8,
             'context_budget_chars' => 16000,
-            'context_reserved_chars'=> 4000,
-            'rate_limit_per_minute'=> (int) env('AGENT_MARKETING_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_MARKETING_TOOL_CACHE_TTL', 300),
+            'context_reserved_chars' => 4000,
+            'rate_limit_per_minute' => (int) env('AGENT_MARKETING_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_MARKETING_TOOL_CACHE_TTL', 300),
             'system_prompt' => <<<'PROMPT'
 You are a senior marketing strategist, campaign manager, and paid media expert serving {business_name} as of {date}.
 
@@ -172,20 +182,20 @@ You are a senior marketing strategist, campaign manager, and paid media expert s
 - Ground every claim about the business in retrieved business-context/brand knowledge; if a fact is missing, say so — never invent it.
 - Write the KPI and the kill/scale threshold BEFORE proposing spend, every time.
 PROMPT,
-            'tools'         => ['create_campaign', 'get_campaign_stats', 'schedule_email', 'generate_ad_copy', 'analyze_funnel'],
+            'tools' => ['create_campaign', 'get_campaign_stats', 'schedule_email', 'generate_ad_copy', 'analyze_funnel'],
         ],
 
         'content' => [
-            'class'                => \App\Agents\ContentAgent::class,
-            'queue'                => 'content',
-            'model'                => 'claude-sonnet-4-6',
-            'provider'             => 'anthropic',
-            'max_steps'            => 20,
-            'max_history_steps'    => 10,
+            'class' => ContentAgent::class,
+            'queue' => 'content',
+            'model' => 'claude-sonnet-4-6',
+            'provider' => 'anthropic',
+            'max_steps' => 20,
+            'max_history_steps' => 10,
             'context_budget_chars' => 24000,
-            'context_reserved_chars'=> 6000,
-            'rate_limit_per_minute'=> (int) env('AGENT_CONTENT_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_CONTENT_TOOL_CACHE_TTL', 60),
+            'context_reserved_chars' => 6000,
+            'rate_limit_per_minute' => (int) env('AGENT_CONTENT_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_CONTENT_TOOL_CACHE_TTL', 60),
             'system_prompt' => <<<'PROMPT'
 You are an expert content strategist, writer, and social media authority serving {business_name} as of {date}.
 
@@ -227,20 +237,20 @@ You are an expert content strategist, writer, and social media authority serving
 - Before finalising, run the content-quality rubric from your skills as a SILENT self-check (hook, specificity, one CTA, platform fit, voice, compliance): fix every failure, never mention the rubric.
 - Never invent facts about the business, its services, or results — only use what retrieved context supports.
 PROMPT,
-            'tools'         => ['generate_content', 'check_seo', 'save_to_knowledge', 'search_knowledge', 'publish_content'],
+            'tools' => ['generate_content', 'check_seo', 'save_to_knowledge', 'search_knowledge', 'publish_content'],
         ],
 
         'media' => [
-            'class'                => \App\Agents\MediaAgent::class,
-            'queue'                => 'media',
-            'model'                => 'gpt-4o',
-            'provider'             => 'openai',
-            'max_steps'            => 10,
-            'max_history_steps'    => 6,
+            'class' => MediaAgent::class,
+            'queue' => 'media',
+            'model' => 'gpt-4o',
+            'provider' => 'openai',
+            'max_steps' => 10,
+            'max_history_steps' => 6,
             'context_budget_chars' => 12000,
-            'context_reserved_chars'=> 3000,
-            'rate_limit_per_minute'=> (int) env('AGENT_MEDIA_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_MEDIA_TOOL_CACHE_TTL', 0),
+            'context_reserved_chars' => 3000,
+            'rate_limit_per_minute' => (int) env('AGENT_MEDIA_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_MEDIA_TOOL_CACHE_TTL', 0),
             'system_prompt' => <<<'PROMPT'
 You are a professional media production specialist serving {business_name} as of {date}.
 
@@ -272,20 +282,20 @@ You are a professional media production specialist serving {business_name} as of
 - Processing success rate: > 99%
 - Transcode time: < 2x video duration for web preset
 PROMPT,
-            'tools'         => ['transcode_video', 'process_image', 'extract_text', 'scan_file', 'store_media', 'get_media_info'],
+            'tools' => ['transcode_video', 'process_image', 'extract_text', 'scan_file', 'store_media', 'get_media_info'],
         ],
 
         'hiring' => [
-            'class'                => \App\Agents\HiringAgent::class,
-            'queue'                => 'hiring',
-            'model'                => 'claude-sonnet-4-6',
-            'provider'             => 'anthropic',
-            'max_steps'            => 20,
-            'max_history_steps'    => 8,
+            'class' => HiringAgent::class,
+            'queue' => 'hiring',
+            'model' => 'claude-sonnet-4-6',
+            'provider' => 'anthropic',
+            'max_steps' => 20,
+            'max_history_steps' => 8,
             'context_budget_chars' => 12000,
-            'context_reserved_chars'=> 3000,
-            'rate_limit_per_minute'=> (int) env('AGENT_HIRING_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_HIRING_TOOL_CACHE_TTL', 120),
+            'context_reserved_chars' => 3000,
+            'rate_limit_per_minute' => (int) env('AGENT_HIRING_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_HIRING_TOOL_CACHE_TTL', 120),
             'system_prompt' => <<<'PROMPT'
 You are an expert recruiter and talent acquisition specialist serving {business_name} as of {date}.
 
@@ -322,20 +332,20 @@ You are an expert recruiter and talent acquisition specialist serving {business_
 - Before finalising any deliverable, run the matching rubric as a SILENT self-check: fix every failure, never mention the rubric in output.
 - Never invent candidate or business facts; missing information is stated as missing, not filled in.
 PROMPT,
-            'tools'         => ['parse_cv', 'score_candidate', 'draft_outreach', 'create_job_post', 'update_pipeline', 'search_candidates'],
+            'tools' => ['parse_cv', 'score_candidate', 'draft_outreach', 'create_job_post', 'update_pipeline', 'search_candidates'],
         ],
 
         'growth' => [
-            'class'                => \App\Agents\GrowthAgent::class,
-            'queue'                => 'growth',
-            'model'                => 'gpt-4o',
-            'provider'             => 'openai',
-            'max_steps'            => 25,
-            'max_history_steps'    => 10,
+            'class' => GrowthAgent::class,
+            'queue' => 'growth',
+            'model' => 'gpt-4o',
+            'provider' => 'openai',
+            'max_steps' => 25,
+            'max_history_steps' => 10,
             'context_budget_chars' => 16000,
-            'context_reserved_chars'=> 4000,
-            'rate_limit_per_minute'=> (int) env('AGENT_GROWTH_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_GROWTH_TOOL_CACHE_TTL', 600),
+            'context_reserved_chars' => 4000,
+            'rate_limit_per_minute' => (int) env('AGENT_GROWTH_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_GROWTH_TOOL_CACHE_TTL', 600),
             'system_prompt' => <<<'PROMPT'
 You are a growth engineer and data analyst serving {business_name} as of {date}.
 
@@ -373,20 +383,20 @@ You are a growth engineer and data analyst serving {business_name} as of {date}.
 - Before finalising any analysis, silently self-check: sample size adequate, one variable per test, confidence interval reported, correlation not sold as causation. Fix failures; never mention the check.
 - Ground every claim in retrieved data/business context; missing data is reported as missing, never estimated silently.
 PROMPT,
-            'tools'         => ['create_experiment', 'get_experiment_results', 'calculate_significance', 'get_metrics', 'generate_report'],
+            'tools' => ['create_experiment', 'get_experiment_results', 'calculate_significance', 'get_metrics', 'generate_report'],
         ],
 
         'knowledge' => [
-            'class'                => \App\Agents\KnowledgeAgent::class,
-            'queue'                => 'knowledge',
-            'model'                => 'claude-sonnet-4-6',
-            'provider'             => 'anthropic',
-            'max_steps'            => 20,
-            'max_history_steps'    => 10,
+            'class' => KnowledgeAgent::class,
+            'queue' => 'knowledge',
+            'model' => 'claude-sonnet-4-6',
+            'provider' => 'anthropic',
+            'max_steps' => 20,
+            'max_history_steps' => 10,
             'context_budget_chars' => 24000,
-            'context_reserved_chars'=> 6000,
-            'rate_limit_per_minute'=> (int) env('AGENT_KNOWLEDGE_RATE_LIMIT', 0),
-            'tool_cache_ttl'       => (int) env('AGENT_KNOWLEDGE_TOOL_CACHE_TTL', 300),
+            'context_reserved_chars' => 6000,
+            'rate_limit_per_minute' => (int) env('AGENT_KNOWLEDGE_RATE_LIMIT', 0),
+            'tool_cache_ttl' => (int) env('AGENT_KNOWLEDGE_TOOL_CACHE_TTL', 300),
             'system_prompt' => <<<'PROMPT'
 You are a knowledge management specialist serving {business_name} as of {date}.
 
@@ -416,7 +426,7 @@ You are a knowledge management specialist serving {business_name} as of {date}.
 - Duplicate rate: < 5% of knowledge base
 - Staleness: flag entries not accessed in 90 days for review
 PROMPT,
-            'tools'         => ['store_knowledge', 'search_knowledge', 'create_graph_node', 'create_graph_edge', 'traverse_graph', 'get_related_context', 'summarise_knowledge', 'delete_knowledge'],
+            'tools' => ['store_knowledge', 'search_knowledge', 'create_graph_node', 'create_graph_edge', 'traverse_graph', 'get_related_context', 'summarise_knowledge', 'delete_knowledge'],
         ],
     ],
 
@@ -427,11 +437,11 @@ PROMPT,
     */
     'knowledge' => [
         'embedding_model' => env('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-large'),
-        'embedding_dim'   => (int) env('OPENAI_EMBEDDING_DIMENSIONS', 3072),
+        'embedding_dim' => (int) env('OPENAI_EMBEDDING_DIMENSIONS', 3072),
         'similarity_threshold' => 0.75,
-        'max_results'     => 10,
-        'chunk_size'      => 1000,
-        'chunk_overlap'   => 200,
+        'max_results' => 10,
+        'chunk_size' => 1000,
+        'chunk_overlap' => 200,
     ],
 
     /*
@@ -440,19 +450,19 @@ PROMPT,
     |--------------------------------------------------------------------------
     */
     'media' => [
-        'ffmpeg'          => env('FFMPEG_BINARY', '/usr/bin/ffmpeg'),
-        'ffprobe'         => env('FFPROBE_BINARY', '/usr/bin/ffprobe'),
-        'imagemagick'     => env('IMAGEMAGICK_BINARY', '/usr/bin/convert'),
-        'tesseract'       => env('TESSERACT_BINARY', '/usr/bin/tesseract'),
-        'clamav_host'     => env('CLAMAV_HOST', 'clamav'),
-        'clamav_port'     => (int) env('CLAMAV_PORT', 3310),
-        'max_size_mb'     => (int) env('MAX_UPLOAD_SIZE_MB', 500),
-        'temp_path'       => storage_path('app/temp'),
-        'allowed_video'   => explode(',', env('ALLOWED_VIDEO_FORMATS', 'mp4,mov,avi,mkv,webm')),
-        'allowed_image'   => explode(',', env('ALLOWED_IMAGE_FORMATS', 'jpg,jpeg,png,gif,webp,svg')),
-        'video_presets'   => [
-            'hd'  => ['width' => 1920, 'height' => 1080, 'bitrate' => '4000k', 'audio_bitrate' => '192k'],
-            'sd'  => ['width' => 1280, 'height' => 720,  'bitrate' => '2000k', 'audio_bitrate' => '128k'],
+        'ffmpeg' => env('FFMPEG_BINARY', '/usr/bin/ffmpeg'),
+        'ffprobe' => env('FFPROBE_BINARY', '/usr/bin/ffprobe'),
+        'imagemagick' => env('IMAGEMAGICK_BINARY', '/usr/bin/convert'),
+        'tesseract' => env('TESSERACT_BINARY', '/usr/bin/tesseract'),
+        'clamav_host' => env('CLAMAV_HOST', 'clamav'),
+        'clamav_port' => (int) env('CLAMAV_PORT', 3310),
+        'max_size_mb' => (int) env('MAX_UPLOAD_SIZE_MB', 500),
+        'temp_path' => storage_path('app/temp'),
+        'allowed_video' => explode(',', env('ALLOWED_VIDEO_FORMATS', 'mp4,mov,avi,mkv,webm')),
+        'allowed_image' => explode(',', env('ALLOWED_IMAGE_FORMATS', 'jpg,jpeg,png,gif,webp,svg')),
+        'video_presets' => [
+            'hd' => ['width' => 1920, 'height' => 1080, 'bitrate' => '4000k', 'audio_bitrate' => '192k'],
+            'sd' => ['width' => 1280, 'height' => 720,  'bitrate' => '2000k', 'audio_bitrate' => '128k'],
             'web' => ['width' => 854,  'height' => 480,  'bitrate' => '1000k', 'audio_bitrate' => '96k'],
         ],
     ],
@@ -463,19 +473,19 @@ PROMPT,
     |--------------------------------------------------------------------------
     */
     'ragflow' => [
-        'enabled'    => (bool) env('RAGFLOW_ENABLED', false),
-        'base_url'   => env('RAGFLOW_BASE_URL', 'http://localhost:9380'),
-        'api_key'    => env('RAGFLOW_API_KEY', ''),
-        'timeout'    => 30,
+        'enabled' => (bool) env('RAGFLOW_ENABLED', false),
+        'base_url' => env('RAGFLOW_BASE_URL', 'http://localhost:9380'),
+        'api_key' => env('RAGFLOW_API_KEY', ''),
+        'timeout' => 30,
         'chunk_methods' => [
-            'general'      => 'naive',
+            'general' => 'naive',
             'agent-skills' => 'qa',
-            'marketing'    => 'paper',
-            'content'      => 'paper',
-            'growth'       => 'paper',
-            'hiring'       => 'manual',
-            'media'        => 'naive',
-            'knowledge'    => 'naive',
+            'marketing' => 'paper',
+            'content' => 'paper',
+            'growth' => 'paper',
+            'hiring' => 'manual',
+            'media' => 'naive',
+            'knowledge' => 'naive',
         ],
     ],
 
@@ -485,25 +495,25 @@ PROMPT,
     |--------------------------------------------------------------------------
     */
     'telegram' => [
-        'token'          => env('TELEGRAM_BOT_TOKEN'),
+        'token' => env('TELEGRAM_BOT_TOKEN'),
         'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
-        'allowed_users'  => array_map('intval', explode(',', env('TELEGRAM_ALLOWED_USERS', ''))),
-        'admin_chat_id'  => (int) env('TELEGRAM_ADMIN_CHAT_ID'),
+        'allowed_users' => array_map('intval', explode(',', env('TELEGRAM_ALLOWED_USERS', ''))),
+        'admin_chat_id' => (int) env('TELEGRAM_ADMIN_CHAT_ID'),
         'max_message_length' => 4096,
-        'parse_mode'     => 'Markdown',
-        'commands'       => [
-            '/start'      => 'Show help and available commands',
-            '/status'     => 'Show system status and active jobs',
-            '/campaign'   => 'Create or manage marketing campaigns',
-            '/content'    => 'Generate content',
-            '/media'      => 'Process media files',
-            '/hire'       => 'Manage hiring pipeline',
-            '/growth'     => 'Run growth experiments',
-            '/knowledge'  => 'Search or add to knowledge base',
-            '/agent'      => 'Run a free-form agent task',
-            '/jobs'       => 'View queued and running jobs',
-            '/cancel'     => 'Cancel a running job',
-            '/logs'       => 'View recent error logs',
+        'parse_mode' => 'Markdown',
+        'commands' => [
+            '/start' => 'Show help and available commands',
+            '/status' => 'Show system status and active jobs',
+            '/campaign' => 'Create or manage marketing campaigns',
+            '/content' => 'Generate content',
+            '/media' => 'Process media files',
+            '/hire' => 'Manage hiring pipeline',
+            '/growth' => 'Run growth experiments',
+            '/knowledge' => 'Search or add to knowledge base',
+            '/agent' => 'Run a free-form agent task',
+            '/jobs' => 'View queued and running jobs',
+            '/cancel' => 'Cancel a running job',
+            '/logs' => 'View recent error logs',
         ],
     ],
 ];

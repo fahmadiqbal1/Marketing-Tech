@@ -2,11 +2,14 @@
 
 namespace App\Services\Social;
 
+use App\Governance\AutonomyPolicy;
 use App\Models\ContentCalendar;
+use App\Models\ContentComplianceAssessment;
 use App\Models\ExecutionReceipt;
 use App\Models\Scopes\BusinessScope;
 use App\Models\SocialAccount;
 use App\Models\SystemEvent;
+use App\Services\ComplianceFilterService;
 use App\Workflows\ExecutionEnvelope;
 use Illuminate\Support\Facades\Log;
 
@@ -29,23 +32,35 @@ use Illuminate\Support\Facades\Log;
  */
 class SocialPublisher
 {
-    public const OUTCOME_PUBLISHED   = 'published';
-    public const OUTCOME_SIMULATED   = 'simulated';
-    public const OUTCOME_DUPLICATE   = 'duplicate_skipped';
-    public const OUTCOME_UNVERIFIED  = 'unverified';
-    public const OUTCOME_RATE_LIMIT  = 'rate_limited';
-    public const OUTCOME_QUOTA       = 'quota_exceeded';
-    public const OUTCOME_NO_ACCOUNT  = 'no_account';
-    public const OUTCOME_NO_TENANT   = 'no_tenant';
-    public const OUTCOME_DISABLED    = 'auto_post_disabled';
+    public const OUTCOME_PUBLISHED = 'published';
+
+    public const OUTCOME_SIMULATED = 'simulated';
+
+    public const OUTCOME_DUPLICATE = 'duplicate_skipped';
+
+    public const OUTCOME_UNVERIFIED = 'unverified';
+
+    public const OUTCOME_RATE_LIMIT = 'rate_limited';
+
+    public const OUTCOME_QUOTA = 'quota_exceeded';
+
+    public const OUTCOME_NO_ACCOUNT = 'no_account';
+
+    public const OUTCOME_NO_TENANT = 'no_tenant';
+
+    public const OUTCOME_DISABLED = 'auto_post_disabled';
+
     public const OUTCOME_POLICY_BLOCKED = 'policy_blocked';
-    public const OUTCOME_NOT_APPROVED   = 'not_approved';
+
+    public const OUTCOME_NOT_APPROVED = 'not_approved';
+
     public const OUTCOME_COMPLIANCE_BLOCKED = 'compliance_blocked';
-    public const OUTCOME_FAILED      = 'failed';
+
+    public const OUTCOME_FAILED = 'failed';
 
     public function __construct(
         private readonly SocialPlatformService $social,
-        private readonly \App\Governance\AutonomyPolicy $policy,
+        private readonly AutonomyPolicy $policy,
     ) {}
 
     /**
@@ -86,6 +101,7 @@ class SocialPublisher
         if (! in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
             $reason = "Cannot publish: moderation_status is '{$entry->moderation_status}', not approved.";
             Log::warning('SocialPublisher refused an unapproved entry', ['entry_id' => $entry->id, 'reason' => $reason]);
+
             return ['outcome' => self::OUTCOME_NOT_APPROVED, 'reason' => $reason];
         }
 
@@ -99,10 +115,10 @@ class SocialPublisher
         // readiness). A suspended or draft-only client never publishes, even
         // with an approved entry and a healthy account.
         $decision = $this->policy->decideAndRecord(
-            business:   $entry->business,
-            action:     \App\Governance\AutonomyPolicy::ACTION_CONTENT_PUBLISH,
-            context:    ['text' => $entry->draft_content, 'platform' => $entry->platform],
-            entityId:   $entry->id,
+            business: $entry->business,
+            action: AutonomyPolicy::ACTION_CONTENT_PUBLISH,
+            context: ['text' => $entry->draft_content, 'platform' => $entry->platform],
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
         );
 
@@ -137,19 +153,27 @@ class SocialPublisher
             return $blocked;
         }
 
+        if ($decision->needsApproval() && ! $manual && $entry->moderation_status !== 'approved') {
+            return [
+                'outcome' => self::OUTCOME_POLICY_BLOCKED,
+                'reason' => 'Policy requires durable human approval; auto-approval is insufficient.',
+                'policy' => $decision->toArray(),
+            ];
+        }
+
         $account = $this->resolveAccount($entry);
 
         if (! $account) {
             return [
                 'outcome' => self::OUTCOME_NO_ACCOUNT,
-                'reason'  => "no connected {$entry->platform} account for this client",
+                'reason' => "no connected {$entry->platform} account for this client",
             ];
         }
 
         $envelope = new ExecutionEnvelope(
             businessId: $entry->business_id,
             campaignId: $entry->campaign_id,
-            traceId:    $entry->id,
+            traceId: $entry->id,
         );
 
         // Stable across retries of the SAME intended publication: a retry
@@ -162,14 +186,14 @@ class SocialPublisher
 
         [$receipt, $existing] = ExecutionReceipt::claimOrExisting(
             idempotencyKey: $key,
-            kind:           ExecutionReceipt::KIND_SOCIAL_PUBLISH,
-            businessId:     $entry->business_id,
-            subjectType:    ContentCalendar::class,
-            subjectId:      $entry->id,
-            attributes:     [
-                'platform'   => $entry->platform,
+            kind: ExecutionReceipt::KIND_SOCIAL_PUBLISH,
+            businessId: $entry->business_id,
+            subjectType: ContentCalendar::class,
+            subjectId: $entry->id,
+            attributes: [
+                'platform' => $entry->platform,
                 'account_id' => $account->id,
-                'request'    => ['title' => $entry->title, 'scheduled_at' => optional($entry->scheduled_at)->toIso8601String()],
+                'request' => ['title' => $entry->title, 'scheduled_at' => optional($entry->scheduled_at)->toIso8601String()],
             ],
         );
 
@@ -207,15 +231,15 @@ class SocialPublisher
         }
 
         $entry->update([
-            'status'           => $simulated ? 'simulated' : 'published',
-            'published_at'     => now(),
+            'status' => $simulated ? 'simulated' : 'published',
+            'published_at' => now(),
             'external_post_id' => $result['post_id'] ?? null,
-            'last_error'       => null,
+            'last_error' => null,
         ]);
 
         return [
-            'outcome'    => $simulated ? self::OUTCOME_SIMULATED : self::OUTCOME_PUBLISHED,
-            'result'     => $result,
+            'outcome' => $simulated ? self::OUTCOME_SIMULATED : self::OUTCOME_PUBLISHED,
+            'result' => $result,
             'receipt_id' => $receipt->id,
         ];
     }
@@ -251,14 +275,14 @@ class SocialPublisher
             // Already published; a previous attempt died before updating the row.
             // Heal the calendar from the receipt instead of publishing again.
             $entry->update([
-                'status'           => $existing->status === ExecutionReceipt::STATUS_SIMULATED ? 'simulated' : 'published',
-                'published_at'     => $existing->occurred_at ?? now(),
+                'status' => $existing->status === ExecutionReceipt::STATUS_SIMULATED ? 'simulated' : 'published',
+                'published_at' => $existing->occurred_at ?? now(),
                 'external_post_id' => $existing->external_id,
-                'last_error'       => null,
+                'last_error' => null,
             ]);
 
             Log::info('SocialPublisher: healed calendar entry from existing receipt', [
-                'entry_id'   => $entry->id,
+                'entry_id' => $entry->id,
                 'receipt_id' => $existing->id,
             ]);
 
@@ -284,8 +308,8 @@ class SocialPublisher
             $this->releaseForRetry($entry, $message);
 
             return [
-                'outcome'     => self::OUTCOME_RATE_LIMIT,
-                'reason'      => $message,
+                'outcome' => self::OUTCOME_RATE_LIMIT,
+                'reason' => $message,
                 'retry_after' => (int) substr($message, strlen('RATE_LIMITED:')),
             ];
         }
@@ -326,15 +350,20 @@ class SocialPublisher
             return null;
         }
 
-        $hash = hash('sha256', (string) $entry->draft_content);
+        $payload = ComplianceFilterService::publicationText(
+            $entry->draft_content,
+            $entry->hashtags,
+        );
+        $hash = hash('sha256', $payload);
 
         // Bound by BOTH the exact text (hash) and the current rule pack — an
         // assessment judged against since-changed rules is not proof under
         // the rules in force now.
-        $assessment = \App\Models\ContentComplianceAssessment::withoutGlobalScopes()
+        $assessment = ContentComplianceAssessment::withoutGlobalScopes()
             ->where('content_calendar_id', $entry->id)
             ->where('content_hash', $hash)
-            ->where('rule_pack_version', \App\Services\ComplianceFilterService::RULE_PACK_VERSION)
+            ->where('rule_pack_version', ComplianceFilterService::RULE_PACK_VERSION)
+            ->where('domain', $domain)
             ->latest('created_at')
             ->first();
 
@@ -350,16 +379,16 @@ class SocialPublisher
 
         Log::warning('SocialPublisher refused on compliance', [
             'entry_id' => $entry->id,
-            'domain'   => $domain,
-            'reason'   => $reason,
+            'domain' => $domain,
+            'reason' => $reason,
         ]);
 
         SystemEvent::emit(
-            type:       'social.compliance_blocked',
-            message:    "Publish blocked for \"{$entry->title}\" — {$reason}",
-            severity:   'error',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.compliance_blocked',
+            message: "Publish blocked for \"{$entry->title}\" — {$reason}",
+            severity: 'error',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );
@@ -402,7 +431,7 @@ class SocialPublisher
         $meta = $entry->metadata ?? [];
         $meta['needs_reconciliation'] = [
             'reason' => substr($reason, 0, 500),
-            'at'     => now()->toIso8601String(),
+            'at' => now()->toIso8601String(),
         ];
         $entry->update(['metadata' => $meta]);
     }
@@ -426,11 +455,11 @@ class SocialPublisher
         // were silently writing severity='info', so SupervisorService's
         // error-severity alert sweep never saw failed posts. Always use emit().
         SystemEvent::emit(
-            type:       'social.publish_refused',
-            message:    "Publish refused: {$reason}",
-            severity:   'error',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.publish_refused',
+            message: "Publish refused: {$reason}",
+            severity: 'error',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );

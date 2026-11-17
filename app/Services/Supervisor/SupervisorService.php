@@ -3,17 +3,18 @@
 namespace App\Services\Supervisor;
 
 use App\Jobs\ProcessWorkflowJob;
-use App\Models\Business;
-use App\Models\Workflow;
 use App\Models\AgentJob;
+use App\Models\Business;
 use App\Models\SystemEvent;
+use App\Models\TelegramOutboxMessage;
+use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\ApiCredentialService;
 use App\Services\Telegram\TelegramBotService;
+use App\Services\Telegram\TelegramOutboxService;
 use App\Workflows\WorkflowDispatcher;
 use App\Workflows\WorkflowTaskRunner;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
@@ -21,12 +22,14 @@ class SupervisorService
 {
     // Thresholds
     private int $stuckWorkflowMinutes = 30;  // workflows stuck in non-terminal state
-    private int $stuckJobMinutes      = 15;  // agent jobs stuck running
-    private int $maxRetryAttempts     = 3;
+
+    private int $stuckJobMinutes = 15;  // agent jobs stuck running
+
+    private int $maxRetryAttempts = 3;
 
     public function __construct(
-        private readonly TelegramBotService  $telegram,
-        private readonly WorkflowDispatcher  $dispatcher,
+        private readonly TelegramBotService $telegram,
+        private readonly WorkflowDispatcher $dispatcher,
         private readonly ApiCredentialService $credentials,
     ) {}
 
@@ -70,17 +73,17 @@ class SupervisorService
     {
         $this->emitEvent('workflow_failed', 'error', 'Workflow', $workflow->id, $error, [
             'workflow_type' => $workflow->type,
-            'retry_count'   => $workflow->retry_count,
-            'max_retries'   => $workflow->max_retries,
+            'retry_count' => $workflow->retry_count,
+            'max_retries' => $workflow->max_retries,
         ]);
 
         // Auto-retry if within limits
         if ($workflow->retry_count < $workflow->max_retries) {
             $retryIn = pow(2, $workflow->retry_count) * 30; // 30s, 60s, 120s
-            Log::info("Scheduling workflow retry", [
-                'id'      => $workflow->id,
+            Log::info('Scheduling workflow retry', [
+                'id' => $workflow->id,
                 'attempt' => $workflow->retry_count + 1,
-                'in_s'    => $retryIn,
+                'in_s' => $retryIn,
             ]);
 
             dispatch(function () use ($workflow) {
@@ -92,8 +95,8 @@ class SupervisorService
 
             // Notify admin
             $this->alertAdmin(
-                "💀 Workflow permanently failed",
-                "ID: `{$workflow->id}`\nName: {$workflow->name}\nError: " . substr($error, 0, 200),
+                '💀 Workflow permanently failed',
+                "ID: `{$workflow->id}`\nName: {$workflow->name}\nError: ".substr($error, 0, 200),
                 $workflow->chat_id,
                 $workflow->business_id,
             );
@@ -122,15 +125,15 @@ class SupervisorService
             ->get();
 
         foreach ($stuck as $workflow) {
-            Log::warning("Stuck workflow detected", [
-                'id'     => $workflow->id,
+            Log::warning('Stuck workflow detected', [
+                'id' => $workflow->id,
                 'status' => $workflow->status,
-                'age_m'  => now()->diffInMinutes($workflow->updated_at),
+                'age_m' => now()->diffInMinutes($workflow->updated_at),
             ]);
 
             $this->emitEvent(
                 'workflow_stuck', 'warning', 'Workflow', $workflow->id,
-                "Workflow stuck in {$workflow->status} for " . now()->diffInMinutes($workflow->updated_at) . " minutes",
+                "Workflow stuck in {$workflow->status} for ".now()->diffInMinutes($workflow->updated_at).' minutes',
                 ['status' => $workflow->status],
                 businessId: $workflow->business_id,
             );
@@ -145,7 +148,7 @@ class SupervisorService
                 // so the same stuck workflow got silently re-logged every
                 // minute forever. Terminate it for real.
                 $workflow->update(['status' => Workflow::STATUS_FAILED, 'error_message' => 'Stuck - retry budget exhausted']);
-                $this->deadLetter('workflow', $workflow->id, 'Stuck in ' . $workflow->status . ' — retry budget exhausted', $workflow->input_payload ?? []);
+                $this->deadLetter('workflow', $workflow->id, 'Stuck in '.$workflow->status.' — retry budget exhausted', $workflow->input_payload ?? []);
                 $this->emitEvent(
                     'workflow_stuck_terminal', 'error', 'Workflow', $workflow->id,
                     "Workflow \"{$workflow->name}\" stuck and out of retries — needs an operator.",
@@ -166,12 +169,20 @@ class SupervisorService
             ->get();
 
         foreach ($stuck as $job) {
-            Log::warning("Stuck agent job", ['id' => $job->id, 'type' => $job->agent_type]);
+            Log::warning('Stuck agent job', ['id' => $job->id, 'type' => $job->agent_type]);
 
-            $job->update([
-                'status'        => 'failed',
-                'error_message' => 'Timed out — stuck in running state',
-            ]);
+            $reaped = AgentJob::withoutGlobalScopes()
+                ->where('id', $job->id)
+                ->where('status', 'running')
+                ->where('updated_at', $job->updated_at)
+                ->update([
+                    'status' => 'failed',
+                    'error_message' => 'Timed out — stuck in running state',
+                ]);
+
+            if ($reaped === 0) {
+                continue;
+            }
 
             // Gate 3, G3-6: force-failing the AgentJob here previously left its
             // WorkflowTask ghosted at 'running' forever — the state machine
@@ -186,11 +197,12 @@ class SupervisorService
             // again here would double-count the retry.
             if ($job->workflow_id) {
                 $taskId = $job->metadata['workflow_task_id'] ?? null;
-                $task   = $taskId ? WorkflowTask::find($taskId) : null;
+                $task = $taskId ? WorkflowTask::find($taskId) : null;
                 if ($task && $task->status === 'running') {
                     app(WorkflowTaskRunner::class)->recordAsyncFailure(
                         $task,
                         'Agent job timed out — reaped by supervisor:tick',
+                        expectedAttempt: $job->metadata['workflow_task_attempt'] ?? null,
                     );
                 }
             }
@@ -207,10 +219,15 @@ class SupervisorService
             // way a normal failure would.
             if ($job->chat_id) {
                 try {
-                    $bot = $job->business_id
-                        ? $this->telegram->forBusiness(Business::findOrFail($job->business_id), $this->credentials)
-                        : $this->telegram;
-                    $bot->sendMessage((int) $job->chat_id, "⚠️ Your {$job->agent_type} request timed out and was stopped.");
+                    if ($job->business_id) {
+                        app(TelegramOutboxService::class)->enqueue(
+                            $job->business_id,
+                            (int) $job->chat_id,
+                            'text',
+                            ['text' => "⚠️ Your {$job->agent_type} request timed out and was stopped."],
+                            "agent-job:{$job->id}:stuck",
+                        );
+                    }
                 } catch (\Throwable $e) {
                     Log::warning('Failed to notify owner of stuck agent job', ['error' => $e->getMessage()]);
                 }
@@ -245,6 +262,7 @@ class SupervisorService
             if (! $business) {
                 // Tenant no longer exists — nothing to route to; stop retrying.
                 SystemEvent::whereIn('id', $events->pluck('id'))->update(['notified' => true]);
+
                 continue;
             }
 
@@ -254,6 +272,7 @@ class SupervisorService
                 // just re-select these every tick forever with nowhere to go.
                 // The event row itself still exists for the dashboard/API.
                 SystemEvent::whereIn('id', $events->pluck('id'))->update(['notified' => true]);
+
                 continue;
             }
 
@@ -282,7 +301,7 @@ class SupervisorService
             // records a durable failure state; marking notified now means
             // "handed to durable delivery", which is a claim we can actually
             // stand behind.
-            $outbox = app(\App\Services\Telegram\TelegramOutboxService::class);
+            $outbox = app(TelegramOutboxService::class);
 
             foreach ($events as $event) {
                 $enqueuedAny = false;
@@ -290,17 +309,17 @@ class SupervisorService
                 foreach ($allowed as $chatId) {
                     try {
                         $outbox->enqueue(
-                            businessId:     (string) $business->id,
-                            chatId:         (int) $chatId,
-                            kind:           'text',
-                            payload:        ['text' => "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}"],
+                            businessId: (string) $business->id,
+                            chatId: (int) $chatId,
+                            kind: 'text',
+                            payload: ['text' => "⚠️ *System Event*\n`{$event->event_type}`\n{$event->message}"],
                             idempotencyKey: "system_event:{$event->id}:{$chatId}",
                         );
                         $enqueuedAny = true;
                     } catch (\Throwable $e) {
                         Log::warning('Failed to enqueue alert notification', [
                             'event_id' => $event->id,
-                            'error'    => $e->getMessage(),
+                            'error' => $e->getMessage(),
                         ]);
                     }
                 }
@@ -318,17 +337,70 @@ class SupervisorService
     private function updateHealthMetrics(): void
     {
         try {
+            $since = now()->subHours((int) config('slo.window_hours', 24));
+            $rate = static function (int $good, int $total): float {
+                return $total > 0 ? round(($good / $total) * 100, 2) : 100.0;
+            };
+            $percentile95 = static function ($values): ?float {
+                $sorted = collect($values)->filter(fn ($v) => $v !== null)->sort()->values();
+                if ($sorted->isEmpty()) {
+                    return null;
+                }
+
+                return (float) $sorted[(int) floor(($sorted->count() - 1) * 0.95)];
+            };
+
+            $agentTerminal = AgentJob::whereIn('status', ['completed', 'failed'])->where('updated_at', '>=', $since);
+            $agentTotal = (clone $agentTerminal)->count();
+            $agentSuccess = (clone $agentTerminal)->where('status', 'completed')->count();
+            $workflowTerminal = Workflow::whereIn('status', ['completed', 'failed'])->where('updated_at', '>=', $since);
+            $workflowTotal = (clone $workflowTerminal)->count();
+            $workflowSuccess = (clone $workflowTerminal)->where('status', 'completed')->count();
+            $outbox = TelegramOutboxMessage::withoutGlobalScopes()->where('created_at', '>=', $since);
+            $outboxTotal = (clone $outbox)->whereIn('status', ['sent', 'failed', 'abandoned'])->count();
+            $outboxSent = (clone $outbox)->where('status', 'sent')->count();
+            $latencies = (clone $outbox)->whereNotNull('sent_at')->get(['created_at', 'sent_at'])
+                ->map(fn ($row) => $row->created_at->diffInSeconds($row->sent_at));
+            $publishEvents = SystemEvent::withoutGlobalScopes()
+                ->where('occurred_at', '>=', $since)
+                ->whereIn('event_type', ['social.published', 'social.publish_failed']);
+            $publishTotal = (clone $publishEvents)->count();
+            $publishSuccess = (clone $publishEvents)->where('event_type', 'social.published')->count();
+
+            $sli = [
+                'agent_success_rate' => $rate($agentSuccess, $agentTotal),
+                'workflow_success_rate' => $rate($workflowSuccess, $workflowTotal),
+                'telegram_delivery_rate' => $rate($outboxSent, $outboxTotal),
+                'telegram_p95_latency_seconds' => $percentile95($latencies),
+                'publish_success_rate' => $rate($publishSuccess, $publishTotal),
+            ];
+            $targets = config('slo.targets', []);
+            $breaches = collect($targets)->filter(function ($target, $name) use ($sli) {
+                if ($sli[$name] === null) {
+                    return false;
+                }
+
+                return str_contains($name, 'latency')
+                    ? $sli[$name] > $target
+                    : $sli[$name] < $target;
+            })->keys()->values()->all();
+
             $metrics = [
-                'workflows_running'  => Workflow::whereIn('status', [Workflow::STATUS_TASK_EXECUTION, Workflow::STATUS_EXECUTION])->count(),
-                'workflows_pending'  => Workflow::where('status', Workflow::STATUS_INTAKE)->count(),
+                'workflows_running' => Workflow::whereIn('status', [Workflow::STATUS_TASK_EXECUTION, Workflow::STATUS_EXECUTION])->count(),
+                'workflows_pending' => Workflow::where('status', Workflow::STATUS_INTAKE)->count(),
                 'workflows_failed_24h' => Workflow::where('status', Workflow::STATUS_FAILED)->where('updated_at', '>=', now()->subDay())->count(),
                 'agent_jobs_running' => AgentJob::where('status', 'running')->count(),
-                'updated_at'         => now()->toIso8601String(),
+                'workflow_tasks_running' => WorkflowTask::where('status', 'running')->count(),
+                'sli_window_hours' => (int) config('slo.window_hours', 24),
+                'sli' => $sli,
+                'slo_targets' => $targets,
+                'slo_breaches' => $breaches,
+                'updated_at' => now()->toIso8601String(),
             ];
 
             Cache::put('ops:health_metrics', $metrics, now()->addMinutes(5));
         } catch (\Throwable $e) {
-            Log::warning("Health metrics update failed", ['error' => $e->getMessage()]);
+            Log::warning('Health metrics update failed', ['error' => $e->getMessage()]);
         }
     }
 
@@ -347,16 +419,21 @@ class SupervisorService
             try {
                 $this->telegram->sendMessage($adminChatId, $message);
             } catch (\Throwable $e) {
-                Log::error("Failed to alert admin", ['error' => $e->getMessage()]);
+                Log::error('Failed to alert admin', ['error' => $e->getMessage()]);
             }
         }
 
         if ($userChatId && $userChatId !== $adminChatId) {
             try {
-                $bot = $businessId
-                    ? $this->telegram->forBusiness(Business::findOrFail($businessId), $this->credentials)
-                    : $this->telegram;
-                $bot->sendMessage($userChatId, $message);
+                if ($businessId) {
+                    app(TelegramOutboxService::class)->enqueue(
+                        $businessId,
+                        $userChatId,
+                        'text',
+                        ['text' => $message],
+                        'supervisor:'.hash('sha256', $businessId.'|'.$userChatId.'|'.$message),
+                    );
+                }
             } catch (\Throwable $e) {
                 // Silent — user chat may be stale, or business has no bot configured.
             }
@@ -364,57 +441,47 @@ class SupervisorService
     }
 
     /**
-     * Persist a permanently-failed item's payload for 7 days (audit trail /
-     * future replay — see the remediation plan's dead-letter recovery work).
-     * Write-only: the reader this used to have (`processDeadLetterQueue`)
-     * keyed by a 0-9 index while this writes a timestamp-suffixed key, so it
-     * could never read back anything it wrote. Notification for these two
-     * call sites already happens synchronously via alertAdmin() at the same
-     * point, so removing the dead reader lost no owner-visible behavior.
+     * Workflows already have one durable, tenant-scoped recovery surface:
+     * their failed row and the operator retry action. Do not create a second,
+     * write-only cache "dead letter" that cannot be listed or replayed.
      */
     private function deadLetter(string $entityType, string $entityId, string $error, array $payload): void
     {
-        $item = json_encode([
-            'entity_type' => $entityType,
-            'entity_id'   => $entityId,
-            'error'       => $error,
-            'payload'     => $payload,
-            'at'          => now()->toIso8601String(),
+        Log::error('Recoverable item exhausted retries', [
+            'type' => $entityType,
+            'id' => $entityId,
+            'error' => $error,
+            'payload' => $payload,
         ]);
-
-        $key = 'ops:dead_letter_queue:' . now()->timestamp;
-        Cache::put($key, $item, now()->addDays(7));
-
-        Log::error("Item moved to dead-letter queue", ['type' => $entityType, 'id' => $entityId]);
     }
 
     /**
      * Emit a system event record.
      */
     private function emitEvent(
-        string  $type,
-        string  $severity,
-        string  $entityType,
-        string  $entityId,
-        string  $message,
-        array   $payload,
-        ?int    $chatId = null,
+        string $type,
+        string $severity,
+        string $entityType,
+        string $entityId,
+        string $message,
+        array $payload,
+        ?int $chatId = null,
         ?string $businessId = null,
     ): void {
         try {
             SystemEvent::create([
-                'event_type'  => $type,
-                'severity'    => $severity,
-                'source'      => 'supervisor',
+                'event_type' => $type,
+                'severity' => $severity,
+                'source' => 'supervisor',
                 'entity_type' => $entityType,
-                'entity_id'   => $entityId,
-                'message'     => $message,
-                'payload'     => $payload,
-                'chat_id'     => $chatId,
+                'entity_id' => $entityId,
+                'message' => $message,
+                'payload' => $payload,
+                'chat_id' => $chatId,
                 'business_id' => $businessId,
             ]);
         } catch (\Throwable $e) {
-            Log::warning("Failed to emit system event", ['error' => $e->getMessage()]);
+            Log::warning('Failed to emit system event', ['error' => $e->getMessage()]);
         }
     }
 
@@ -424,11 +491,11 @@ class SupervisorService
     public function getHealthStatus(): array
     {
         return Cache::get('ops:health_metrics', [
-            'workflows_running'    => 0,
-            'workflows_pending'    => 0,
+            'workflows_running' => 0,
+            'workflows_pending' => 0,
             'workflows_failed_24h' => 0,
-            'agent_jobs_running'   => 0,
-            'updated_at'           => null,
+            'agent_jobs_running' => 0,
+            'updated_at' => null,
         ]);
     }
 }

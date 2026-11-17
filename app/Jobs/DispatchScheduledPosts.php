@@ -26,6 +26,7 @@ class DispatchScheduledPosts implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 3;
+
     public int $timeout = 120;
 
     public function __construct()
@@ -38,8 +39,13 @@ class DispatchScheduledPosts implements ShouldQueue
         $entries = ContentCalendar::scheduledNow()->get()
             ->sortBy(function ($e) {
                 // Priority: 0=overdue>30min, 1=due within 5min, 2=normal
-                if ($e->scheduled_at->lt(now()->subMinutes(30))) return 0;
-                if ($e->scheduled_at->lt(now()->addMinutes(5)))  return 1;
+                if ($e->scheduled_at->lt(now()->subMinutes(30))) {
+                    return 0;
+                }
+                if ($e->scheduled_at->lt(now()->addMinutes(5))) {
+                    return 1;
+                }
+
                 return 2;
             })
             ->values();
@@ -93,7 +99,7 @@ class DispatchScheduledPosts implements ShouldQueue
 
     private function onPublished(ContentCalendar $entry, array $outcome, IterationEngineService $iteration): void
     {
-        $result    = $outcome['result'] ?? [];
+        $result = $outcome['result'] ?? [];
         $simulated = $outcome['outcome'] === SocialPublisher::OUTCOME_SIMULATED;
 
         // Feed IterationEngine with real metrics only
@@ -113,47 +119,53 @@ class DispatchScheduledPosts implements ShouldQueue
         // when SOCIAL_DRY_RUN produced no live post would be indistinguishable
         // from a real publish to anyone reading the feed. [Gate 6, G6-3]
         SystemEvent::emit(
-            type:       $simulated ? 'social.simulated' : 'social.published',
-            message:    $simulated
+            type: $simulated ? 'social.simulated' : 'social.published',
+            message: $simulated
                 ? sprintf('Scheduled post SIMULATED (dry run, not actually posted): %s → %s', $entry->platform, $entry->title)
                 : sprintf('Scheduled post published: %s → %s', $entry->platform, $entry->title),
-            severity:   'info',
-            source:     'social',
-            entityId:   $entry->id,
+            severity: 'info',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
-            payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
+            payload: ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
 
     private function onDuplicate(ContentCalendar $entry, array $outcome): void
     {
         SystemEvent::emit(
-            type:       'social.duplicate_suppressed',
-            message:    "Duplicate publish suppressed for \"{$entry->title}\" ({$entry->platform}) — {$outcome['reason']}",
-            severity:   'warning',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.duplicate_suppressed',
+            message: "Duplicate publish suppressed for \"{$entry->title}\" ({$entry->platform}) — {$outcome['reason']}",
+            severity: 'warning',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
-            payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
+            payload: ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
 
     private function onRateLimited(ContentCalendar $entry, array $outcome): void
     {
         $delay = $outcome['retry_after'] ?: SocialPlatformService::backoffSeconds($entry->retry_count + 1);
-        $entry->increment('retry_count');
-        $entry->update(['last_error' => 'Rate limited — retry in ' . $delay . 's']);
+        // A pre-call platform throttle is not a failed publish attempt. Move
+        // the due time forward so the every-minute scheduler honours the
+        // Retry-After value instead of burning all three retries while the
+        // same throttle is still active.
+        $entry->update([
+            'scheduled_at' => now()->addSeconds(max(1, (int) $delay)),
+            'last_error' => 'Rate limited — retry after '.$delay.'s',
+        ]);
 
         Log::warning("Rate limited for entry {$entry->id}. Retry in {$delay}s.");
 
         SystemEvent::emit(
-            type:       'social.rate_limited',
-            message:    "Rate limited [{$entry->platform}] — \"{$entry->title}\" delayed {$delay}s (retry {$entry->retry_count}/3)",
-            severity:   'warning',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.rate_limited',
+            message: "Rate limited [{$entry->platform}] — \"{$entry->title}\" rescheduled after {$delay}s",
+            severity: 'warning',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );
@@ -162,14 +174,17 @@ class DispatchScheduledPosts implements ShouldQueue
     private function onQuotaExceeded(ContentCalendar $entry, array &$exhaustedPlatforms): void
     {
         $exhaustedPlatforms[$entry->platform] = true;
-        $entry->update(['last_error' => 'Daily quota exceeded — will retry tomorrow']);
+        $entry->update([
+            'scheduled_at' => now()->addDay()->startOfDay()->addMinutes(5),
+            'last_error' => 'Daily quota exceeded — retry scheduled after quota reset',
+        ]);
 
         SystemEvent::emit(
-            type:       'social.quota_exceeded',
-            message:    "Daily quota exceeded for {$entry->platform} — skipping remaining entries",
-            severity:   'warning',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.quota_exceeded',
+            message: "Daily quota exceeded for {$entry->platform} — skipping remaining entries",
+            severity: 'warning',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );
@@ -182,15 +197,15 @@ class DispatchScheduledPosts implements ShouldQueue
     private function onUnverified(ContentCalendar $entry, array $outcome): void
     {
         SystemEvent::emit(
-            type:       'social.publish_unverified',
-            message:    "Publish state unverified for \"{$entry->title}\" ({$entry->platform}) — {$outcome['reason']}. "
-                        . 'Held for reconciliation to avoid a duplicate post.',
-            severity:   'error',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.publish_unverified',
+            message: "Publish state unverified for \"{$entry->title}\" ({$entry->platform}) — {$outcome['reason']}. "
+                        .'Held for reconciliation to avoid a duplicate post.',
+            severity: 'error',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
-            payload:    ['receipt_id' => $outcome['receipt_id'] ?? null],
+            payload: ['receipt_id' => $outcome['receipt_id'] ?? null],
         );
     }
 
@@ -200,11 +215,11 @@ class DispatchScheduledPosts implements ShouldQueue
         Log::info("DispatchScheduledPosts: skipping entry {$entry->id} — {$reason}");
 
         SystemEvent::emit(
-            type:       'social.publish_skipped',
-            message:    "Scheduled post skipped: {$entry->platform} → {$entry->title} [{$reason}]",
-            severity:   'info',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.publish_skipped',
+            message: "Scheduled post skipped: {$entry->platform} → {$entry->title} [{$reason}]",
+            severity: 'info',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );
@@ -218,24 +233,24 @@ class DispatchScheduledPosts implements ShouldQueue
         if ($entry->retry_count >= 3) {
             $entry->update(['status' => 'failed']);
             SystemEvent::emit(
-                type:       'social.publish_failed',
-                message:    "Scheduled post failed after 3 retries: {$entry->title} — {$error}",
-                severity:   'error',
-                source:     'social',
-                entityId:   $entry->id,
+                type: 'social.publish_failed',
+                message: "Scheduled post failed after 3 retries: {$entry->title} — {$error}",
+                severity: 'error',
+                source: 'social',
+                entityId: $entry->id,
                 entityType: 'ContentCalendar',
-            businessId: $entry->business_id,
+                businessId: $entry->business_id,
             );
 
             return;
         }
 
         SystemEvent::emit(
-            type:       'social.publish_retry',
-            message:    "Scheduled post retry {$entry->retry_count}/3: {$entry->title} — {$error}",
-            severity:   'warning',
-            source:     'social',
-            entityId:   $entry->id,
+            type: 'social.publish_retry',
+            message: "Scheduled post retry {$entry->retry_count}/3: {$entry->title} — {$error}",
+            severity: 'warning',
+            source: 'social',
+            entityId: $entry->id,
             entityType: 'ContentCalendar',
             businessId: $entry->business_id,
         );

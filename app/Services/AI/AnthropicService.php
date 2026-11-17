@@ -3,20 +3,25 @@
 namespace App\Services\AI;
 
 use App\Exceptions\RateLimitException;
+use App\Services\AiCostTrackerService;
 use App\Services\ApiCredentialService;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class AnthropicService
 {
-    private string $baseUrl      = 'https://api.anthropic.com/v1';
-    private int    $retryAttempts;
-    private int    $retryDelayMs;
+    private string $baseUrl = 'https://api.anthropic.com/v1';
+
+    private int $retryAttempts;
+
+    private int $retryDelayMs;
 
     public function __construct(private readonly ApiCredentialService $credentials)
     {
         $this->retryAttempts = config('agents.anthropic.retry_attempts', 3);
-        $this->retryDelayMs  = config('agents.anthropic.retry_delay_ms', 1500);
+        $this->retryDelayMs = config('agents.anthropic.retry_delay_ms', 1500);
     }
 
     /**
@@ -27,10 +32,22 @@ class AnthropicService
      */
     private ?string $businessIdOverride = null;
 
+    private bool $trackUsage = true;
+
     public function forBusiness(?string $businessId): self
     {
         $this->businessIdOverride = $businessId;
+
         return $this;
+    }
+
+    public function forBusinessWithoutUsageTracking(?string $businessId): self
+    {
+        $clone = clone $this;
+        $clone->businessIdOverride = $businessId;
+        $clone->trackUsage = false;
+
+        return $clone;
     }
 
     /**
@@ -72,18 +89,18 @@ class AnthropicService
      * Chat completion with optional tool use.
      */
     public function chat(
-        array   $messages,
-        string  $model        = 'claude-sonnet-4-6',
-        string  $systemPrompt = '',
-        array   $tools        = [],
-        int     $maxTokens    = 8192,
-        ?float  $temperature  = 0.7,
-        ?array  $jsonSchema   = null,
+        array $messages,
+        string $model = 'claude-sonnet-4-6',
+        string $systemPrompt = '',
+        array $tools = [],
+        int $maxTokens = 8192,
+        ?float $temperature = 0.7,
+        ?array $jsonSchema = null,
     ): array {
         $payload = [
-            'model'       => $model,
-            'max_tokens'  => $maxTokens,
-            'messages'    => $messages,
+            'model' => $model,
+            'max_tokens' => $maxTokens,
+            'messages' => $messages,
         ];
 
         // Opus 4.7+ and Fable-class models reject `temperature`/`top_p`/`top_k`
@@ -100,8 +117,8 @@ class AnthropicService
         // identical prefixes re-sent across agent-loop steps. Always safe to mark.
         if (! empty($systemPrompt)) {
             $payload['system'] = [[
-                'type'          => 'text',
-                'text'          => $systemPrompt,
+                'type' => 'text',
+                'text' => $systemPrompt,
                 'cache_control' => ['type' => 'ephemeral'],
             ]];
         }
@@ -117,8 +134,8 @@ class AnthropicService
         if ($jsonSchema !== null) {
             $jsonToolName = $jsonSchema['name'] ?? 'structured_output';
             $payload['tools'] = array_merge($payload['tools'] ?? [], [[
-                'name'         => $jsonToolName,
-                'description'  => 'Return the structured result for this task.',
+                'name' => $jsonToolName,
+                'description' => 'Return the structured result for this task.',
                 'input_schema' => $jsonSchema['schema'] ?? $jsonSchema,
             ]]);
             $payload['tool_choice'] = ['type' => 'tool', 'name' => $jsonToolName];
@@ -135,20 +152,23 @@ class AnthropicService
 
         // Record cost (best-effort — never block the caller on tracking failure)
         try {
+            if (! $this->trackUsage) {
+                return $response;
+            }
             $usage = $response['usage'] ?? [];
 
             // Cache visibility: cache_read_input_tokens are billed at ~10% and
             // cache_creation at ~125%. Logging them proves caching is working
             // and lets us measure the real saving in production.
-            $cacheRead  = (int) ($usage['cache_read_input_tokens']     ?? 0);
+            $cacheRead = (int) ($usage['cache_read_input_tokens'] ?? 0);
             $cacheWrite = (int) ($usage['cache_creation_input_tokens'] ?? 0);
-            $rawInput   = (int) ($usage['input_tokens'] ?? 0);
+            $rawInput = (int) ($usage['input_tokens'] ?? 0);
             if ($cacheRead > 0 || $cacheWrite > 0) {
                 Log::debug('[AnthropicService] prompt cache', [
-                    'model'       => $model,
-                    'cache_read'  => $cacheRead,
+                    'model' => $model,
+                    'cache_read' => $cacheRead,
                     'cache_write' => $cacheWrite,
-                    'input'       => $rawInput,
+                    'input' => $rawInput,
                 ]);
             }
 
@@ -158,24 +178,26 @@ class AnthropicService
                 $ttl = now()->addDays(45);
                 foreach ([
                     'input' => $rawInput,
-                    'read'  => $cacheRead,
+                    'read' => $cacheRead,
                     'write' => $cacheWrite,
                 ] as $key => $val) {
-                    if ($val <= 0) continue;
+                    if ($val <= 0) {
+                        continue;
+                    }
                     $cacheKey = "ai:cache:{$day}:{$key}";
-                    \Illuminate\Support\Facades\Cache::add($cacheKey, 0, $ttl);
-                    \Illuminate\Support\Facades\Cache::increment($cacheKey, $val);
+                    Cache::add($cacheKey, 0, $ttl);
+                    Cache::increment($cacheKey, $val);
                 }
             } catch (\Throwable) {
                 // counters are observability, never block the call
             }
 
-            app(\App\Services\AiCostTrackerService::class)->recordChat(
-                provider:     'anthropic',
-                model:        $model,
+            app(AiCostTrackerService::class)->recordChat(
+                provider: 'anthropic',
+                model: $model,
                 // Count cached reads as input so cost telemetry stays complete
                 // (slight over-estimate; cached reads actually bill at ~10%).
-                inputTokens:  (int) ($usage['input_tokens'] ?? 0) + $cacheRead + $cacheWrite,
+                inputTokens: (int) ($usage['input_tokens'] ?? 0) + $cacheRead + $cacheWrite,
                 outputTokens: (int) ($usage['output_tokens'] ?? 0),
                 // Gate 4, G4-1/ADR-0003: this was omitted, so EVERY call —
                 // even ones that correctly called forBusiness() first — was
@@ -184,10 +206,10 @@ class AnthropicService
                 // queue-job agent run). $businessIdOverride is exactly what
                 // forBusiness() set; use it explicitly rather than letting
                 // recordChat() re-derive (and lose) it.
-                businessId:   $this->businessIdOverride,
+                businessId: $this->businessIdOverride,
             );
         } catch (\Throwable $e) {
-            Log::warning('[AnthropicService] cost-record failed: ' . $e->getMessage());
+            Log::warning('[AnthropicService] cost-record failed: '.$e->getMessage());
         }
 
         // When we used the structured-output tool, Claude returns a tool_use block
@@ -219,14 +241,14 @@ class AnthropicService
      */
     public function complete(
         string $prompt,
-        string $model       = 'claude-haiku-4-5-20251001',
-        int    $maxTokens   = 1024,
-        float  $temperature = 0.7,
+        string $model = 'claude-haiku-4-5-20251001',
+        int $maxTokens = 1024,
+        float $temperature = 0.7,
     ): string {
         $response = $this->chat(
-            messages:    [['role' => 'user', 'content' => $prompt]],
-            model:       $model,
-            maxTokens:   $maxTokens,
+            messages: [['role' => 'user', 'content' => $prompt]],
+            model: $model,
+            maxTokens: $maxTokens,
             temperature: $temperature,
         );
 
@@ -265,25 +287,25 @@ Return via the structured tool:
 SYS;
 
         $schema = [
-            'name'   => 'image_analysis',
+            'name' => 'image_analysis',
             'schema' => [
-                'type'                 => 'object',
+                'type' => 'object',
                 'additionalProperties' => false,
-                'properties'           => [
-                    'description'      => ['type' => 'string'],
-                    'facts'            => [
-                        'type'                 => 'object',
+                'properties' => [
+                    'description' => ['type' => 'string'],
+                    'facts' => [
+                        'type' => 'object',
                         'additionalProperties' => false,
-                        'properties'           => array_fill_keys(
-                            ['is_team_photo','is_equipment','is_product','is_interior','is_exterior','is_service_demo','has_people','has_text_overlay','is_logo'],
+                        'properties' => array_fill_keys(
+                            ['is_team_photo', 'is_equipment', 'is_product', 'is_interior', 'is_exterior', 'is_service_demo', 'has_people', 'has_text_overlay', 'is_logo'],
                             ['type' => 'boolean']
                         ),
-                        'required'             => ['is_team_photo','is_equipment','is_product','is_interior','is_exterior','is_service_demo','has_people','has_text_overlay','is_logo'],
+                        'required' => ['is_team_photo', 'is_equipment', 'is_product', 'is_interior', 'is_exterior', 'is_service_demo', 'has_people', 'has_text_overlay', 'is_logo'],
                     ],
-                    'tags'             => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
                     'linked_dimension' => ['type' => ['string', 'null']],
                 ],
-                'required'             => ['description', 'facts', 'tags', 'linked_dimension'],
+                'required' => ['description', 'facts', 'tags', 'linked_dimension'],
             ],
         ];
 
@@ -297,21 +319,21 @@ SYS;
 
         return $this->chat(
             messages: [[
-                'role'    => 'user',
+                'role' => 'user',
                 'content' => [
                     ['type' => 'image', 'source' => [
-                        'type'       => 'base64',
+                        'type' => 'base64',
                         'media_type' => $mediaType,
-                        'data'       => $base64Image,
+                        'data' => $base64Image,
                     ]],
                     ['type' => 'text', 'text' => 'Analyse this image for our marketing profile.'],
                 ],
             ]],
-            model:        $visionModel,
+            model: $visionModel,
             systemPrompt: $system,
-            maxTokens:    1500,
-            temperature:  null,
-            jsonSchema:   $schema,
+            maxTokens: 1500,
+            temperature: null,
+            jsonSchema: $schema,
         );
     }
 
@@ -322,9 +344,10 @@ SYS;
     {
         try {
             $response = $this->request('messages/count_tokens', [
-                'model'    => $model,
+                'model' => $model,
                 'messages' => [['role' => 'user', 'content' => $text]],
             ]);
+
             return $response['input_tokens'] ?? 0;
         } catch (\Throwable) {
             return (int) (strlen($text) / 4);
@@ -335,7 +358,7 @@ SYS;
 
     private function request(string $endpoint, array $payload): array
     {
-        $apiKey  = $this->apiKey();
+        $apiKey = $this->apiKey();
         $attempt = 0;
 
         while ($attempt < $this->retryAttempts) {
@@ -343,9 +366,9 @@ SYS;
 
             try {
                 $response = Http::withHeaders([
-                    'x-api-key'         => $apiKey,
+                    'x-api-key' => $apiKey,
                     'anthropic-version' => '2023-06-01',
-                    'content-type'      => 'application/json',
+                    'content-type' => 'application/json',
                 ])
                     ->timeout(config('agents.anthropic.timeout', 90))
                     ->post("{$this->baseUrl}/{$endpoint}", $payload);
@@ -355,7 +378,7 @@ SYS;
                 }
 
                 $status = $response->status();
-                $body   = $response->json();
+                $body = $response->json();
 
                 if ($status === 529 || $status === 429) {
                     $retryAfter = (int) ($response->header('retry-after') ?? 15);
@@ -365,18 +388,19 @@ SYS;
 
                 if ($status >= 500 && $attempt < $this->retryAttempts) {
                     usleep($this->retryDelayMs * 1000 * $attempt);
+
                     continue;
                 }
 
                 $errorMessage = $body['error']['message'] ?? "Anthropic API error {$status}";
                 throw new \RuntimeException($errorMessage, $status);
-
-            } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            } catch (ConnectionException $e) {
                 if ($attempt < $this->retryAttempts) {
                     usleep($this->retryDelayMs * 1000 * $attempt);
+
                     continue;
                 }
-                throw new \RuntimeException("Anthropic connection failed: " . $e->getMessage());
+                throw new \RuntimeException('Anthropic connection failed: '.$e->getMessage());
             }
         }
 

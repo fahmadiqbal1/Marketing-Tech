@@ -2,9 +2,9 @@
 
 namespace App\Services\Billing;
 
+use App\Models\AiRequest;
 use App\Models\Business;
 use App\Models\ContentCalendar;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Central plan-entitlement + usage-quota authority.
@@ -17,8 +17,8 @@ class PlanGate
 {
     /** Limit keys → the usage counter that measures them. */
     private const USAGE_MAP = [
-        'max_social_accounts'  => 'socialAccountsUsed',
-        'max_posts_per_month'  => 'postsThisMonth',
+        'max_social_accounts' => 'socialAccountsUsed',
+        'max_posts_per_month' => 'postsThisMonth',
     ];
 
     public function enforcing(): bool
@@ -65,12 +65,12 @@ class PlanGate
     public function check(Business $business, string $key): array
     {
         $limit = $this->limit($business, $key);
-        $used  = $this->usageFor($business, $key);
+        $used = $this->usageFor($business, $key);
 
         return [
-            'allowed'   => ! $this->enforcing() || $limit === null || $used < $limit,
-            'limit'     => $limit,
-            'used'      => $used,
+            'allowed' => ! $this->enforcing() || $limit === null || $used < $limit,
+            'limit' => $limit,
+            'used' => $used,
             'remaining' => $limit === null ? null : max(0, $limit - $used),
             'enforcing' => $this->enforcing(),
         ];
@@ -100,9 +100,9 @@ class PlanGate
 
     public function aiSpendThisMonth(Business $business): float
     {
-        return (float) DB::table('ai_usage')
+        return (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->where('created_at', '>=', now()->startOfMonth())
+            ->where('requested_at', '>=', now()->startOfMonth())
             ->sum('cost_usd');
     }
 
@@ -112,19 +112,19 @@ class PlanGate
         $plan = $business->currentPlan();
 
         return [
-            'plan'      => $plan?->slug,
+            'plan' => $plan?->slug,
             'plan_name' => $plan?->name,
             'enforcing' => $this->enforcing(),
             'social_accounts' => $this->check($business, 'max_social_accounts'),
-            'posts'           => $this->check($business, 'max_posts_per_month'),
+            'posts' => $this->check($business, 'max_posts_per_month'),
             'ai_spend' => [
-                'used'  => round($this->aiSpendThisMonth($business), 2),
+                'used' => round($this->aiSpendThisMonth($business), 2),
                 'limit' => $this->limit($business, 'max_ai_usd_per_month'),
             ],
             'features' => [
                 'inbound_engagement' => $this->feature($business, 'inbound_engagement'),
-                'image_generation'   => $this->feature($business, 'image_generation'),
-                'white_label'        => $this->feature($business, 'white_label'),
+                'image_generation' => $this->feature($business, 'image_generation'),
+                'white_label' => $this->feature($business, 'white_label'),
             ],
         ];
     }

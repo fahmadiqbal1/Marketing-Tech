@@ -63,8 +63,7 @@ class ProviderDoctorService
 
     private function checkAnthropic(): array
     {
-        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', null)
-            ?? $this->credentials->retrieveAnyStored('ANTHROPIC_API_KEY');
+        $key = $this->credentials->retrieve('ANTHROPIC_API_KEY', null);
         if (! $key) {
             return $this->row('Anthropic', 'missing', false, true, 'No ANTHROPIC_API_KEY configured');
         }
@@ -79,7 +78,7 @@ class ProviderDoctorService
             // 200 = ok; 400 with a validation message still proves the key works.
             $ok = $resp->successful() || ($resp->status() === 400 && ! str_contains($resp->body(), 'authentication'));
 
-            return $this->row('Anthropic', $this->credentials->source('ANTHROPIC_API_KEY', null), $ok, true, $ok ? 'key valid' : 'HTTP ' . $resp->status());
+            return $this->row('Anthropic', $this->credentials->source('ANTHROPIC_API_KEY', null), $ok, true, $ok ? 'key valid' : 'HTTP '.$resp->status());
         } catch (\Throwable $e) {
             return $this->row('Anthropic', 'db/env', false, true, $e->getMessage());
         }
@@ -87,8 +86,7 @@ class ProviderDoctorService
 
     private function checkOpenAi(): array
     {
-        $key = $this->credentials->retrieve('OPENAI_API_KEY', null)
-            ?? $this->credentials->retrieveAnyStored('OPENAI_API_KEY');
+        $key = $this->credentials->retrieve('OPENAI_API_KEY', null);
         if (! $key) {
             return $this->row('OpenAI', 'missing', false, false, 'No OPENAI_API_KEY — images/embeddings disabled');
         }
@@ -96,7 +94,7 @@ class ProviderDoctorService
         try {
             $resp = Http::withToken($key)->timeout(10)->get('https://api.openai.com/v1/models');
 
-            return $this->row('OpenAI', $this->credentials->source('OPENAI_API_KEY', null), $resp->successful(), false, $resp->successful() ? 'key valid' : 'HTTP ' . $resp->status());
+            return $this->row('OpenAI', $this->credentials->source('OPENAI_API_KEY', null), $resp->successful(), false, $resp->successful() ? 'key valid' : 'HTTP '.$resp->status());
         } catch (\Throwable $e) {
             return $this->row('OpenAI', 'db/env', false, false, $e->getMessage());
         }
@@ -104,8 +102,7 @@ class ProviderDoctorService
 
     private function checkGemini(): array
     {
-        $key = $this->credentials->retrieve('GEMINI_API_KEY', null)
-            ?? $this->credentials->retrieveAnyStored('GEMINI_API_KEY');
+        $key = $this->credentials->retrieve('GEMINI_API_KEY', null);
         if (! $key) {
             return $this->row('Gemini', 'missing', true, false, 'Not configured (optional)');
         }
@@ -113,7 +110,7 @@ class ProviderDoctorService
         try {
             $resp = Http::timeout(10)->get('https://generativelanguage.googleapis.com/v1beta/models', ['key' => $key]);
 
-            return $this->row('Gemini', $this->credentials->source('GEMINI_API_KEY', null), $resp->successful(), false, $resp->successful() ? 'key valid' : 'HTTP ' . $resp->status());
+            return $this->row('Gemini', $this->credentials->source('GEMINI_API_KEY', null), $resp->successful(), false, $resp->successful() ? 'key valid' : 'HTTP '.$resp->status());
         } catch (\Throwable $e) {
             return $this->row('Gemini', 'db/env', false, false, $e->getMessage());
         }
@@ -132,9 +129,9 @@ class ProviderDoctorService
                 : ['Authorization' => "Bearer {$key}"];
 
             $resp = Http::withHeaders($headers)->timeout(10)
-                ->get(rtrim($platform->api_base_url, '/') . '/models');
+                ->get(rtrim($platform->api_base_url, '/').'/models');
 
-            return $this->row($platform->name, 'db', $resp->successful(), false, $resp->successful() ? 'key valid (' . $platform->default_model . ')' : 'HTTP ' . $resp->status());
+            return $this->row($platform->name, 'db', $resp->successful(), false, $resp->successful() ? 'key valid ('.$platform->default_model.')' : 'HTTP '.$resp->status());
         } catch (\Throwable $e) {
             return $this->row($platform->name, 'db', false, false, $e->getMessage());
         }
@@ -147,7 +144,7 @@ class ProviderDoctorService
         }
         $ok = $this->omniVoice->health();
 
-        return $this->row('OmniVoice', 'local service', $ok, false, $ok ? 'healthy at ' . config('media.omnivoice.base_url') : 'unreachable — audio generation degrades gracefully');
+        return $this->row('OmniVoice', 'local service', $ok, false, $ok ? 'healthy at '.config('media.omnivoice.base_url') : 'unreachable — audio generation degrades gracefully');
     }
 
     private function checkOpenMontage(): array
@@ -156,7 +153,7 @@ class ProviderDoctorService
             return $this->row('OpenMontage', 'config', true, false, 'Disabled (VIDEO_GEN_ENABLED=false)');
         }
         $path = (string) config('media.openmontage.path');
-        $ok = is_dir($path) && is_file($path . '/Makefile');
+        $ok = is_dir($path) && is_file($path.'/Makefile');
 
         return $this->row('OpenMontage', 'local install', $ok, false, $ok ? "installed at {$path}" : "not installed at {$path}");
     }
@@ -172,8 +169,8 @@ class ProviderDoctorService
             $token = $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
             try {
                 $resp = Http::timeout(10)->get("https://api.telegram.org/bot{$token}/getMe");
-                $ok   = $resp->successful() && $resp->json('ok') === true;
-                $rows[] = $this->row("Telegram ({$business->name})", 'db', $ok, false, $ok ? '@' . $resp->json('result.username') : 'getMe failed');
+                $ok = $resp->successful() && $resp->json('ok') === true;
+                $rows[] = $this->row("Telegram ({$business->name})", 'db', $ok, false, $ok ? '@'.$resp->json('result.username') : 'getMe failed');
             } catch (\Throwable $e) {
                 $rows[] = $this->row("Telegram ({$business->name})", 'db', false, false, $e->getMessage());
             }
@@ -187,16 +184,16 @@ class ProviderDoctorService
     {
         $map = [
             'instagram' => 'SOCIAL_INSTAGRAM_CLIENT_ID',
-            'facebook'  => 'SOCIAL_FACEBOOK_CLIENT_ID',
-            'linkedin'  => 'SOCIAL_LINKEDIN_CLIENT_ID',
-            'twitter'   => 'SOCIAL_TWITTER_CLIENT_ID',
-            'tiktok'    => 'SOCIAL_TIKTOK_CLIENT_KEY',
-            'youtube'   => 'SOCIAL_YOUTUBE_CLIENT_ID',
+            'facebook' => 'SOCIAL_FACEBOOK_CLIENT_ID',
+            'linkedin' => 'SOCIAL_LINKEDIN_CLIENT_ID',
+            'twitter' => 'SOCIAL_TWITTER_CLIENT_ID',
+            'tiktok' => 'SOCIAL_TIKTOK_CLIENT_KEY',
+            'youtube' => 'SOCIAL_YOUTUBE_CLIENT_ID',
         ];
         $rows = [];
         foreach ($map as $platform => $envKey) {
-            $present = (bool) ($this->credentials->retrieve($envKey, null) ?? $this->credentials->retrieveAnyStored($envKey));
-            $rows[] = $this->row('Social app: ' . ucfirst($platform), $present ? 'db' : 'missing', true, false, $present ? 'credentials present (verify via Social → Credentials)' : 'not configured');
+            $present = (bool) $this->credentials->retrieve($envKey, null);
+            $rows[] = $this->row('Social app: '.ucfirst($platform), $present ? 'db' : 'missing', true, false, $present ? 'credentials present (verify via Social → Credentials)' : 'not configured');
         }
 
         return $rows;

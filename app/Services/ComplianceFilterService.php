@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Business;
+use App\Models\ContentCalendar;
+use App\Models\ContentComplianceAssessment;
 use App\Services\AI\AnthropicService;
 use Illuminate\Support\Facades\Log;
 
@@ -26,7 +28,7 @@ class ComplianceFilterService
     /** Built-in rule packs. Add new domains here. */
     private const DOMAINS = [
         'healthcare_pk' => [
-            'label'   => 'Healthcare — Pakistan (PMC)',
+            'label' => 'Healthcare — Pakistan (PMC)',
             'highRegex' => [
                 '/\\b(guaranteed?\\s+cure|100\\s*%\\s+effective|miracle\\s+cure|permanent(?:ly)?\\s+cure|complete\\s+cure)\\b/i',
                 '/\\b(no\\s+side\\s+effects?|side\\s+effect[- ]?free)\\b/i',
@@ -43,17 +45,16 @@ class ComplianceFilterService
             'lowRegex' => [
                 '/\\b(testimonial|patient\\s+story|review)\\b/i',  // need disclaimers
             ],
-            'llmExtraInstructions' =>
-                "PMC (Pakistan Medical Commission) advertising guidelines: no guarantees of cure, "
-                . "no superlative claims without evidence, no direct marketing of prescription drugs to the general public, "
-                . "before/after photos require a 'results may vary' disclaimer, no comparative claims about other doctors/clinics.",
+            'llmExtraInstructions' => 'PMC (Pakistan Medical Commission) advertising guidelines: no guarantees of cure, '
+                .'no superlative claims without evidence, no direct marketing of prescription drugs to the general public, '
+                ."before/after photos require a 'results may vary' disclaimer, no comparative claims about other doctors/clinics.",
         ],
 
         'general' => [
-            'label'   => 'General (light)',
-            'highRegex'   => [],
+            'label' => 'General (light)',
+            'highRegex' => [],
             'mediumRegex' => [],
-            'lowRegex'    => [],
+            'lowRegex' => [],
             'llmExtraInstructions' => 'Flag misleading or deceptive claims, undisclosed sponsorships, and obvious violations of platform community standards.',
         ],
     ];
@@ -87,9 +88,9 @@ class ComplianceFilterService
      */
     public function evaluate(string $content, ?Business $business, string $platform = 'general'): array
     {
-        $domain   = $this->resolveDomain($business);
+        $domain = $this->resolveDomain($business);
         $rulePack = self::DOMAINS[$domain] ?? self::DOMAINS['general'];
-        $issues   = [];
+        $issues = [];
 
         // ── Layer 1: regex (deterministic, no API cost) ────────────────
         foreach (['high' => 'highRegex', 'medium' => 'mediumRegex', 'low' => 'lowRegex'] as $sev => $key) {
@@ -97,17 +98,17 @@ class ComplianceFilterService
                 if (preg_match($pattern, $content, $m)) {
                     $issues[] = [
                         'severity' => $sev,
-                        'rule'     => 'pattern',
-                        'matched'  => $m[0] ?? null,
+                        'rule' => 'pattern',
+                        'matched' => $m[0] ?? null,
                     ];
                 }
             }
         }
 
         // ── Layer 2: LLM nuance check (optional, only for short content) ─
-        $usedLlm      = false;
+        $usedLlm = false;
         $indeterminate = false;
-        $isRegulated   = $domain !== 'general';
+        $isRegulated = $domain !== 'general';
 
         if (mb_strlen($content) <= 2000) {
             try {
@@ -122,9 +123,9 @@ class ComplianceFilterService
                 $usedLlm = true;
             } catch (\Throwable $e) {
                 Log::warning('[ComplianceFilter] LLM check failed', [
-                    'error'      => $e->getMessage(),
-                    'domain'     => $domain,
-                    'regulated'  => $isRegulated,
+                    'error' => $e->getMessage(),
+                    'domain' => $domain,
+                    'regulated' => $isRegulated,
                 ]);
                 // A regulated domain (healthcare_pk etc.) declared its own
                 // rule pack because regex alone is known insufficient for it —
@@ -137,6 +138,16 @@ class ComplianceFilterService
                     $indeterminate = true;
                 }
             }
+        } elseif ($isRegulated) {
+            // The LLM schema is deliberately bounded, but length must never
+            // turn a regulated check into a silent regex-only pass. Long
+            // outbound text is held until it is shortened or reviewed by a
+            // future chunk-aware rule-pack version.
+            $indeterminate = true;
+            Log::warning('[ComplianceFilter] regulated content exceeds LLM review limit', [
+                'domain' => $domain,
+                'length' => mb_strlen($content),
+            ]);
         }
 
         $sevRanks = ['none' => 0, 'low' => 1, 'medium' => 2, 'high' => 3];
@@ -150,11 +161,11 @@ class ComplianceFilterService
         return [
             // Indeterminate blocks the same way a hard 'high' fail does —
             // "we don't know" must never read as "it's fine".
-            'passed'        => $topSev !== 'high' && ! $indeterminate,
-            'severity'      => $topSev,
-            'issues'        => $issues,
-            'domain'        => $domain,
-            'used_llm'      => $usedLlm,
+            'passed' => $topSev !== 'high' && ! $indeterminate,
+            'severity' => $topSev,
+            'issues' => $issues,
+            'domain' => $domain,
+            'used_llm' => $usedLlm,
             'indeterminate' => $indeterminate,
         ];
     }
@@ -171,22 +182,22 @@ class ComplianceFilterService
         string $content,
         ?Business $business,
         string $platform = 'general',
-        ?\App\Models\ContentCalendar $entry = null,
+        ?ContentCalendar $entry = null,
     ): array {
         $result = $this->evaluate($content, $business, $platform);
 
         try {
-            \App\Models\ContentComplianceAssessment::create([
-                'business_id'         => $business?->id,
+            ContentComplianceAssessment::create([
+                'business_id' => $business?->id,
                 'content_calendar_id' => $entry?->id,
-                'content_hash'        => hash('sha256', $content),
-                'rule_pack_version'   => self::RULE_PACK_VERSION,
-                'domain'              => $result['domain'],
-                'severity'            => $result['severity'],
-                'passed'              => $result['passed'],
-                'indeterminate'       => $result['indeterminate'],
-                'used_llm'            => $result['used_llm'],
-                'issues'              => $result['issues'],
+                'content_hash' => hash('sha256', $content),
+                'rule_pack_version' => self::RULE_PACK_VERSION,
+                'domain' => $result['domain'],
+                'severity' => $result['severity'],
+                'passed' => $result['passed'],
+                'indeterminate' => $result['indeterminate'],
+                'used_llm' => $result['used_llm'],
+                'issues' => $result['issues'],
             ]);
         } catch (\Throwable $e) {
             Log::warning('[ComplianceFilter] evidence-trail write failed (non-fatal)', ['error' => $e->getMessage()]);
@@ -195,9 +206,18 @@ class ComplianceFilterService
         return $result;
     }
 
+    /** Exact textual payload assessed at publish time. */
+    public static function publicationText(?string $content, array|string|null $hashtags): string
+    {
+        $tags = is_array($hashtags) ? implode(' ', $hashtags) : (string) $hashtags;
+
+        return trim((string) $content.($tags !== '' ? "\n\n{$tags}" : ''));
+    }
+
     private function resolveDomain(?Business $business): string
     {
         $declared = (string) ($business?->settings['compliance_domain'] ?? 'general');
+
         return array_key_exists($declared, self::DOMAINS) ? $declared : 'general';
     }
 
@@ -205,9 +225,9 @@ class ComplianceFilterService
     {
         $extra = $rulePack['llmExtraInstructions'] ?? '';
         $system = "You are a compliance reviewer for social-media content.\n"
-                . "{$extra}\n\n"
-                . "Return JSON: a list of issues found. Each issue: severity (low/medium/high), why (short reason). "
-                . "Return an empty list if compliant.";
+                ."{$extra}\n\n"
+                .'Return JSON: a list of issues found. Each issue: severity (low/medium/high), why (short reason). '
+                .'Return an empty list if compliant.';
 
         $resp = $this->anthropic->chat(
             messages: [
@@ -218,24 +238,24 @@ class ComplianceFilterService
             maxTokens: 600,
             temperature: 0.0,
             jsonSchema: [
-                'name'   => 'compliance_issues',
+                'name' => 'compliance_issues',
                 'schema' => [
-                    'type'       => 'object',
+                    'type' => 'object',
                     'properties' => [
                         'issues' => [
-                            'type'  => 'array',
+                            'type' => 'array',
                             'items' => [
-                                'type'       => 'object',
+                                'type' => 'object',
                                 'properties' => [
                                     'severity' => ['type' => 'string', 'enum' => ['low', 'medium', 'high']],
-                                    'why'      => ['type' => 'string'],
+                                    'why' => ['type' => 'string'],
                                 ],
-                                'required'             => ['severity', 'why'],
+                                'required' => ['severity', 'why'],
                                 'additionalProperties' => false,
                             ],
                         ],
                     ],
-                    'required'             => ['issues'],
+                    'required' => ['issues'],
                     'additionalProperties' => false,
                 ],
             ],
@@ -251,6 +271,7 @@ class ComplianceFilterService
         foreach (self::DOMAINS as $code => $cfg) {
             $out[$code] = $cfg['label'];
         }
+
         return $out;
     }
 }

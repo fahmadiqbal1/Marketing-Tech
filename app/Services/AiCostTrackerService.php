@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\AiRequest;
 use App\Models\Business;
-use App\Services\Telegram\TelegramBotService;
+use App\Services\AI\CostCalculatorService;
+use App\Services\Telegram\TelegramOutboxService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -22,31 +23,14 @@ use Illuminate\Support\Facades\Log;
 class AiCostTrackerService
 {
     private const DEFAULT_MONTHLY_CAP_USD = 50.00;
-    private const DEFAULT_WARN_PCT        = 80;
 
-    /**
-     * Cost per million tokens, USD. Update as providers change pricing.
-     */
+    private const DEFAULT_WARN_PCT = 80;
+
+    /** Image-unit pricing; token pricing lives only in CostCalculatorService. */
     private const PRICING = [
-        'anthropic' => [
-            'claude-sonnet-4-6'        => ['input' => 3.00,  'output' => 15.00],
-            'claude-haiku-4-5'         => ['input' => 0.80,  'output' => 4.00],
-            'claude-haiku-4-5-20251001'=> ['input' => 0.80,  'output' => 4.00],
-            'claude-opus-4-8'          => ['input' => 5.00,  'output' => 25.00],
-            'claude-opus-4-7'          => ['input' => 5.00,  'output' => 25.00],
-            'claude-opus-4-6'          => ['input' => 5.00,  'output' => 25.00],
-            'claude-opus-4-5'          => ['input' => 15.00, 'output' => 75.00],
-            'default'                  => ['input' => 3.00,  'output' => 15.00],
-        ],
-        'openai' => [
-            'gpt-4o'        => ['input' => 2.50, 'output' => 10.00],
-            'gpt-4o-mini'   => ['input' => 0.15, 'output' => 0.60],
-            'gpt-4-turbo'   => ['input' => 10.00, 'output' => 30.00],
-            'default'       => ['input' => 2.50, 'output' => 10.00],
-        ],
         'dalle' => [
-            'dall-e-3'      => ['per_image' => 0.040],   // standard 1024x1024
-            'default'       => ['per_image' => 0.040],
+            'dall-e-3' => ['per_image' => 0.040],   // standard 1024x1024
+            'default' => ['per_image' => 0.040],
         ],
     ];
 
@@ -56,25 +40,25 @@ class AiCostTrackerService
     public function recordChat(
         string $provider,
         string $model,
-        int    $inputTokens,
-        int    $outputTokens,
-        ?string $feature   = null,
+        int $inputTokens,
+        int $outputTokens,
+        ?string $feature = null,
         ?string $businessId = null,
     ): float {
         $businessId ??= $this->currentBusinessId();
-        $cost         = $this->priceChat($provider, $model, $inputTokens, $outputTokens);
+        $cost = app(CostCalculatorService::class)
+            ->calculate($provider, $model, $inputTokens, $outputTokens);
 
-        DB::table('ai_usage')->insert([
-            'business_id'   => $businessId,
-            'provider'      => $provider,
-            'model'         => $model,
-            'feature'       => $feature,
-            'input_tokens'  => $inputTokens,
-            'output_tokens' => $outputTokens,
-            'image_count'   => 0,
-            'cost_usd'      => $cost,
-            'metadata'      => null,
-            'created_at'    => now(),
+        AiRequest::create([
+            'business_id' => $businessId,
+            'provider' => $provider,
+            'model' => $model,
+            'request_type' => $feature ?: 'chat',
+            'tokens_in' => $inputTokens,
+            'tokens_out' => $outputTokens,
+            'cost_usd' => $cost,
+            'status' => 'success',
+            'request_metadata' => [],
         ]);
 
         return $cost;
@@ -83,9 +67,9 @@ class AiCostTrackerService
     public function recordImage(
         string $provider,
         string $model,
-        int    $count        = 1,
-        ?string $feature     = null,
-        ?string $businessId  = null,
+        int $count = 1,
+        ?string $feature = null,
+        ?string $businessId = null,
     ): float {
         $businessId ??= $this->currentBusinessId();
         $perImage = self::PRICING[$provider][$model]['per_image']
@@ -93,17 +77,16 @@ class AiCostTrackerService
                  ?? 0;
         $cost = $perImage * $count;
 
-        DB::table('ai_usage')->insert([
-            'business_id'   => $businessId,
-            'provider'      => $provider,
-            'model'         => $model,
-            'feature'       => $feature,
-            'input_tokens'  => 0,
-            'output_tokens' => 0,
-            'image_count'   => $count,
-            'cost_usd'      => $cost,
-            'metadata'      => null,
-            'created_at'    => now(),
+        AiRequest::create([
+            'business_id' => $businessId,
+            'provider' => $provider,
+            'model' => $model,
+            'request_type' => $feature ?: 'image',
+            'tokens_in' => 0,
+            'tokens_out' => 0,
+            'cost_usd' => $cost,
+            'status' => 'success',
+            'request_metadata' => ['image_count' => $count],
         ]);
 
         return $cost;
@@ -115,9 +98,10 @@ class AiCostTrackerService
     public function currentMonthSpend(?string $businessId = null): float
     {
         $businessId ??= $this->currentBusinessId();
-        return (float) DB::table('ai_usage')
+
+        return (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $businessId)
-            ->where('created_at', '>=', now()->startOfMonth())
+            ->where('requested_at', '>=', now()->startOfMonth())
             ->sum('cost_usd');
     }
 
@@ -148,6 +132,7 @@ class AiCostTrackerService
             $bid = $this->currentBusinessId();
             $business = $bid ? Business::find($bid) : null;
         }
+
         return (int) ($business?->settings['ai_monthly_warn_pct'] ?? self::DEFAULT_WARN_PCT);
     }
 
@@ -169,13 +154,18 @@ class AiCostTrackerService
      */
     public function canSpend(?Business $business, float $estimatedCost): string
     {
-        $cap   = $this->monthlyCap($business);
-        $warn  = $this->warnPct($business);
+        $cap = $this->monthlyCap($business);
+        $warn = $this->warnPct($business);
         $spent = $this->currentMonthSpend($business?->id);
         $after = $spent + $estimatedCost;
 
-        if ($after > $cap)                       return 'capped';
-        if ($after > ($cap * $warn / 100))       return 'warn';
+        if ($after > $cap) {
+            return 'capped';
+        }
+        if ($after > ($cap * $warn / 100)) {
+            return 'warn';
+        }
+
         return 'ok';
     }
 
@@ -209,11 +199,11 @@ class AiCostTrackerService
             return true;
         }
 
-        $key           = $this->reservationKey($businessId);
+        $key = $this->reservationKey($businessId);
         $reservedCents = Cache::increment($key, $cents);
         Cache::put($key, $reservedCents, now()->addMinutes(2));
 
-        $cap       = $this->monthlyCap($business);
+        $cap = $this->monthlyCap($business);
         $projected = $this->currentMonthSpend($businessId) + ($reservedCents / 100);
 
         if ($projected > $cap) {
@@ -229,10 +219,31 @@ class AiCostTrackerService
             // next step or two — erring toward caution is the right
             // direction for a budget guardrail.
             Cache::decrement($key, $cents);
+
             return false;
         }
 
         return true;
+    }
+
+    /** Settle this caller's in-flight reservation after the provider returns. */
+    public function releaseReservation(?Business $business, float $estimatedCost): void
+    {
+        $businessId = $business?->id ?? $this->currentBusinessId();
+        $cents = max(0, (int) round($estimatedCost * 100));
+        if (! $businessId || $cents === 0) {
+            return;
+        }
+
+        $key = $this->reservationKey($businessId);
+        if (! Cache::has($key)) {
+            return;
+        }
+
+        $remaining = Cache::decrement($key, $cents);
+        if (! is_int($remaining) || $remaining <= 0) {
+            Cache::forget($key);
+        }
     }
 
     private function reservationKey(string $businessId): string
@@ -259,7 +270,7 @@ class AiCostTrackerService
             return;
         }
 
-        $debounceKey = "ai_cost_alert:{$business->id}:{$verdict}:" . now()->format('Y-m-d');
+        $debounceKey = "ai_cost_alert:{$business->id}:{$verdict}:".now()->format('Y-m-d');
         if (Cache::has($debounceKey)) {
             return;
         }
@@ -272,16 +283,22 @@ class AiCostTrackerService
         Cache::put($debounceKey, true, now()->endOfDay());
 
         $spent = round($this->currentMonthSpend($business->id), 2);
-        $cap   = round($this->monthlyCap($business), 2);
+        $cap = round($this->monthlyCap($business), 2);
 
         $message = $verdict === 'capped'
             ? "🚫 *AI budget reached* — \${$spent} of \${$cap} spent this month. {$context} is paused until next month, or raise the cap in Settings."
             : "⚠️ *Approaching AI budget* — \${$spent} of \${$cap} spent this month. {$context} may pause soon.";
 
         try {
-            $bot = app(TelegramBotService::class)->forBusiness($business, app(ApiCredentialService::class));
+            $outbox = app(TelegramOutboxService::class);
             foreach ($allowed as $chatId) {
-                $bot->sendMessage((int) $chatId, $message);
+                $outbox->enqueue(
+                    $business->id,
+                    (int) $chatId,
+                    'text',
+                    ['text' => $message],
+                    "ai-budget:{$business->id}:{$verdict}:".now()->format('Y-m-d').":{$chatId}",
+                );
             }
         } catch (\Throwable $e) {
             Log::warning('AiCostTrackerService: failed to notify cost-cap event', ['error' => $e->getMessage()]);
@@ -293,13 +310,8 @@ class AiCostTrackerService
      */
     public function priceChat(string $provider, string $model, int $in, int $out): float
     {
-        $rates = self::PRICING[$provider][$model]
-              ?? self::PRICING[$provider]['default']
-              ?? null;
-        if (! $rates) {
-            return 0.0;
-        }
-        return ($in / 1_000_000) * $rates['input'] + ($out / 1_000_000) * $rates['output'];
+        return app(CostCalculatorService::class)
+            ->calculate($provider, $model, $in, $out);
     }
 
     private function currentBusinessId(): ?string

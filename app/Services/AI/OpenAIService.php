@@ -3,20 +3,24 @@
 namespace App\Services\AI;
 
 use App\Exceptions\RateLimitException;
+use App\Services\AiCostTrackerService;
 use App\Services\ApiCredentialService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class OpenAIService
 {
-    private string $baseUrl      = 'https://api.openai.com/v1';
-    private int    $retryAttempts;
-    private int    $retryDelayMs;
+    private string $baseUrl = 'https://api.openai.com/v1';
+
+    private int $retryAttempts;
+
+    private int $retryDelayMs;
 
     public function __construct(private readonly ApiCredentialService $credentials)
     {
         $this->retryAttempts = config('agents.openai.retry_attempts', 3);
-        $this->retryDelayMs  = config('agents.openai.retry_delay_ms', 1000);
+        $this->retryDelayMs = config('agents.openai.retry_delay_ms', 1000);
     }
 
     /**
@@ -29,10 +33,22 @@ class OpenAIService
      */
     private ?string $businessIdOverride = null;
 
+    private bool $trackUsage = true;
+
     public function forBusiness(?string $businessId): self
     {
         $this->businessIdOverride = $businessId;
+
         return $this;
+    }
+
+    public function forBusinessWithoutUsageTracking(?string $businessId): self
+    {
+        $clone = clone $this;
+        $clone->businessIdOverride = $businessId;
+        $clone->trackUsage = false;
+
+        return $clone;
     }
 
     /**
@@ -70,17 +86,17 @@ class OpenAIService
      * Chat completion with optional tool/function calling.
      */
     public function chat(
-        array   $messages,
-        string  $model        = 'gpt-4o',
-        string  $systemPrompt = '',
-        array   $tools        = [],
-        int     $maxTokens    = 4096,
-        float   $temperature  = 0.7,
-        bool    $jsonMode     = false,
+        array $messages,
+        string $model = 'gpt-4o',
+        string $systemPrompt = '',
+        array $tools = [],
+        int $maxTokens = 4096,
+        float $temperature = 0.7,
+        bool $jsonMode = false,
     ): array {
         $payload = [
-            'model'       => $model,
-            'max_tokens'  => $maxTokens,
+            'model' => $model,
+            'max_tokens' => $maxTokens,
             'temperature' => $temperature,
         ];
 
@@ -91,7 +107,7 @@ class OpenAIService
         $payload['messages'] = $messages;
 
         if (! empty($tools)) {
-            $payload['tools']       = $tools;
+            $payload['tools'] = $tools;
             $payload['tool_choice'] = 'auto';
         }
 
@@ -103,20 +119,23 @@ class OpenAIService
 
         // Cost recording (best-effort — never block the caller on tracking
         // failure). Previously entirely absent for OpenAI — only Anthropic
-        // calls were ever recorded to ai_usage, so any OpenAI-routed spend
+        // calls were ever recorded to the canonical AI ledger, so any OpenAI-routed spend
         // (a custom-platform fallback, or a caller passing provider=openai
         // explicitly) was invisible to canSpend()'s monthly cap.
         try {
+            if (! $this->trackUsage) {
+                return $response;
+            }
             $usage = $response['usage'] ?? [];
-            app(\App\Services\AiCostTrackerService::class)->recordChat(
-                provider:     'openai',
-                model:        $model,
-                inputTokens:  (int) ($usage['prompt_tokens']     ?? 0),
+            app(AiCostTrackerService::class)->recordChat(
+                provider: 'openai',
+                model: $model,
+                inputTokens: (int) ($usage['prompt_tokens'] ?? 0),
                 outputTokens: (int) ($usage['completion_tokens'] ?? 0),
-                businessId:   $this->businessIdOverride,
+                businessId: $this->businessIdOverride,
             );
         } catch (\Throwable $e) {
-            Log::warning('[OpenAIService] cost-record failed: ' . $e->getMessage());
+            Log::warning('[OpenAIService] cost-record failed: '.$e->getMessage());
         }
 
         return $response;
@@ -127,17 +146,17 @@ class OpenAIService
      */
     public function complete(
         string $prompt,
-        string $model       = 'gpt-4o-mini',
-        int    $maxTokens   = 1024,
-        float  $temperature = 0.7,
-        bool   $jsonMode    = false,
+        string $model = 'gpt-4o-mini',
+        int $maxTokens = 1024,
+        float $temperature = 0.7,
+        bool $jsonMode = false,
     ): string {
         $response = $this->chat(
-            messages:    [['role' => 'user', 'content' => $prompt]],
-            model:       $model,
-            maxTokens:   $maxTokens,
+            messages: [['role' => 'user', 'content' => $prompt]],
+            model: $model,
+            maxTokens: $maxTokens,
             temperature: $temperature,
-            jsonMode:    $jsonMode,
+            jsonMode: $jsonMode,
         );
 
         return $response['choices'][0]['message']['content'] ?? '';
@@ -150,19 +169,19 @@ class OpenAIService
     {
         // Callers may pin a model/dimension (e.g. memory uses 3-small @1536 to fit
         // pgvector's index cap); otherwise fall back to the platform default.
-        $model      = $model      ?? config('agents.openai.embedding_model', 'text-embedding-3-large');
+        $model = $model ?? config('agents.openai.embedding_model', 'text-embedding-3-large');
         $dimensions = $dimensions ?? (int) config('agents.openai.embedding_dim', 3072);
 
         $texts = is_array($input) ? $input : [$input];
 
         $response = $this->request('embeddings', [
-            'model'      => $model,
-            'input'      => $texts,
+            'model' => $model,
+            'input' => $texts,
             'dimensions' => $dimensions,
         ]);
 
         $embeddings = array_map(
-            fn($d) => $d['embedding'],
+            fn ($d) => $d['embedding'],
             $response['data'] ?? []
         );
 
@@ -178,12 +197,12 @@ class OpenAIService
             ->timeout(120)
             ->attach('file', file_get_contents($filePath), basename($filePath))
             ->post("{$this->baseUrl}/audio/transcriptions", [
-                'model'    => 'whisper-1',
+                'model' => 'whisper-1',
                 'language' => $language,
             ]);
 
         if ($response->failed()) {
-            throw new \RuntimeException("Whisper transcription failed: " . $response->body());
+            throw new \RuntimeException('Whisper transcription failed: '.$response->body());
         }
 
         return $response->json('text', '');
@@ -197,12 +216,12 @@ class OpenAIService
         $response = $this->chat(
             messages: [
                 [
-                    'role'    => 'user',
+                    'role' => 'user',
                     'content' => [
                         [
-                            'type'      => 'image_url',
+                            'type' => 'image_url',
                             'image_url' => [
-                                'url'    => "data:{$mimeType};base64,{$imageBase64}",
+                                'url' => "data:{$mimeType};base64,{$imageBase64}",
                                 'detail' => 'high',
                             ],
                         ],
@@ -210,7 +229,7 @@ class OpenAIService
                     ],
                 ],
             ],
-            model:     'gpt-4o',
+            model: 'gpt-4o',
             maxTokens: 2048,
         );
 
@@ -224,22 +243,23 @@ class OpenAIService
      */
     public function generateImage(
         string $prompt,
-        string $size    = '1024x1024', // '1024x1024' | '1792x1024' | '1024x1792'
+        string $size = '1024x1024', // '1024x1024' | '1792x1024' | '1024x1792'
         string $quality = 'standard',  // 'standard' | 'hd'
-        string $style   = 'vivid',     // 'vivid' | 'natural'
+        string $style = 'vivid',     // 'vivid' | 'natural'
     ): array {
         $response = $this->request('images/generations', [
-            'model'   => 'dall-e-3',
-            'prompt'  => $prompt,
-            'n'       => 1,
-            'size'    => $size,
+            'model' => 'dall-e-3',
+            'prompt' => $prompt,
+            'n' => 1,
+            'size' => $size,
             'quality' => $quality,
-            'style'   => $style,
+            'style' => $style,
         ]);
 
         $data = $response['data'][0] ?? [];
+
         return [
-            'url'            => $data['url'] ?? '',
+            'url' => $data['url'] ?? '',
             'revised_prompt' => $data['revised_prompt'] ?? $prompt,
         ];
     }
@@ -252,20 +272,20 @@ class OpenAIService
         string $text,
         string $voice = 'nova',    // alloy | echo | fable | onyx | nova | shimmer
         string $model = 'tts-1',   // tts-1 | tts-1-hd
-        float  $speed = 1.0,       // 0.25 - 4.0
+        float $speed = 1.0,       // 0.25 - 4.0
     ): string {
         $response = Http::withToken($this->apiKey())
             ->timeout(120)
             ->withHeaders(['Accept' => 'audio/mpeg'])
             ->post("{$this->baseUrl}/audio/speech", [
-                'model'  => $model,
-                'input'  => $text,
-                'voice'  => $voice,
-                'speed'  => $speed,
+                'model' => $model,
+                'input' => $text,
+                'voice' => $voice,
+                'speed' => $speed,
             ]);
 
         if ($response->failed()) {
-            throw new \RuntimeException("OpenAI TTS failed: " . $response->body());
+            throw new \RuntimeException('OpenAI TTS failed: '.$response->body());
         }
 
         return $response->body();
@@ -283,7 +303,7 @@ class OpenAIService
 
     private function request(string $endpoint, array $payload): array
     {
-        $apiKey  = $this->apiKey();
+        $apiKey = $this->apiKey();
         $attempt = 0;
 
         // GET requests (e.g. list models)
@@ -313,7 +333,7 @@ class OpenAIService
                 }
 
                 $status = $response->status();
-                $body   = $response->json();
+                $body = $response->json();
 
                 if ($status === 429) {
                     $retryAfter = (int) ($response->header('Retry-After') ?? 10);
@@ -324,18 +344,19 @@ class OpenAIService
                 if ($status >= 500 && $attempt < $this->retryAttempts) {
                     $delay = $this->retryDelayMs * pow(2, $attempt - 1);
                     usleep((int) ($delay * 1000));
+
                     continue;
                 }
 
                 $errorMessage = $body['error']['message'] ?? "OpenAI API error {$status}";
                 throw new \RuntimeException($errorMessage, $status);
-
-            } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            } catch (ConnectionException $e) {
                 if ($attempt < $this->retryAttempts) {
                     usleep($this->retryDelayMs * 1000 * $attempt);
+
                     continue;
                 }
-                throw new \RuntimeException("OpenAI connection failed: " . $e->getMessage());
+                throw new \RuntimeException('OpenAI connection failed: '.$e->getMessage());
             }
         }
 

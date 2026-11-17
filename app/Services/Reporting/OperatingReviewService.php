@@ -2,8 +2,10 @@
 
 namespace App\Services\Reporting;
 
+use App\Governance\AutonomyLevel;
 use App\Governance\ClientReadinessService;
 use App\Models\AgentJob;
+use App\Models\AiRequest;
 use App\Models\Business;
 use App\Models\Campaign;
 use App\Models\ContentCalendar;
@@ -12,6 +14,8 @@ use App\Models\OperatingReview;
 use App\Models\Scopes\BusinessScope;
 use App\Models\SocialAccount;
 use App\Models\Workflow;
+use App\Outcomes\IncrementalityAssessor;
+use App\Outcomes\OutcomeLedger;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -31,14 +35,14 @@ class OperatingReviewService
 {
     public function __construct(
         private readonly ClientReadinessService $readiness,
-        private readonly \App\Outcomes\OutcomeLedger $ledger,
-        private readonly \App\Outcomes\IncrementalityAssessor $incrementality,
+        private readonly OutcomeLedger $ledger,
+        private readonly IncrementalityAssessor $incrementality,
     ) {}
 
     /** The week that just ended (Mon–Sun) as of $asOf. */
     public function lastCompleteWeek(?CarbonImmutable $asOf = null): array
     {
-        $asOf  = $asOf ?? CarbonImmutable::now();
+        $asOf = $asOf ?? CarbonImmutable::now();
         $start = $asOf->startOfWeek()->subWeek();
 
         return [$start, $start->addDays(6)];
@@ -61,15 +65,15 @@ class OperatingReviewService
     private function measure(Business $business, CarbonImmutable $start, CarbonImmutable $end): array
     {
         $from = $start->startOfDay();
-        $to   = $end->endOfDay();
+        $to = $end->endOfDay();
 
         // Fresh builder per use — Eloquent builders are stateful.
         $calendar = fn () => ContentCalendar::withoutGlobalScope(BusinessScope::class)->where('business_id', $business->id);
 
         $publishedCount = $calendar()->where('status', 'published')->whereBetween('published_at', [$from, $to])->count();
-        $failedCount    = $calendar()->where('status', 'failed')->whereBetween('updated_at', [$from, $to])->count();
-        $rejectedCount  = $calendar()->where('moderation_status', 'rejected')->whereBetween('updated_at', [$from, $to])->count();
-        $awaiting       = $calendar()->where('moderation_status', 'pending')->count();
+        $failedCount = $calendar()->where('status', 'failed')->whereBetween('updated_at', [$from, $to])->count();
+        $rejectedCount = $calendar()->where('moderation_status', 'rejected')->whereBetween('updated_at', [$from, $to])->count();
+        $awaiting = $calendar()->where('moderation_status', 'pending')->count();
 
         $byPlatform = $calendar()
             ->where('status', 'published')
@@ -83,7 +87,7 @@ class OperatingReviewService
             ->where('business_id', $business->id)
             ->whereBetween('created_at', [$from, $to]);
 
-        $jobsRun    = (clone $agentJobs)->count();
+        $jobsRun = (clone $agentJobs)->count();
         $jobsFailed = (clone $agentJobs)->where('status', 'failed')->count();
 
         $workflowsFailed = Workflow::withoutGlobalScope(BusinessScope::class)
@@ -92,14 +96,14 @@ class OperatingReviewService
             ->whereBetween('updated_at', [$from, $to])
             ->count();
 
-        $aiSpend = (float) DB::table('ai_usage')
+        $aiSpend = (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->whereBetween('created_at', [$from, $to])
+            ->whereBetween('requested_at', [$from, $to])
             ->sum('cost_usd');
 
-        $aiSpendPrior = (float) DB::table('ai_usage')
+        $aiSpendPrior = (float) AiRequest::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->whereBetween('created_at', [$from->subWeek(), $to->subWeek()])
+            ->whereBetween('requested_at', [$from->subWeek(), $to->subWeek()])
             ->sum('cost_usd');
 
         $publishedPrior = $calendar()
@@ -115,8 +119,8 @@ class OperatingReviewService
             ->where('token_expires_at', '<', now()->addDays(7))
             ->get(['platform', 'handle', 'token_expires_at'])
             ->map(fn ($a) => [
-                'platform'   => $a->platform,
-                'handle'     => $a->handle,
+                'platform' => $a->platform,
+                'handle' => $a->handle,
                 'expires_at' => optional($a->token_expires_at)->toDateString(),
             ])->all();
 
@@ -135,7 +139,7 @@ class OperatingReviewService
             ->where('business_id', $business->id)->where('status', 'review')->count();
 
         $readiness = $this->readiness->assess($business, fresh: true);
-        $settings  = $business->settings ?? [];
+        $settings = $business->settings ?? [];
 
         // Objective vs actual: prefer the live campaigns' typed briefs, which
         // carry a real measurable target, over the client's standing settings.
@@ -146,52 +150,52 @@ class OperatingReviewService
             ->map(fn (Campaign $c) => $c->brief())
             ->filter()
             ->map(fn ($b) => array_filter([
-                'campaign'       => $b->identity['name'] ?? null,
-                'statement'      => $b->objective['statement'] ?? null,
-                'target'         => $b->objective['target'] ?? null,
+                'campaign' => $b->identity['name'] ?? null,
+                'statement' => $b->objective['statement'] ?? null,
+                'target' => $b->objective['target'] ?? null,
                 'primary_metric' => $b->measurement['primary_metric'] ?? null,
-                'source'         => $b->measurement['source_of_truth'] ?? null,
+                'source' => $b->measurement['source_of_truth'] ?? null,
             ]))
             ->filter(fn ($o) => ! empty($o['statement']))
             ->values()
             ->all();
 
         return [
-            'client'      => ['id' => $business->id, 'name' => $business->name],
-            'objective'   => $settings['objectives'] ?? null,
+            'client' => ['id' => $business->id, 'name' => $business->name],
+            'objective' => $settings['objectives'] ?? null,
             'campaign_objectives' => $campaignObjectives,
 
             'shipped' => [
-                'published'        => $publishedCount,
-                'published_prior'  => $publishedPrior,
-                'change'           => $publishedCount - $publishedPrior,
-                'by_platform'      => $byPlatform,
+                'published' => $publishedCount,
+                'published_prior' => $publishedPrior,
+                'change' => $publishedCount - $publishedPrior,
+                'by_platform' => $byPlatform,
             ],
             'failed' => [
-                'posts'      => $failedCount,
-                'rejected'   => $rejectedCount,
+                'posts' => $failedCount,
+                'rejected' => $rejectedCount,
                 'agent_jobs' => $jobsFailed,
-                'workflows'  => $workflowsFailed,
+                'workflows' => $workflowsFailed,
             ],
             'effort' => [
                 'agent_jobs_run' => $jobsRun,
-                'ai_spend_usd'   => round($aiSpend, 2),
+                'ai_spend_usd' => round($aiSpend, 2),
                 'ai_spend_prior' => round($aiSpendPrior, 2),
             ],
             'awaiting_decision' => [
-                'content'   => $awaiting,
+                'content' => $awaiting,
                 'campaigns' => $campaignsAwaiting,
             ],
             'risks' => [
                 'expiring_credentials' => $expiringAccounts,
-                'unhealthy_accounts'   => $unhealthyAccounts,
+                'unhealthy_accounts' => $unhealthyAccounts,
                 'unverified_publishes' => $unverifiedPublishes,
             ],
             'governance' => [
                 'autonomy_configured' => $business->autonomyLevel()->value,
-                'autonomy_effective'  => $business->effectiveAutonomyLevel()->value,
-                'readiness_score'     => $readiness['score'],
-                'readiness_blocking'  => $readiness['blocking'],
+                'autonomy_effective' => $business->effectiveAutonomyLevel()->value,
+                'readiness_score' => $readiness['score'],
+                'readiness_blocking' => $readiness['blocking'],
             ],
 
             // Business outcome, not activity: leads, conversions, revenue, CPL,
@@ -209,7 +213,7 @@ class OperatingReviewService
     private function headline(array $d, string $clientName): string
     {
         $published = $d['shipped']['published'];
-        $change    = $d['shipped']['change'];
+        $change = $d['shipped']['change'];
 
         if ($published === 0) {
             return "{$clientName} published nothing this week.";
@@ -217,15 +221,15 @@ class OperatingReviewService
 
         $direction = match (true) {
             $change > 0 => "up {$change} on the week before",
-            $change < 0 => 'down ' . abs($change) . ' on the week before',
-            default     => 'level with the week before',
+            $change < 0 => 'down '.abs($change).' on the week before',
+            default => 'level with the week before',
         };
 
         $spend = number_format((float) $d['effort']['ai_spend_usd'], 2);
 
         // Lead with the business outcome when there is one. Activity alone is
         // the fallback, not the headline — that inversion is the audit's point.
-        $leads       = (int) ($d['outcomes']['metrics']['leads'] ?? 0);
+        $leads = (int) ($d['outcomes']['metrics']['leads'] ?? 0);
         $conversions = (int) ($d['outcomes']['metrics']['conversions'] ?? 0);
 
         if ($conversions > 0) {
@@ -251,24 +255,24 @@ class OperatingReviewService
 
         if (! empty($d['risks']['unverified_publishes'])) {
             $out[] = [
-                'action'   => 'Clear the unverified publishes on the Exceptions screen.',
-                'why'      => "{$d['risks']['unverified_publishes']} publish attempt(s) could not be confirmed; they are held to avoid duplicate posts.",
+                'action' => 'Clear the unverified publishes on the Exceptions screen.',
+                'why' => "{$d['risks']['unverified_publishes']} publish attempt(s) could not be confirmed; they are held to avoid duplicate posts.",
                 'severity' => 'error',
             ];
         }
 
         foreach ($d['risks']['expiring_credentials'] as $cred) {
             $out[] = [
-                'action'   => "Reconnect {$cred['platform']} (@{$cred['handle']}).",
-                'why'      => "The access token expires on {$cred['expires_at']}; publishing stops when it does.",
+                'action' => "Reconnect {$cred['platform']} (@{$cred['handle']}).",
+                'why' => "The access token expires on {$cred['expires_at']}; publishing stops when it does.",
                 'severity' => 'warning',
             ];
         }
 
         if (! empty($d['risks']['unhealthy_accounts'])) {
             $out[] = [
-                'action'   => 'Reconnect the unhealthy social account(s).',
-                'why'      => "{$d['risks']['unhealthy_accounts']} connected account(s) failed their last health check.",
+                'action' => 'Reconnect the unhealthy social account(s).',
+                'why' => "{$d['risks']['unhealthy_accounts']} connected account(s) failed their last health check.",
                 'severity' => 'warning',
             ];
         }
@@ -276,16 +280,16 @@ class OperatingReviewService
         $awaiting = $d['awaiting_decision']['content'] + $d['awaiting_decision']['campaigns'];
         if ($awaiting > 0) {
             $out[] = [
-                'action'   => "Clear {$awaiting} item(s) in the approval queue.",
-                'why'      => 'Approved work cannot ship while it waits, and items expire after 72 hours.',
+                'action' => "Clear {$awaiting} item(s) in the approval queue.",
+                'why' => 'Approved work cannot ship while it waits, and items expire after 72 hours.',
                 'severity' => 'info',
             ];
         }
 
         if ($d['shipped']['published'] === 0) {
             $out[] = [
-                'action'   => 'Find out why nothing shipped.',
-                'why'      => 'No posts were published this week — check the approval queue, the schedule and account health.',
+                'action' => 'Find out why nothing shipped.',
+                'why' => 'No posts were published this week — check the approval queue, the schedule and account health.',
                 'severity' => 'warning',
             ];
         }
@@ -294,8 +298,8 @@ class OperatingReviewService
         // the measurement chain, so it becomes an action rather than a footnote.
         foreach ($d['outcomes']['caveats'] ?? [] as $caveat) {
             $out[] = [
-                'action'   => 'Close a measurement gap.',
-                'why'      => $caveat,
+                'action' => 'Close a measurement gap.',
+                'why' => $caveat,
                 'severity' => 'info',
             ];
         }
@@ -304,25 +308,25 @@ class OperatingReviewService
 
         if (($outcomes['clicks'] ?? 0) > 50 && ($outcomes['leads'] ?? 0) === 0) {
             $out[] = [
-                'action'   => 'Check the path from click to enquiry.',
-                'why'      => "{$outcomes['clicks']} click(s) produced no recorded leads — the traffic is arriving but not converting, or the enquiry source is not being captured.",
+                'action' => 'Check the path from click to enquiry.',
+                'why' => "{$outcomes['clicks']} click(s) produced no recorded leads — the traffic is arriving but not converting, or the enquiry source is not being captured.",
                 'severity' => 'warning',
             ];
         }
 
         // Say plainly when a result cannot be claimed as caused by the work.
-        if (($d['incrementality']['verdict'] ?? null) === \App\Outcomes\IncrementalityAssessor::VERDICT_LIFT) {
+        if (($d['incrementality']['verdict'] ?? null) === IncrementalityAssessor::VERDICT_LIFT) {
             $out[] = [
-                'action'   => 'Do more of what ran this period.',
-                'why'      => $d['incrementality']['statement'],
+                'action' => 'Do more of what ran this period.',
+                'why' => $d['incrementality']['statement'],
                 'severity' => 'info',
             ];
         }
 
         if (($outcomes['cpl_usd'] ?? null) !== null && $outcomes['cpl_usd'] > 0) {
             $out[] = [
-                'action'   => 'Review cost per lead ($' . number_format((float) $outcomes['cpl_usd'], 2) . ').',
-                'why'      => 'Compare against the stop conditions in the campaign brief before spending more.',
+                'action' => 'Review cost per lead ($'.number_format((float) $outcomes['cpl_usd'], 2).').',
+                'why' => 'Compare against the stop conditions in the campaign brief before spending more.',
                 'severity' => 'info',
             ];
         }
@@ -330,26 +334,26 @@ class OperatingReviewService
         if (! empty($d['governance']['readiness_blocking'])) {
             $blocking = count($d['governance']['readiness_blocking']);
             // Human label, not the raw enum value — this report goes to clients.
-            $level = \App\Governance\AutonomyLevel::fromNullable($d['governance']['autonomy_effective'])->label();
+            $level = AutonomyLevel::fromNullable($d['governance']['autonomy_effective'])->label();
             $out[] = [
-                'action'   => "Clear {$blocking} readiness check(s) to raise this client's autonomy.",
-                'why'      => "Autonomy is capped at {$level} until they pass, so routine work keeps needing you.",
+                'action' => "Clear {$blocking} readiness check(s) to raise this client's autonomy.",
+                'why' => "Autonomy is capped at {$level} until they pass, so routine work keeps needing you.",
                 'severity' => 'info',
             ];
         }
 
         if ($d['failed']['posts'] > 0 || $d['failed']['workflows'] > 0) {
             $out[] = [
-                'action'   => 'Review this week\'s failures on the Exceptions screen.',
-                'why'      => "{$d['failed']['posts']} post(s) and {$d['failed']['workflows']} workflow(s) failed.",
+                'action' => 'Review this week\'s failures on the Exceptions screen.',
+                'why' => "{$d['failed']['posts']} post(s) and {$d['failed']['workflows']} workflow(s) failed.",
                 'severity' => 'warning',
             ];
         }
 
         if (empty($d['objective']) && empty($d['campaign_objectives'])) {
             $out[] = [
-                'action'   => 'Set this client\'s objectives and KPIs.',
-                'why'      => 'Without a target metric there is no way to say whether this week\'s work helped.',
+                'action' => 'Set this client\'s objectives and KPIs.',
+                'why' => 'Without a target metric there is no way to say whether this week\'s work helped.',
                 'severity' => 'info',
             ];
         }
@@ -359,8 +363,8 @@ class OperatingReviewService
         $untargeted = collect($d['campaign_objectives'] ?? [])->filter(fn ($o) => empty($o['target']))->pluck('campaign')->filter();
         if ($untargeted->isNotEmpty()) {
             $out[] = [
-                'action'   => 'Add a measurable target to: ' . $untargeted->implode(', ') . '.',
-                'why'      => 'These campaigns have an objective but no countable target, so success cannot be judged.',
+                'action' => 'Add a measurable target to: '.$untargeted->implode(', ').'.',
+                'why' => 'These campaigns have an objective but no countable target, so success cannot be judged.',
                 'severity' => 'info',
             ];
         }
@@ -380,17 +384,17 @@ class OperatingReviewService
         $sum = fn (string ...$path) => $reviews->sum(fn (OperatingReview $r) => data_get($r->data, implode('.', $path), 0));
 
         $data = [
-            'clients'   => $reviews->count(),
+            'clients' => $reviews->count(),
             'published' => $sum('shipped', 'published'),
-            'failed'    => [
-                'posts'     => $sum('failed', 'posts'),
+            'failed' => [
+                'posts' => $sum('failed', 'posts'),
                 'workflows' => $sum('failed', 'workflows'),
             ],
-            'ai_spend_usd'      => round((float) $sum('effort', 'ai_spend_usd'), 2),
+            'ai_spend_usd' => round((float) $sum('effort', 'ai_spend_usd'), 2),
             'awaiting_decision' => $sum('awaiting_decision', 'content') + $sum('awaiting_decision', 'campaigns'),
-            'risks'             => [
+            'risks' => [
                 'unverified_publishes' => $sum('risks', 'unverified_publishes'),
-                'unhealthy_accounts'   => $sum('risks', 'unhealthy_accounts'),
+                'unhealthy_accounts' => $sum('risks', 'unhealthy_accounts'),
             ],
             // Clients that shipped nothing — the silent-failure case.
             'quiet_clients' => $reviews
@@ -398,10 +402,10 @@ class OperatingReviewService
                 ->map(fn (OperatingReview $r) => data_get($r->data, 'client.name'))
                 ->values()->all(),
             'per_client' => $reviews->map(fn (OperatingReview $r) => [
-                'name'      => data_get($r->data, 'client.name'),
+                'name' => data_get($r->data, 'client.name'),
                 'published' => data_get($r->data, 'shipped.published', 0),
-                'spend'     => data_get($r->data, 'effort.ai_spend_usd', 0),
-                'awaiting'  => (int) data_get($r->data, 'awaiting_decision.content', 0)
+                'spend' => data_get($r->data, 'effort.ai_spend_usd', 0),
+                'awaiting' => (int) data_get($r->data, 'awaiting_decision.content', 0)
                              + (int) data_get($r->data, 'awaiting_decision.campaigns', 0),
             ])->values()->all(),
         ];
@@ -411,23 +415,23 @@ class OperatingReviewService
             $data['clients'],
             $data['published'],
             number_format((float) $data['ai_spend_usd'], 2),
-            $data['quiet_clients'] ? ' ' . count($data['quiet_clients']) . ' client(s) shipped nothing.' : '',
+            $data['quiet_clients'] ? ' '.count($data['quiet_clients']).' client(s) shipped nothing.' : '',
         );
 
         $recommendations = [];
 
         if ($data['quiet_clients']) {
             $recommendations[] = [
-                'action'   => 'Look into: ' . implode(', ', $data['quiet_clients']) . '.',
-                'why'      => 'These clients published nothing this week — a silent failure that per-metric views miss.',
+                'action' => 'Look into: '.implode(', ', $data['quiet_clients']).'.',
+                'why' => 'These clients published nothing this week — a silent failure that per-metric views miss.',
                 'severity' => 'warning',
             ];
         }
 
         if ($data['awaiting_decision'] > 0) {
             $recommendations[] = [
-                'action'   => "Clear {$data['awaiting_decision']} approval(s) across the portfolio.",
-                'why'      => 'Work cannot ship while it waits on you.',
+                'action' => "Clear {$data['awaiting_decision']} approval(s) across the portfolio.",
+                'why' => 'Work cannot ship while it waits on you.',
                 'severity' => 'info',
             ];
         }
@@ -451,12 +455,12 @@ class OperatingReviewService
         }
 
         $attributes = [
-            'period_end'      => $end->toDateString(),
-            'status'          => OperatingReview::STATUS_DRAFT,
-            'headline'        => $headline,
-            'data'            => $data,
+            'period_end' => $end->toDateString(),
+            'status' => OperatingReview::STATUS_DRAFT,
+            'headline' => $headline,
+            'data' => $data,
             'recommendations' => $recommendations,
-            'generated_at'    => now(),
+            'generated_at' => now(),
         ];
 
         if ($existing) {
@@ -466,7 +470,7 @@ class OperatingReviewService
         }
 
         return OperatingReview::withoutGlobalScope(BusinessScope::class)->create($attributes + [
-            'business_id'  => $businessId,
+            'business_id' => $businessId,
             'period_start' => $start->toDateString(),
         ]);
     }

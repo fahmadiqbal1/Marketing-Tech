@@ -2,19 +2,31 @@
 
 namespace App\Http\Controllers;
 
+use App\Governance\AutonomyLevel;
+use App\Governance\AutonomyPromoter;
+use App\Governance\ClientReadinessService;
+use App\Governance\DecisionJournal;
+use App\Jobs\UnderstandBusinessJob;
+use App\Models\AiRequest;
 use App\Models\Business;
+use App\Models\Campaign;
+use App\Models\DecisionRecord;
 use App\Models\Plan;
+use App\Models\SocialAccount;
 use App\Models\Subscription;
 use App\Models\SystemEvent;
 use App\Models\User;
+use App\Services\ApiCredentialService;
 use App\Services\Billing\PlanGate;
+use App\Services\BusinessProfileService;
+use App\Services\ComplianceFilterService;
 use App\Services\TenantPurgeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class AdminController extends Controller
 {
@@ -28,37 +40,37 @@ class AdminController extends Controller
     {
         $validated = $request->validate([
             'business_name' => 'required|string|max:255',
-            'owner_email'   => 'nullable|email:rfc,strict|unique:users,email',
-            'owner_name'    => 'nullable|string|max:255',
-            'owner_password'=> 'nullable|string|min:8',
-            'plan'          => 'nullable|string|exists:plans,slug',
-            'trial_days'    => 'nullable|integer|min:0|max:365',
+            'owner_email' => 'nullable|email:rfc,strict|unique:users,email',
+            'owner_name' => 'nullable|string|max:255',
+            'owner_password' => 'nullable|string|min:8',
+            'plan' => 'nullable|string|exists:plans,slug',
+            'trial_days' => 'nullable|integer|min:0|max:365',
             // Onboarding interview — everything optional, everything useful.
-            'website_url'   => 'nullable|url|max:255',
-            'linkedin_url'  => 'nullable|url|max:255',
-            'facebook_url'  => 'nullable|url|max:255',
+            'website_url' => 'nullable|url|max:255',
+            'linkedin_url' => 'nullable|url|max:255',
+            'facebook_url' => 'nullable|url|max:255',
             'instagram_url' => 'nullable|url|max:255',
-            'careers_domain'=> 'nullable|string|max:255',
-            'intake_email'  => 'nullable|email:rfc,strict|max:255',
+            'careers_domain' => 'nullable|string|max:255',
+            'intake_email' => 'nullable|email:rfc,strict|max:255',
         ]);
 
         $trialDays = $validated['trial_days'] ?? (int) config('billing.trial_days', 14);
 
         $business = Business::create([
-            'name'          => $validated['business_name'],
-            'slug'          => Str::slug($validated['business_name']) . '-' . Str::upper(Str::random(6)),
-            'is_active'     => true,
+            'name' => $validated['business_name'],
+            'slug' => Str::slug($validated['business_name']).'-'.Str::upper(Str::random(6)),
+            'is_active' => true,
             'trial_ends_at' => $trialDays > 0 ? now()->addDays($trialDays) : null,
         ]);
 
         // Optional owner login so the client can access their own dashboard.
         if (! empty($validated['owner_email'])) {
             User::create([
-                'name'        => $validated['owner_name'] ?: $validated['business_name'] . ' Owner',
-                'email'       => $validated['owner_email'],
-                'password'    => $validated['owner_password'] ?: Str::random(16),
+                'name' => $validated['owner_name'] ?: $validated['business_name'].' Owner',
+                'email' => $validated['owner_email'],
+                'password' => $validated['owner_password'] ?: Str::random(16),
                 'business_id' => $business->id,
-                'role'        => 'admin',
+                'role' => 'admin',
             ]);
         }
 
@@ -82,19 +94,19 @@ class AdminController extends Controller
             }
         }
         $sources = array_filter([
-            'website'      => $validated['website_url'] ?? null,
-            'linkedin'     => $validated['linkedin_url'] ?? null,
-            'facebook'     => $validated['facebook_url'] ?? null,
-            'instagram'    => $validated['instagram_url'] ?? null,
+            'website' => $validated['website_url'] ?? null,
+            'linkedin' => $validated['linkedin_url'] ?? null,
+            'facebook' => $validated['facebook_url'] ?? null,
+            'instagram' => $validated['instagram_url'] ?? null,
             'intake_email' => $validated['intake_email'] ?? null,
         ]);
         if ($sources !== []) {
-            $profile = app(\App\Services\BusinessProfileService::class)->for($business);
+            $profile = app(BusinessProfileService::class)->for($business);
             $profile->assessment_metadata = array_merge((array) $profile->assessment_metadata, ['sources' => $sources]);
             $profile->save();
 
             if (! empty($sources['website'])) {
-                \App\Jobs\UnderstandBusinessJob::dispatch($business->id);
+                UnderstandBusinessJob::dispatch($business->id);
             }
         }
 
@@ -102,7 +114,7 @@ class AdminController extends Controller
 
         return redirect()->route('admin.tenant', $business->id)
             ->with('status', "Client \"{$business->name}\" created. Manage their marketing below."
-                . (! empty($sources['website']) ? ' Reading their website now — profile will fill in automatically.' : ''));
+                .(! empty($sources['website']) ? ' Reading their website now — profile will fill in automatically.' : ''));
     }
 
     /**
@@ -113,18 +125,18 @@ class AdminController extends Controller
     public function addUser(Request $request, Business $business)
     {
         $validated = $request->validate([
-            'name'     => 'required|string|max:255',
-            'email'    => 'required|email:rfc,strict|unique:users,email',
+            'name' => 'required|string|max:255',
+            'email' => 'required|email:rfc,strict|unique:users,email',
             'password' => 'required|string|min:8',
         ]);
 
         $user = User::create([
-            'name'        => $validated['name'],
-            'email'       => $validated['email'],
-            'password'    => $validated['password'],
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'password' => $validated['password'],
             'business_id' => $business->id,
             // users_role_check constraint allows only superadmin|admin|user
-            'role'        => 'user',
+            'role' => 'user',
         ]);
         $user->forceFill(['email_verified_at' => now()])->save();
 
@@ -148,15 +160,15 @@ class AdminController extends Controller
 
         return view('admin.tenants', [
             'businesses' => $businesses,
-            'search'     => $search,
-            'plans'      => Plan::active()->get(),
-            'stats'      => [
-                'total'        => Business::count(),
-                'active'       => Business::where('is_active', true)->count(),
-                'suspended'    => Business::where('is_active', false)->count(),
-                'subscribed'   => Subscription::whereIn('status', ['active', 'trialing'])->distinct('business_id')->count('business_id'),
-                'ai_spend_mtd' => round((float) \Illuminate\Support\Facades\DB::table('ai_usage')
-                    ->where('created_at', '>=', now()->startOfMonth())->sum('cost_usd'), 2),
+            'search' => $search,
+            'plans' => Plan::active()->get(),
+            'stats' => [
+                'total' => Business::count(),
+                'active' => Business::where('is_active', true)->count(),
+                'suspended' => Business::where('is_active', false)->count(),
+                'subscribed' => Subscription::whereIn('status', ['active', 'trialing'])->distinct('business_id')->count('business_id'),
+                'ai_spend_mtd' => round((float) AiRequest::withoutGlobalScopes()
+                    ->where('requested_at', '>=', now()->startOfMonth())->sum('cost_usd'), 2),
             ],
         ]);
     }
@@ -166,36 +178,36 @@ class AdminController extends Controller
     {
         $business->load(['subscription.plan', 'users']);
 
-        $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
+        $profile = app(BusinessProfileService::class)->for($business->id);
         $brandVoice = is_array($profile->brand_voice) ? ($profile->brand_voice['operator_guidance'] ?? '') : '';
 
         // Live onboarding checklist — each item is a real existence check so the
         // operator can see at a glance what still needs setting up for this client.
-        $credentials = app(\App\Services\ApiCredentialService::class);
+        $credentials = app(ApiCredentialService::class);
         $checklist = [
             'Business profile / brand voice set' => $brandVoice !== '' || ! empty($profile->brand_voice),
-            'Social account connected'           => \App\Models\SocialAccount::where('business_id', $business->id)->exists(),
-            'Telegram bot configured'            => $credentials->source('TELEGRAM_BOT_TOKEN', $business->id) === 'business',
-            'Owner/staff login exists'           => \App\Models\User::where('business_id', $business->id)->exists(),
-            'First campaign created'             => \App\Models\Campaign::where('business_id', $business->id)->exists(),
+            'Social account connected' => SocialAccount::where('business_id', $business->id)->exists(),
+            'Telegram bot configured' => $credentials->source('TELEGRAM_BOT_TOKEN', $business->id) === 'business',
+            'Owner/staff login exists' => User::where('business_id', $business->id)->exists(),
+            'First campaign created' => Campaign::where('business_id', $business->id)->exists(),
         ];
 
-        $readiness = app(\App\Governance\ClientReadinessService::class)->assess($business, fresh: true);
-        $promotion = app(\App\Governance\AutonomyPromoter::class)->assess($business);
+        $readiness = app(ClientReadinessService::class)->assess($business, fresh: true);
+        $promotion = app(AutonomyPromoter::class)->assess($business);
 
         return view('admin.tenant', [
-            'promotion'  => $promotion,
-            'business'   => $business,
-            'snapshot'   => $this->gate->snapshot($business),
-            'plans'      => Plan::active()->get(),
+            'promotion' => $promotion,
+            'business' => $business,
+            'snapshot' => $this->gate->snapshot($business),
+            'plans' => Plan::active()->get(),
             'brandVoice' => $brandVoice,
-            'checklist'  => $checklist,
-            'readiness'  => $readiness,
-            'autonomy'   => [
+            'checklist' => $checklist,
+            'readiness' => $readiness,
+            'autonomy' => [
                 'configured' => $business->autonomyLevel(),
-                'effective'  => $business->effectiveAutonomyLevel(),
-                'ceiling'    => \App\Governance\AutonomyLevel::from($readiness['ceiling']),
-                'options'    => \App\Governance\AutonomyLevel::cases(),
+                'effective' => $business->effectiveAutonomyLevel(),
+                'ceiling' => AutonomyLevel::from($readiness['ceiling']),
+                'options' => AutonomyLevel::cases(),
             ],
         ]);
     }
@@ -212,17 +224,17 @@ class AdminController extends Controller
     public function setAutonomy(Request $request, Business $business)
     {
         $validated = $request->validate([
-            'autonomy_level' => ['required', 'string', \Illuminate\Validation\Rule::in(
-                array_column(\App\Governance\AutonomyLevel::cases(), 'value')
+            'autonomy_level' => ['required', 'string', Rule::in(
+                array_column(AutonomyLevel::cases(), 'value')
             )],
         ]);
 
-        $requested = \App\Governance\AutonomyLevel::from($validated['autonomy_level']);
-        $previous  = $business->autonomyLevel();
+        $requested = AutonomyLevel::from($validated['autonomy_level']);
+        $previous = $business->autonomyLevel();
 
         $business->forceFill(['autonomy_level' => $requested->value])->save();
 
-        $readinessService = app(\App\Governance\ClientReadinessService::class);
+        $readinessService = app(ClientReadinessService::class);
         $readinessService->forget($business);
         $ceiling = $readinessService->autonomyCeiling($business->fresh());
 
@@ -233,22 +245,22 @@ class AdminController extends Controller
             ['from' => $previous->value, 'to' => $requested->value, 'ceiling' => $ceiling->value],
         );
 
-        app(\App\Governance\DecisionJournal::class)->recordAutonomyChange(
-            business:     $business,
-            from:         $previous,
-            to:           $requested,
-            decidedBy:    \App\Models\DecisionRecord::BY_OPERATOR,
+        app(DecisionJournal::class)->recordAutonomyChange(
+            business: $business,
+            from: $previous,
+            to: $requested,
+            decidedBy: DecisionRecord::BY_OPERATOR,
             decidedByRef: $request->user()?->email,
-            rationale:    $requested->isAtMost($ceiling)
+            rationale: $requested->isAtMost($ceiling)
                 ? 'Operator decision.'
                 : "Operator decision; policy will cap it at {$ceiling->label()} until readiness allows.",
-            evidence:     ['readiness_ceiling' => $ceiling->value],
+            evidence: ['readiness_ceiling' => $ceiling->value],
         );
 
         if (! $requested->isAtMost($ceiling)) {
             return back()->with('status',
                 "Saved {$requested->label()}, but this client is not ready for it yet — "
-                . "policy will keep it at {$ceiling->label()} until the blocking readiness checks pass."
+                ."policy will keep it at {$ceiling->label()} until the blocking readiness checks pass."
             );
         }
 
@@ -265,11 +277,11 @@ class AdminController extends Controller
      */
     public function promoteAutonomy(Request $request, Business $business)
     {
-        $result = app(\App\Governance\AutonomyPromoter::class)
+        $result = app(AutonomyPromoter::class)
             ->promote($business, $request->user()?->email ?? 'operator');
 
         if (! $result['promoted']) {
-            return back()->with('error', 'Not eligible yet: ' . $result['reason']);
+            return back()->with('error', 'Not eligible yet: '.$result['reason']);
         }
 
         $this->audit(
@@ -282,7 +294,7 @@ class AdminController extends Controller
         return back()->with('status', sprintf(
             '%s promoted to %s on observed reliability.',
             $business->name,
-            \App\Governance\AutonomyLevel::from($result['to'])->label(),
+            AutonomyLevel::from($result['to'])->label(),
         ));
     }
 
@@ -316,18 +328,19 @@ class AdminController extends Controller
         }
 
         $name = $business->name;
-        $id   = $business->id;
+        $id = $business->id;
 
         try {
             $deleted = $purge->purge($business);
         } catch (\Throwable $e) {
             Log::error('Tenant purge failed', ['business' => $id, 'error' => $e->getMessage()]);
+
             return back()->with('error', 'Could not complete the deletion. Please try again or check the logs.');
         }
 
         SystemEvent::emit(
             'admin.tenant.purged',
-            "Purged client {$name} ({$id}) — " . array_sum($deleted) . ' rows deleted',
+            "Purged client {$name} ({$id}) — ".array_sum($deleted).' rows deleted',
             'warning',
             'admin',
             null,
@@ -348,12 +361,12 @@ class AdminController extends Controller
         Subscription::updateOrCreate(
             ['business_id' => $business->id, 'stripe_subscription_id' => null],
             [
-                'plan_id'            => $plan->id,
-                'status'             => 'active',
+                'plan_id' => $plan->id,
+                'status' => 'active',
                 'current_period_end' => now()->addYear(),
                 'cancel_at_period_end' => false,
-                'canceled_at'        => null,
-                'ends_at'            => null,
+                'canceled_at' => null,
+                'ends_at' => null,
             ]
         );
 
@@ -372,7 +385,7 @@ class AdminController extends Controller
     {
         $validated = $request->validate(['brand_voice' => 'nullable|string|max:4000']);
 
-        $profile = app(\App\Services\BusinessProfileService::class)->for($business->id);
+        $profile = app(BusinessProfileService::class)->for($business->id);
         $existing = is_array($profile->brand_voice) ? $profile->brand_voice : [];
         $existing['operator_guidance'] = trim((string) $validated['brand_voice']);
         $profile->forceFill(['brand_voice' => array_filter($existing)])->save();
@@ -394,7 +407,7 @@ class AdminController extends Controller
     public function setComplianceDomain(Request $request, Business $business)
     {
         $validated = $request->validate([
-            'compliance_domain' => 'required|string|in:' . implode(',', array_keys(\App\Services\ComplianceFilterService::availableDomains())),
+            'compliance_domain' => 'required|string|in:'.implode(',', array_keys(ComplianceFilterService::availableDomains())),
         ]);
 
         $settings = $business->settings ?? [];
@@ -435,10 +448,10 @@ class AdminController extends Controller
 
         // Bust the routing cache for both the old and new host so the change is live.
         foreach (array_filter([$old, $domain]) as $h) {
-            Cache::forget('careers-domain:' . $h);
+            Cache::forget('careers-domain:'.$h);
         }
 
-        $this->audit('admin.tenant.careers_domain', "Set careers domain for {$business->name} to " . ($domain ?: 'none'), $business, ['domain' => $domain]);
+        $this->audit('admin.tenant.careers_domain', "Set careers domain for {$business->name} to ".($domain ?: 'none'), $business, ['domain' => $domain]);
 
         return back()->with('status', $domain ? "Careers domain set to {$domain}." : 'Careers domain cleared.');
     }
@@ -459,13 +472,13 @@ class AdminController extends Controller
     /** Re-run automated website understanding for this client. */
     public function rescanWebsite(Request $request, Business $business)
     {
-        $profile = app(\App\Services\BusinessProfileService::class)->for($business);
+        $profile = app(BusinessProfileService::class)->for($business);
         $website = (string) data_get($profile->assessment_metadata, 'sources.website', '');
         if ($website === '') {
             return back()->with('error', 'No website URL stored for this client — add one when creating the client or via the interview.');
         }
 
-        \App\Jobs\UnderstandBusinessJob::dispatch($business->id);
+        UnderstandBusinessJob::dispatch($business->id);
         $this->audit('admin.tenant.rescan', "Re-scanning website for {$business->name}", $business, ['website' => $website]);
 
         return back()->with('status', "Re-reading {$website} — profile and knowledge will refresh shortly.");
@@ -499,7 +512,7 @@ class AdminController extends Controller
     public function stopImpersonate(Request $request)
     {
         $originalId = $request->session()->pull('impersonator_id');
-        if ($originalId && ($admin = \App\Models\User::find($originalId))) {
+        if ($originalId && ($admin = User::find($originalId))) {
             Auth::login($admin);
             $this->audit('admin.impersonate.stop', 'Stopped impersonating', null);
 

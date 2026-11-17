@@ -4,41 +4,64 @@ namespace App\Services\Telegram;
 
 use App\Agents\AgentOrchestrator;
 use App\Agents\StrategicAgent;
+use App\Jobs\AskNextBusinessQuestionJob;
+use App\Jobs\AssessBusinessProfileJob;
+use App\Jobs\IngestUrlJob;
 use App\Jobs\ProcessCampaignRequest;
 use App\Jobs\ProcessHiringRequest;
+use App\Models\AgentJob;
+use App\Models\Business;
+use App\Models\BusinessQuestion;
+use App\Models\ContentCalendar;
+use App\Models\PatientEnquiry;
+use App\Models\SystemEvent;
+use App\Services\AI\AiTierService;
 use App\Services\AI\OpenAIService;
+use App\Services\ApiCredentialService;
+use App\Services\BusinessProfileService;
 use App\Services\Campaign\CampaignApprovalService;
+use App\Services\Content\CalendarApprovalService;
+use App\Services\ConversationMemory;
+use App\Services\Geo\GeocodingService;
 use App\Services\Hiring\HiringApprovalService;
-use App\Services\Telegram\ConversationalRouter;
-use Illuminate\Support\Facades\Log;
+use App\Services\LessonService;
+use Carbon\Carbon;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class TelegramBotService
 {
     private string $token;
+
     private string $apiBase;
-    private array  $allowedUsers;
+
+    private array $allowedUsers;
+
+    private array $allowedGroupUsers;
+
     private ?string $businessId = null;
 
     /** Working media disk, resolved once (MinIO → default). Avoids throwing on every upload. */
-    private ?\Illuminate\Contracts\Filesystem\Filesystem $mediaDiskCache = null;
+    private ?Filesystem $mediaDiskCache = null;
 
     public function __construct(
-        private readonly AgentOrchestrator       $orchestrator,
-        private readonly CommandHandler          $commandHandler,
-        private readonly OpenAIService           $openai,
+        private readonly AgentOrchestrator $orchestrator,
+        private readonly CommandHandler $commandHandler,
+        private readonly OpenAIService $openai,
         private readonly CampaignApprovalService $approvalService,
-        private readonly HiringApprovalService   $hiringApproval,
-        private readonly ConversationalRouter    $router,
+        private readonly HiringApprovalService $hiringApproval,
+        private readonly ConversationalRouter $router,
     ) {
         // Defaults from global config — used when no business context is provided.
         // Tenant-aware callers should use withBot() / forBusiness() to bind a tenant.
-        $this->token        = config('agents.telegram.token') ?? '';
-        $this->apiBase      = "https://api.telegram.org/bot{$this->token}";
+        $this->token = config('agents.telegram.token') ?? '';
+        $this->apiBase = "https://api.telegram.org/bot{$this->token}";
         $this->allowedUsers = config('agents.telegram.allowed_users', []);
+        $this->allowedGroupUsers = config('agents.telegram.allowed_group_users', []);
     }
 
     /**
@@ -46,13 +69,19 @@ class TelegramBotService
      * Use when handling a webhook for a specific business, or when sending from
      * a queue job that has a business context.
      */
-    public function withBot(string $token, array $allowedUsers = [], ?string $businessId = null): self
-    {
+    public function withBot(
+        string $token,
+        array $allowedUsers = [],
+        ?string $businessId = null,
+        array $allowedGroupUsers = [],
+    ): self {
         $clone = clone $this;
-        $clone->token        = $token;
-        $clone->apiBase      = "https://api.telegram.org/bot{$token}";
+        $clone->token = $token;
+        $clone->apiBase = "https://api.telegram.org/bot{$token}";
         $clone->allowedUsers = $allowedUsers;
-        $clone->businessId   = $businessId;
+        $clone->allowedGroupUsers = $allowedGroupUsers;
+        $clone->businessId = $businessId;
+
         return $clone;
     }
 
@@ -60,14 +89,16 @@ class TelegramBotService
      * Convenience: build a tenant-bound instance from a Business model.
      * Looks up the bot token + allowed chat ids stored in the business settings + api_credentials.
      */
-    public function forBusiness(\App\Models\Business $business, \App\Services\ApiCredentialService $credentials): self
+    public function forBusiness(Business $business, ApiCredentialService $credentials): self
     {
         $token = $credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id);
         if (empty($token)) {
             throw new \RuntimeException("Business {$business->slug} has no Telegram bot token configured.");
         }
         $allowed = (array) ($business->settings['telegram_allowed_chat_ids'] ?? []);
-        return $this->withBot($token, $allowed, $business->id);
+        $allowedGroupUsers = (array) ($business->settings['telegram_allowed_user_ids'] ?? []);
+
+        return $this->withBot($token, $allowed, $business->id, $allowedGroupUsers);
     }
 
     /**
@@ -89,9 +120,10 @@ class TelegramBotService
         if ($this->businessId === null) {
             throw new \DomainException(
                 'TelegramBotService is not bound to a business — call forBusiness()/withBot() before '
-                . 'dispatching any client-visible work. The global-default instance has no tenant to carry.'
+                .'dispatching any client-visible work. The global-default instance has no tenant to carry.'
             );
         }
+
         return $this->businessId;
     }
 
@@ -104,9 +136,9 @@ class TelegramBotService
      * ADR-0001 (tenant execution envelope) calls out — carry identity, don't
      * re-resolve it.
      */
-    public function getBusiness(): ?\App\Models\Business
+    public function getBusiness(): ?Business
     {
-        return $this->businessId ? \App\Models\Business::find($this->businessId) : null;
+        return $this->businessId ? Business::find($this->businessId) : null;
     }
 
     /**
@@ -122,11 +154,12 @@ class TelegramBotService
      */
     public function handleUpdate(array $update): void
     {
-        $message  = $update['message'] ?? $update['edited_message'] ?? null;
+        $message = $update['message'] ?? $update['edited_message'] ?? null;
         $callback = $update['callback_query'] ?? null;
 
         if ($callback) {
             $this->handleCallbackQuery($callback);
+
             return;
         }
 
@@ -136,21 +169,23 @@ class TelegramBotService
 
         $chatId = $message['chat']['id'];
         $userId = $message['from']['id'];
-        $text   = $message['text'] ?? '';
+        $text = $message['text'] ?? '';
 
         // /pair is the ONLY message an unauthorised chat may ever send — it's
         // how a chat becomes authorised in the first place (see
         // handlePairingAttempt()). Every other message from an unauthorised
         // chat still hits the allowlist gate below exactly as before.
         if (preg_match('/^\/pair(?:@\w+)?\b/i', trim($text))) {
-            $this->handlePairingAttempt($chatId, trim($text));
+            $this->handlePairingAttempt($chatId, $userId, trim($text));
+
             return;
         }
 
         // Enforce allowlist
-        if (! $this->isAuthorised($chatId)) {
+        if (! $this->isAuthorised($chatId, $userId)) {
             $this->sendMessage($chatId, '⛔ Access denied. This chat is not authorised. If you\'re the owner, generate a pairing code from your dashboard (Settings → Telegram Bot) and send: /pair YOUR-CODE');
             Log::warning('Unauthorised Telegram access attempt', ['chat_id' => $chatId, 'user_id' => $userId]);
+
             return;
         }
 
@@ -158,7 +193,7 @@ class TelegramBotService
         // the bot remembers context across messages.
         $inbound = trim((string) ($message['text'] ?? $message['caption'] ?? ''));
         if ($inbound !== '') {
-            app(\App\Services\ConversationMemory::class)
+            app(ConversationMemory::class)
                 ->remember($this->businessId, $chatId, 'user', $inbound);
         }
 
@@ -172,6 +207,7 @@ class TelegramBotService
                     $this->dispatchCampaignRequest($chatId, $transcript, null, 'none');
                 }
             }
+
             return;
         }
 
@@ -185,6 +221,7 @@ class TelegramBotService
                     $this->dispatchCampaignRequest($chatId, $transcript, null, 'none');
                 }
             }
+
             return;
         }
 
@@ -199,24 +236,27 @@ class TelegramBotService
 
         // Photo with caption → campaign pipeline
         if (! empty($message['photo'])) {
-            $caption  = $message['caption'] ?? 'Create a campaign from this image';
-            $fileId   = end($message['photo'])['file_id'];
+            $caption = $message['caption'] ?? 'Create a campaign from this image';
+            $fileId = end($message['photo'])['file_id'];
             $mediaKey = $this->downloadTelegramMedia($fileId, 'jpg');
             $this->dispatchCampaignRequest($chatId, $caption, $mediaKey, 'image');
+
             return;
         }
 
         // Video with caption → campaign pipeline
         if (! empty($message['video'])) {
-            $caption  = $message['caption'] ?? 'Create a campaign from this video';
+            $caption = $message['caption'] ?? 'Create a campaign from this video';
             $mediaKey = $this->downloadTelegramMedia($message['video']['file_id'], 'mp4');
             $this->dispatchCampaignRequest($chatId, $caption, $mediaKey, 'video');
+
             return;
         }
 
         // Document / photo upload (legacy non-campaign handler)
         if (! empty($message['document'])) {
             $this->handleFileUpload($message, $chatId, $userId);
+
             return;
         }
 
@@ -248,7 +288,7 @@ class TelegramBotService
     private function routeSharedUrls(string $text, int $chatId): bool
     {
         $isLearnCmd = (bool) preg_match('#^/learn\b#i', $text);
-        $body       = $isLearnCmd ? trim(preg_replace('#^/learn\b#i', '', $text)) : $text;
+        $body = $isLearnCmd ? trim(preg_replace('#^/learn\b#i', '', $text)) : $text;
 
         preg_match_all('#https?://[^\s]+#i', $body, $m);
         $urls = $m[0] ?? [];
@@ -270,10 +310,11 @@ class TelegramBotService
 
         $purpose = $isLearnCmd && $nonUrl !== '' ? $nonUrl : null;
         foreach (array_slice($urls, 0, 5) as $url) {
-            \App\Jobs\IngestUrlJob::dispatch($business->id, rtrim($url, '.,);'), $chatId, $purpose);
+            IngestUrlJob::dispatch($business->id, rtrim($url, '.,);'), $chatId, $purpose);
         }
         $n = min(count($urls), 5);
         $this->sendMessage($chatId, "🔎 Got {$n} link(s) — reading and learning from them now. I'll report what I find shortly.");
+
         return true;
     }
 
@@ -282,9 +323,9 @@ class TelegramBotService
      */
     private function handleCallbackQuery(array $callback): void
     {
-        $chatId    = $callback['message']['chat']['id'];
-        $userId    = $callback['from']['id'];
-        $data      = $callback['data'] ?? '';
+        $chatId = $callback['message']['chat']['id'];
+        $userId = $callback['from']['id'];
+        $data = $callback['data'] ?? '';
         $messageId = $callback['message']['message_id'];
 
         // Answer the callback IMMEDIATELY so the Telegram client stops spinning
@@ -294,12 +335,13 @@ class TelegramBotService
 
         Log::info('[TelegramBot] callback_query received', [
             'business_id' => $this->businessId,
-            'user_id'     => $userId,
-            'data'        => $data,
+            'user_id' => $userId,
+            'data' => $data,
         ]);
 
-        if (! $this->isAuthorised($chatId)) {
+        if (! $this->isAuthorised($chatId, $userId)) {
             $this->sendMessage($chatId, "⛔ This chat is not in this business's allowed list.");
+
             return;
         }
 
@@ -307,6 +349,7 @@ class TelegramBotService
         if (str_starts_with($data, 'cal:')) {
             [, $action, $entryId] = array_pad(explode(':', $data, 3), 3, '');
             $this->handleCalendarCallback($action, $entryId, $chatId, $messageId);
+
             return;
         }
 
@@ -315,27 +358,29 @@ class TelegramBotService
             [$_p, $action, $jobPostId] = array_pad(explode(':', $data, 3), 3, '');
             match ($action) {
                 'approve' => $this->hiringApproval->approve($jobPostId, $chatId, $messageId),
-                'regen'   => $this->hiringApproval->regenerate($jobPostId, $chatId, $messageId),
-                'edit'    => $this->hiringApproval->requestEdit($jobPostId, $chatId, $messageId),
-                'cancel'  => $this->editMessage($chatId, $messageId, '❌ Job post cancelled.'),
-                default   => $this->sendMessage($chatId, 'Unknown hiring action.'),
+                'regen' => $this->hiringApproval->regenerate($jobPostId, $chatId, $messageId),
+                'edit' => $this->hiringApproval->requestEdit($jobPostId, $chatId, $messageId),
+                'cancel' => $this->editMessage($chatId, $messageId, '❌ Job post cancelled.'),
+                default => $this->sendMessage($chatId, 'Unknown hiring action.'),
             };
+
             return;
         }
 
         // Campaign approval callbacks use campaign:action:uuid format
         if (str_starts_with($data, 'campaign:')) {
-            $parts      = explode(':', $data, 3);
-            $action     = $parts[1] ?? '';
+            $parts = explode(':', $data, 3);
+            $action = $parts[1] ?? '';
             $campaignId = $parts[2] ?? '';
 
             match ($action) {
-                'approve' => $this->approvalService->approve($campaignId, $chatId, $messageId),
-                'regen'   => $this->approvalService->regenerate($campaignId, $chatId, $messageId),
-                'edit'    => $this->approvalService->requestEdit($campaignId, $chatId, $messageId),
-                'cancel'  => $this->editMessage($chatId, $messageId, '❌ Campaign cancelled.'),
-                default   => $this->sendMessage($chatId, 'Unknown campaign action.'),
+                'approve' => $this->approvalService->approve($campaignId, $chatId, $messageId, $this->requireBusinessId()),
+                'regen' => $this->approvalService->regenerate($campaignId, $chatId, $messageId, $this->requireBusinessId()),
+                'edit' => $this->approvalService->requestEdit($campaignId, $chatId, $messageId, $this->requireBusinessId()),
+                'cancel' => $this->editMessage($chatId, $messageId, '❌ Campaign cancelled.'),
+                default => $this->sendMessage($chatId, 'Unknown campaign action.'),
             };
+
             return;
         }
 
@@ -343,10 +388,10 @@ class TelegramBotService
         [$action, $payload] = array_pad(explode(':', $data, 2), 2, '');
 
         match ($action) {
-            'cancel_job'    => $this->commandHandler->cancelJob($payload, $chatId),
-            'confirm_run'   => $this->commandHandler->confirmAndRun($payload, $chatId, $userId),
-            'view_result'   => $this->commandHandler->viewResult($payload, $chatId),
-            default         => $this->sendMessage($chatId, 'Unknown action.'),
+            'cancel_job' => $this->commandHandler->cancelJob($payload, $chatId),
+            'confirm_run' => $this->commandHandler->confirmAndRun($payload, $chatId, $userId),
+            'view_result' => $this->commandHandler->viewResult($payload, $chatId),
+            default => $this->sendMessage($chatId, 'Unknown action.'),
         };
     }
 
@@ -357,6 +402,7 @@ class TelegramBotService
     {
         if (! $this->businessId) {
             $this->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+
             return;
         }
 
@@ -377,32 +423,32 @@ class TelegramBotService
             return;
         }
 
-        $fileId   = $file['file_id'];
-        $fileName = $file['file_name'] ?? "telegram_{$kind}_" . substr($fileId, -10);
+        $fileId = $file['file_id'];
+        $fileName = $file['file_name'] ?? "telegram_{$kind}_".substr($fileId, -10);
         $mimeType = $file['mime_type'] ?? ($kind === 'photo' ? 'image/jpeg' : ($kind === 'video' ? 'video/mp4' : 'application/octet-stream'));
-        $caption  = $message['caption'] ?? null;
-        $sizeKb   = isset($file['file_size']) ? round($file['file_size'] / 1024, 1) : null;
+        $caption = $message['caption'] ?? null;
+        $sizeKb = isset($file['file_size']) ? round($file['file_size'] / 1024, 1) : null;
 
         // Download from Telegram and hand to the media pipeline (creates a MediaAsset
         // row under the current business, runs ClamAV + thumbnailing + OCR as configured).
         $job = $this->orchestrator->handleFileUpload(
-            chatId:   $chatId,
-            userId:   $userId,
-            fileId:   $fileId,
+            chatId: $chatId,
+            userId: $userId,
+            fileId: $fileId,
             fileName: $fileName,
             mimeType: $mimeType,
-            caption:  $caption,
+            caption: $caption,
             businessId: $this->businessId,
         );
 
         $sizeNote = $sizeKb !== null ? " ({$sizeKb} KB)" : '';
-        $captionNote = $caption ? "\n_Caption:_ " . \Illuminate\Support\Str::limit($caption, 200) : '';
+        $captionNote = $caption ? "\n_Caption:_ ".Str::limit($caption, 200) : '';
 
         $this->sendMessage(
             $chatId,
             "📥 *Got your {$kind}*{$sizeNote}.\n"
-            . "Processing now (virus scan + thumbnail + storage). Job #{$job->id}.{$captionNote}\n\n"
-            . "_To attach this to a draft, just send me the post idea — I'll use the latest media you've uploaded._",
+            ."Processing now (virus scan + thumbnail + storage). Job #{$job->id}.{$captionNote}\n\n"
+            ."_To attach this to a draft, just send me the post idea — I'll use the latest media you've uploaded._",
             parseMode: 'Markdown',
         );
     }
@@ -424,19 +470,19 @@ class TelegramBotService
         // Pass recent conversation so the router can resolve follow-ups like "yes,
         // do it" / "the second one" against what was just discussed.
         $context = [
-            'business_id'   => $this->businessId,
+            'business_id' => $this->businessId,
             'business_name' => $this->businessId
-                ? optional(\App\Models\Business::find($this->businessId))->name
+                ? optional(Business::find($this->businessId))->name
                 : null,
-            'recent'        => app(\App\Services\ConversationMemory::class)->recentTranscript($chatId, 6),
+            'recent' => app(ConversationMemory::class)->recentTranscript($chatId, 6),
         ];
         $intent = $this->router->classify($text, $context);
 
         Log::info('[TelegramBot] intent classified', [
             'business_id' => $this->businessId,
-            'intent'      => $intent['intent'],
-            'confidence'  => $intent['confidence'],
-            'source'      => $intent['source'],
+            'intent' => $intent['intent'],
+            'confidence' => $intent['confidence'],
+            'source' => $intent['source'],
         ]);
 
         // Low-confidence guard: never fire a concrete ACTION on a shaky read — a
@@ -446,35 +492,41 @@ class TelegramBotService
         $actionIntents = ['approve', 'reject', 'cancel_job', 'schedule_post', 'create_content'];
         if (in_array($intent['intent'], $actionIntents, true) && (float) $intent['confidence'] < 0.55) {
             Log::info('[TelegramBot] low-confidence action — routing to conversational clarify', [
-                'intent'     => $intent['intent'],
+                'intent' => $intent['intent'],
                 'confidence' => $intent['confidence'],
             ]);
             $this->handleConversational($text, $chatId);
+
             return;
         }
 
         switch ($intent['intent']) {
             case 'help':
                 $this->sendHelpMessage($chatId);
+
                 return;
 
             case 'status':
                 $this->sendStatusReport($chatId);
+
                 return;
 
             case 'list_pending':
                 $this->sendPendingApprovals($chatId);
+
                 return;
 
             case 'approve':
             case 'reject':
                 $ref = $intent['args']['reference'] ?? $intent['args']['calendar_id'] ?? null;
                 $this->handleApproveRejectByReference($intent['intent'], $ref, $chatId);
+
                 return;
 
             case 'cancel_job':
                 $ref = $intent['args']['reference'] ?? $intent['args']['job_id'] ?? null;
                 $this->handleCancelByReference($ref, $chatId);
+
                 return;
 
             case 'schedule_post':
@@ -484,23 +536,27 @@ class TelegramBotService
 
                 if ($this->isHiringIntent($instruction)) {
                     $this->dispatchHiringRequest($chatId, $instruction);
+
                     return;
                 }
                 if (! $this->businessId) {
                     $this->sendMessage($chatId, "⚠️ This chat isn't linked to a business yet — an operator needs to connect it first.");
+
                     return;
                 }
                 $this->orchestrator->dispatchFromTelegram(
                     instruction: $instruction,
-                    chatId:      $chatId,
-                    userId:      $userId,
-                    messageId:   $message['message_id'],
-                    businessId:  $this->businessId,
+                    chatId: $chatId,
+                    userId: $userId,
+                    messageId: $message['message_id'],
+                    businessId: $this->businessId,
                 );
+
                 return;
 
             case 'onboarding':
                 $this->handleOnboardingRequest($chatId);
+
                 return;
 
             case 'chat':
@@ -509,6 +565,7 @@ class TelegramBotService
                 // Intelligent conversational reply — full context, real answer.
                 // No more canned "I didn't catch that" menu.
                 $this->handleConversational($text, $chatId);
+
                 return;
         }
     }
@@ -521,25 +578,27 @@ class TelegramBotService
     {
         if (! $this->businessId) {
             $this->handleConversational('help me get started', $chatId);
+
             return;
         }
-        $profileSvc = app(\App\Services\BusinessProfileService::class);
-        $profile    = $profileSvc->for($this->businessId);
-        $open       = \App\Models\BusinessQuestion::withoutGlobalScopes()
+        $profileSvc = app(BusinessProfileService::class);
+        $profile = $profileSvc->for($this->businessId);
+        $open = BusinessQuestion::withoutGlobalScopes()
             ->where('business_id', $this->businessId)
             ->whereNull('answered_at')->count();
 
         // Keep scoring + the question queue fresh in the background.
-        \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
+        AssessBusinessProfileJob::dispatch($this->businessId);
 
         // Already done — nothing to ask.
         if (($profile->overall_confidence ?? 0) >= 90) {
             $this->sendMessage(
                 $chatId,
                 "You're already at *{$profile->overall_confidence}%* — your profile is in great shape. "
-                . "Just tell me anything you'd like to refine (services, hours, tone) and I'll update it.",
+                ."Just tell me anything you'd like to refine (services, hours, tone) and I'll update it.",
                 parseMode: 'Markdown',
             );
+
             return;
         }
 
@@ -549,15 +608,16 @@ class TelegramBotService
             $this->sendMessage(
                 $chatId,
                 "We're at *{$profile->overall_confidence}%* — here's the next question 👇\n"
-                . "_Reply with text, a photo, or a voice note — whatever's easiest._",
+                ."_Reply with text, a photo, or a voice note — whatever's easiest._",
                 parseMode: 'Markdown',
             );
             try {
-                \App\Jobs\AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
+                AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
             } catch (\Throwable $e) {
-                Log::warning('[Onboarding] sync ask failed: ' . $e->getMessage());
+                Log::warning('[Onboarding] sync ask failed: '.$e->getMessage());
                 $this->sendMessage($chatId, "Give me a moment — I'll send the next question shortly.");
             }
+
             return;
         }
 
@@ -565,10 +625,10 @@ class TelegramBotService
         $this->sendMessage(
             $chatId,
             "We're at *{$profile->overall_confidence}%* — let me work out what's still missing. "
-            . "The next question will arrive in a few seconds.",
+            .'The next question will arrive in a few seconds.',
             parseMode: 'Markdown',
         );
-        \App\Jobs\AskNextBusinessQuestionJob::dispatch($this->businessId, true)->delay(now()->addSeconds(8));
+        AskNextBusinessQuestionJob::dispatch($this->businessId, true)->delay(now()->addSeconds(8));
     }
 
     /**
@@ -580,19 +640,19 @@ class TelegramBotService
     {
         try {
             $businessName = $this->businessId
-                ? (optional(\App\Models\Business::find($this->businessId))->name ?? 'your business')
+                ? (optional(Business::find($this->businessId))->name ?? 'your business')
                 : 'your business';
 
             $stateBlock = '';
             $lessonsBlock = '';
             if ($this->businessId) {
-                $profile = app(\App\Services\BusinessProfileService::class)->for($this->businessId);
-                $open    = \App\Models\BusinessQuestion::withoutGlobalScopes()
+                $profile = app(BusinessProfileService::class)->for($this->businessId);
+                $open = BusinessQuestion::withoutGlobalScopes()
                     ->where('business_id', $this->businessId)->whereNull('answered_at')
                     ->orderByDesc('priority')->limit(3)->pluck('question')->all();
                 $stateBlock = "Profile confidence: {$profile->overall_confidence}%."
-                    . (empty($open) ? '' : " Open onboarding questions: " . implode(' | ', $open));
-                $lessonsBlock = app(\App\Services\LessonService::class)
+                    .(empty($open) ? '' : ' Open onboarding questions: '.implode(' | ', $open));
+                $lessonsBlock = app(LessonService::class)
                     ->recallBlock($this->businessId, $text, 4);
             }
 
@@ -632,27 +692,27 @@ SYS;
             // Prepend recent conversation so the bot remembers what was said. The
             // current message is already recorded, so it's the last 'user' turn.
             // Normalise so Anthropic never sees two same-role turns in a row.
-            $history  = app(\App\Services\ConversationMemory::class)->recentMessages($chatId);
+            $history = app(ConversationMemory::class)->recentMessages($chatId);
             $messages = $this->normalizeTurns(! empty($history) ? $history : [['role' => 'user', 'content' => $text]]);
 
-            $ai        = app(\App\Services\AI\AiTierService::class)->forBusiness($this->businessId);
-            $tools     = $this->conversationTools();
+            $ai = app(AiTierService::class)->forBusiness($this->businessId);
+            $tools = $this->conversationTools();
             $finalText = '';
 
             // Bounded tool loop: let the model call an action, see the result, then
             // produce a natural confirmation. Capped at 3 iterations.
             for ($i = 0; $i < 3; $i++) {
-                $reply       = $ai->chat(
-                    tier:         'standard',
-                    messages:     $messages,
+                $reply = $ai->chat(
+                    tier: 'standard',
+                    messages: $messages,
                     systemPrompt: $system,
-                    maxTokens:    700,
-                    temperature:  null,
-                    tools:        $tools,
+                    maxTokens: 700,
+                    temperature: null,
+                    tools: $tools,
                 );
                 $isAnthropic = isset($reply['content']) && is_array($reply['content']);
-                $toolCalls   = $this->extractToolCallsFromReply($reply);
-                $textPart    = $this->extractTextFromReply($reply);
+                $toolCalls = $this->extractToolCallsFromReply($reply);
+                $textPart = $this->extractTextFromReply($reply);
 
                 if (empty($toolCalls) || ! $isAnthropic) {
                     $finalText = $textPart;
@@ -660,18 +720,18 @@ SYS;
                 }
 
                 // Echo the assistant's tool_use turn, then feed back tool results.
-                $messages[]   = ['role' => 'assistant', 'content' => $reply['content']];
+                $messages[] = ['role' => 'assistant', 'content' => $reply['content']];
                 $resultBlocks = [];
                 foreach ($toolCalls as $tc) {
                     $status = $this->runConversationTool($tc['name'], $tc['arguments'], $chatId);
                     $resultBlocks[] = [
-                        'type'        => 'tool_result',
+                        'type' => 'tool_result',
                         'tool_use_id' => $tc['id'],
-                        'content'     => $status,
+                        'content' => $status,
                     ];
                 }
                 $messages[] = ['role' => 'user', 'content' => $resultBlocks];
-                $finalText  = $textPart; // fallback if the loop ends without more text
+                $finalText = $textPart; // fallback if the loop ends without more text
             }
 
             $msg = trim($finalText);
@@ -679,11 +739,11 @@ SYS;
                 $msg = "Done. Anything else you'd like me to take care of?";
             }
             $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
-            app(\App\Services\ConversationMemory::class)
+            app(ConversationMemory::class)
                 ->remember($this->businessId, $chatId, 'assistant', $msg);
         } catch (\Throwable $e) {
             $err = $e->getMessage();
-            Log::warning('[TelegramBot] conversational reply failed: ' . $err);
+            Log::warning('[TelegramBot] conversational reply failed: '.$err);
 
             // Surface real causes rather than a generic fallback — the owner
             // can't fix what they can't see.
@@ -696,7 +756,7 @@ SYS;
             $msg = match (true) {
                 $isAuthIssue => "⚠️ My AI key for this business isn't valid. Please open the dashboard → Settings → API Credentials and add a working Anthropic key. (Or OpenAI if that's the tier you've chosen.)",
                 $isRateLimit => "⚠️ The AI service is rate-limited right now. Give it a moment and try again — your message wasn't lost.",
-                default      => "⚠️ I hit a snag answering that. The team's been notified — please try again in a moment, or rephrase your request.",
+                default => "⚠️ I hit a snag answering that. The team's been notified — please try again in a moment, or rephrase your request.",
             };
             $this->sendMessage($chatId, $msg, parseMode: 'Markdown');
         }
@@ -709,14 +769,14 @@ SYS;
     private function conversationTools(): array
     {
         $fn = fn (string $name, string $desc, array $props = [], array $required = []) => [
-            'type'     => 'function',
+            'type' => 'function',
             'function' => [
-                'name'        => $name,
+                'name' => $name,
                 'description' => $desc,
-                'parameters'  => [
-                    'type'       => 'object',
+                'parameters' => [
+                    'type' => 'object',
                     'properties' => (object) $props,
-                    'required'   => $required,
+                    'required' => $required,
                 ],
             ],
         ];
@@ -725,7 +785,7 @@ SYS;
             $fn('continue_onboarding', 'Resume the business-profile onboarding questions when the owner wants to set up or finish their profile, or asks what information you still need from them.'),
             $fn('draft_post', 'Start drafting a social post/campaign for the owner to approve. Use when they ask you to create, write, draft, make, or schedule a post.', [
                 'platform' => ['type' => 'string', 'enum' => ['linkedin', 'facebook', 'instagram', 'twitter', 'tiktok', 'youtube', 'all'], 'description' => 'Target platform, or "all" for multi-platform.'],
-                'topic'    => ['type' => 'string', 'description' => 'What the post should be about.'],
+                'topic' => ['type' => 'string', 'description' => 'What the post should be about.'],
             ], ['platform', 'topic']),
             $fn('approve_draft', 'Approve a specific pending draft the owner refers to by number.', [
                 'reference' => ['type' => 'string', 'description' => 'The draft number / ID, e.g. "42".'],
@@ -733,11 +793,11 @@ SYS;
             $fn('show_pending', 'List the drafts currently awaiting the owner\'s approval.'),
             $fn('show_status', 'Show the agent jobs currently running for this business.'),
             $fn('log_enquiry', 'Log a patient enquiry into the Catchment table (used when an enquiry comes through the chat). Provide whatever the owner told you; missing fields are fine.', [
-                'location'  => ['type' => 'string', 'description' => 'Where they are (e.g. "Madina Town", "Susan Road").'],
-                'interest'  => ['type' => 'string', 'description' => 'Which service they asked about (dental, lab, ultrasound, hydrafacial, gp, etc.).'],
-                'name'      => ['type' => 'string', 'description' => 'Optional name.'],
-                'phone'     => ['type' => 'string', 'description' => 'Optional phone.'],
-                'notes'     => ['type' => 'string', 'description' => 'Optional short notes.'],
+                'location' => ['type' => 'string', 'description' => 'Where they are (e.g. "Madina Town", "Susan Road").'],
+                'interest' => ['type' => 'string', 'description' => 'Which service they asked about (dental, lab, ultrasound, hydrafacial, gp, etc.).'],
+                'name' => ['type' => 'string', 'description' => 'Optional name.'],
+                'phone' => ['type' => 'string', 'description' => 'Optional phone.'],
+                'notes' => ['type' => 'string', 'description' => 'Optional short notes.'],
             ], ['location']),
         ];
     }
@@ -750,19 +810,21 @@ SYS;
             foreach ($reply['content'] as $block) {
                 if (($block['type'] ?? '') === 'tool_use') {
                     $calls[] = [
-                        'id'        => $block['id']    ?? (string) Str::uuid(),
-                        'name'      => $block['name']  ?? '',
+                        'id' => $block['id'] ?? (string) Str::uuid(),
+                        'name' => $block['name'] ?? '',
                         'arguments' => $block['input'] ?? [],
                     ];
                 }
             }
+
             return $calls;
         }
 
         $tcs = $reply['choices'][0]['message']['tool_calls'] ?? [];
+
         return array_map(fn ($tc) => [
-            'id'        => $tc['id'] ?? (string) Str::uuid(),
-            'name'      => $tc['function']['name'] ?? '',
+            'id' => $tc['id'] ?? (string) Str::uuid(),
+            'name' => $tc['function']['name'] ?? '',
             'arguments' => json_decode($tc['function']['arguments'] ?? '[]', true) ?: [],
         ], $tcs);
     }
@@ -777,8 +839,10 @@ SYS;
                     $t .= $block['text'] ?? '';
                 }
             }
+
             return trim($t);
         }
+
         return trim((string) ($reply['choices'][0]['message']['content'] ?? ''));
     }
 
@@ -790,7 +854,7 @@ SYS;
     {
         $out = [];
         foreach ($messages as $m) {
-            $role    = ($m['role'] ?? 'user') === 'assistant' ? 'assistant' : 'user';
+            $role = ($m['role'] ?? 'user') === 'assistant' ? 'assistant' : 'user';
             $content = $m['content'] ?? '';
             if (empty($out) && $role === 'assistant') {
                 continue; // must start with user
@@ -798,7 +862,8 @@ SYS;
             $lastIdx = count($out) - 1;
             if ($lastIdx >= 0 && $out[$lastIdx]['role'] === $role
                 && is_string($content) && is_string($out[$lastIdx]['content'])) {
-                $out[$lastIdx]['content'] .= "\n" . $content;
+                $out[$lastIdx]['content'] .= "\n".$content;
+
                 continue;
             }
             $out[] = ['role' => $role, 'content' => $content];
@@ -806,6 +871,7 @@ SYS;
         if (empty($out)) {
             $out[] = ['role' => 'user', 'content' => ''];
         }
+
         return $out;
     }
 
@@ -822,15 +888,16 @@ SYS;
                     if (! $this->businessId) {
                         return 'No business is linked to this chat, so onboarding cannot be started here.';
                     }
-                    \App\Jobs\AssessBusinessProfileJob::dispatch($this->businessId);
+                    AssessBusinessProfileJob::dispatch($this->businessId);
                     // Force past the one-at-a-time guard and send the next question
                     // now, in-request, so an explicit ask is never met with silence.
-                    \App\Jobs\AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
+                    AskNextBusinessQuestionJob::dispatchSync($this->businessId, true);
+
                     return 'The next profile question has been sent to this chat.';
 
                 case 'draft_post':
                     $platform = strtolower(trim((string) ($args['platform'] ?? 'instagram')));
-                    $topic    = trim((string) ($args['topic'] ?? ''));
+                    $topic = trim((string) ($args['topic'] ?? ''));
                     if ($topic === '') {
                         return 'No topic was provided, so nothing was drafted.';
                     }
@@ -841,20 +908,26 @@ SYS;
                     $instruction = $platform === 'all'
                         ? "Draft a social post about: {$topic}"
                         : "Draft a {$platform} post about: {$topic}";
-                    \App\Jobs\ProcessCampaignRequest::dispatch($chatId, $instruction, null, 'none')->onQueue('agents');
+                    ProcessCampaignRequest::dispatch(
+                        $this->requireBusinessId(), $chatId, $instruction, null, 'none'
+                    )->onQueue('agents');
                     $label = $platform === 'all' ? 'multi-platform' : $platform;
+
                     return "Started drafting a {$label} post about \"{$topic}\". It will come back here as an approval card.";
 
                 case 'approve_draft':
                     $this->handleApproveRejectByReference('approve', (string) ($args['reference'] ?? ''), $chatId);
+
                     return 'Approval handled (a confirmation was sent to the user).';
 
                 case 'show_pending':
                     $this->sendPendingApprovals($chatId);
+
                     return 'Listed the drafts awaiting approval.';
 
                 case 'show_status':
                     $this->sendStatusReport($chatId);
+
                     return 'Showed the currently running jobs.';
 
                 case 'log_enquiry':
@@ -866,36 +939,38 @@ SYS;
                         return 'A location (neighbourhood / area) is required to log the enquiry.';
                     }
                     try {
-                        $enquiry = new \App\Models\PatientEnquiry();
-                        $enquiry->business_id  = $this->businessId;
-                        $enquiry->source       = 'telegram';
-                        $enquiry->source_ref   = (string) $chatId;
+                        $enquiry = new PatientEnquiry;
+                        $enquiry->business_id = $this->businessId;
+                        $enquiry->source = 'telegram';
+                        $enquiry->source_ref = (string) $chatId;
                         $enquiry->raw_location = $location;
-                        $enquiry->name         = $args['name']     ?? null;
-                        $enquiry->phone        = $args['phone']    ?? null;
-                        $enquiry->interest     = $args['interest'] ?? null;
-                        $enquiry->notes        = $args['notes']    ?? null;
-                        $enquiry->status       = 'new';
+                        $enquiry->name = $args['name'] ?? null;
+                        $enquiry->phone = $args['phone'] ?? null;
+                        $enquiry->interest = $args['interest'] ?? null;
+                        $enquiry->notes = $args['notes'] ?? null;
+                        $enquiry->status = 'new';
                         $enquiry->save();
                         // Best-effort sync geocode — never block if it fails.
                         try {
-                            $geo = app(\App\Services\Geo\GeocodingService::class);
+                            $geo = app(GeocodingService::class);
                             $hit = $geo->geocode($location, $enquiry->city, $enquiry->country);
                             if ($hit) {
-                                $enquiry->lat                 = $hit['lat'];
-                                $enquiry->lng                 = $hit['lng'];
+                                $enquiry->lat = $hit['lat'];
+                                $enquiry->lng = $hit['lng'];
                                 $enquiry->normalized_location = $hit['display_name'];
-                                $enquiry->neighborhood        = $hit['neighborhood'] ?? null;
-                                $enquiry->city                = $hit['city'] ?? $enquiry->city;
-                                $enquiry->geocode_provider    = $hit['provider'];
-                                $enquiry->geocode_precision   = $hit['precision'];
-                                $enquiry->geocoded_at         = now();
+                                $enquiry->neighborhood = $hit['neighborhood'] ?? null;
+                                $enquiry->city = $hit['city'] ?? $enquiry->city;
+                                $enquiry->geocode_provider = $hit['provider'];
+                                $enquiry->geocode_precision = $hit['precision'];
+                                $enquiry->geocoded_at = now();
                                 $enquiry->save();
                             }
-                        } catch (\Throwable) {}
-                        return 'Logged enquiry (id: ' . substr((string) $enquiry->id, 0, 8) . ') from ' . $location . '.';
+                        } catch (\Throwable) {
+                        }
+
+                        return 'Logged enquiry (id: '.substr((string) $enquiry->id, 0, 8).') from '.$location.'.';
                     } catch (\Throwable $e) {
-                        return 'Could not log enquiry: ' . Str::limit($e->getMessage(), 120);
+                        return 'Could not log enquiry: '.Str::limit($e->getMessage(), 120);
                     }
 
                 default:
@@ -903,7 +978,8 @@ SYS;
             }
         } catch (\Throwable $e) {
             Log::warning('[TelegramBot] conversation tool failed', ['tool' => $name, 'error' => $e->getMessage()]);
-            return 'That action hit an error: ' . Str::limit($e->getMessage(), 120);
+
+            return 'That action hit an error: '.Str::limit($e->getMessage(), 120);
         }
     }
 
@@ -913,22 +989,22 @@ SYS;
     {
         $this->sendMessage($chatId,
             "*What I can do*\n\n"
-            . "📝 *Create content* — \"Draft an Instagram post about our new hydrafacial machine\"\n"
-            . "📅 *Schedule* — \"Post about hiring nurses on Friday at 9am\"\n"
-            . "✅ *Approve / Reject* — \"Approve post 42\" or tap the buttons on drafts\n"
-            . "📋 *Pending* — \"What's awaiting approval?\"\n"
-            . "📊 *Status* — \"What's running?\" — current jobs\n"
-            . "⛔ *Cancel* — \"Cancel job 12\"\n"
-            . "🎤 *Voice* — send me a voice note, I'll transcribe and act\n"
-            . "🖼 *Photos* — send a photo with a caption, I'll attach it to a post\n\n"
-            . "_Drafts always come back here for your approval before going live._",
+            ."📝 *Create content* — \"Draft an Instagram post about our new hydrafacial machine\"\n"
+            ."📅 *Schedule* — \"Post about hiring nurses on Friday at 9am\"\n"
+            ."✅ *Approve / Reject* — \"Approve post 42\" or tap the buttons on drafts\n"
+            ."📋 *Pending* — \"What's awaiting approval?\"\n"
+            ."📊 *Status* — \"What's running?\" — current jobs\n"
+            ."⛔ *Cancel* — \"Cancel job 12\"\n"
+            ."🎤 *Voice* — send me a voice note, I'll transcribe and act\n"
+            ."🖼 *Photos* — send a photo with a caption, I'll attach it to a post\n\n"
+            .'_Drafts always come back here for your approval before going live._',
             parseMode: 'Markdown',
         );
     }
 
     private function sendStatusReport(int $chatId): void
     {
-        $running = \App\Models\AgentJob::query()
+        $running = AgentJob::query()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->whereIn('status', ['pending', 'running'])
             ->orderByDesc('created_at')
@@ -937,6 +1013,7 @@ SYS;
 
         if ($running->isEmpty()) {
             $this->sendMessage($chatId, "✅ Nothing running right now. Send me a task and I'll start.");
+
             return;
         }
 
@@ -951,7 +1028,7 @@ SYS;
 
     private function sendPendingApprovals(int $chatId): void
     {
-        $pending = \App\Models\ContentCalendar::withoutGlobalScopes()
+        $pending = ContentCalendar::withoutGlobalScopes()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->where('moderation_status', 'pending')
             ->orderBy('scheduled_at')
@@ -959,11 +1036,12 @@ SYS;
             ->get();
 
         if ($pending->isEmpty()) {
-            $this->sendMessage($chatId, "📭 Nothing waiting for approval.");
+            $this->sendMessage($chatId, '📭 Nothing waiting for approval.');
+
             return;
         }
 
-        $this->sendMessage($chatId, "*" . $pending->count() . " draft" . ($pending->count() > 1 ? 's' : '') . " waiting* — tap a button on each card:");
+        $this->sendMessage($chatId, '*'.$pending->count().' draft'.($pending->count() > 1 ? 's' : '').' waiting* — tap a button on each card:');
 
         foreach ($pending as $entry) {
             $this->sendCalendarApprovalCard($entry, $chatId);
@@ -973,7 +1051,8 @@ SYS;
     private function handleApproveRejectByReference(string $intent, ?string $reference, int $chatId): void
     {
         if (! $reference) {
-            $this->sendMessage($chatId, "Which one? Say e.g. *Approve a1b2c3d4* (the ref shown on the card) or list */inbox* to see references.", parseMode: 'Markdown');
+            $this->sendMessage($chatId, 'Which one? Say e.g. *Approve a1b2c3d4* (the ref shown on the card) or list */inbox* to see references.', parseMode: 'Markdown');
+
             return;
         }
 
@@ -983,22 +1062,24 @@ SYS;
         // never match a UUID; free-text approve was silently a no-op.
         if (! preg_match('/([0-9a-f]{4,})/i', $reference, $m)) {
             $this->sendMessage($chatId, "I couldn't find a reference in \"{$reference}\". Try the ref shown on the card, e.g. *Approve a1b2c3d4*.", parseMode: 'Markdown');
+
             return;
         }
         $ref = strtolower($m[1]);
 
-        $entry = \App\Models\ContentCalendar::query()
+        $entry = ContentCalendar::query()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->where('id', 'like', "{$ref}%")
             ->first();
 
         if (! $entry) {
             $this->sendMessage($chatId, "No pending entry found with reference {$ref}.");
+
             return;
         }
 
-        $service       = app(\App\Services\Content\CalendarApprovalService::class);
-        $operatorEmail = 'telegram:' . $chatId;
+        $service = app(CalendarApprovalService::class);
+        $operatorEmail = 'telegram:'.$chatId;
 
         try {
             $entry = $intent === 'approve'
@@ -1006,14 +1087,15 @@ SYS;
                 : $service->reject($entry, 'rejected via Telegram (free text)', $operatorEmail, 'telegram_freetext');
         } catch (\DomainException $e) {
             $this->sendMessage($chatId, "⚠️ {$e->getMessage()}");
+
             return;
         }
 
         $verb = $intent === 'approve' ? '✅ Approved' : '🚫 Rejected';
         $when = $entry->scheduled_at?->format('D M j · H:i') ?? 'no schedule';
         $this->sendMessage($chatId,
-            "{$verb} `" . substr($entry->id, 0, 8) . "` · *{$entry->platform}* · {$when}.\n"
-            . ($intent === 'approve' ? "_It will publish at the scheduled time._" : "_It will not be published._"),
+            "{$verb} `".substr($entry->id, 0, 8)."` · *{$entry->platform}* · {$when}.\n"
+            .($intent === 'approve' ? '_It will publish at the scheduled time._' : '_It will not be published._'),
             parseMode: 'Markdown',
         );
     }
@@ -1021,21 +1103,24 @@ SYS;
     private function handleCancelByReference(?string $reference, int $chatId): void
     {
         if (! $reference || ! preg_match('/(\d+)/', $reference, $m)) {
-            $this->sendMessage($chatId, "Which job? Try *Cancel 42* (the job ID).", parseMode: 'Markdown');
+            $this->sendMessage($chatId, 'Which job? Try *Cancel 42* (the job ID).', parseMode: 'Markdown');
+
             return;
         }
         $id = (int) $m[1];
 
-        $job = \App\Models\AgentJob::query()
+        $job = AgentJob::query()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->find($id);
 
         if (! $job) {
             $this->sendMessage($chatId, "No job found with ID {$id}.");
+
             return;
         }
         if (! in_array($job->status, ['pending', 'running'], true)) {
             $this->sendMessage($chatId, "Job #{$id} is already {$job->status} — nothing to cancel.");
+
             return;
         }
 
@@ -1051,11 +1136,11 @@ SYS;
      * Approve / Edit / Reject buttons. Used by SendCalendarApprovalCardJob
      * and by /inbox.
      */
-    public function sendCalendarApprovalCard(\App\Models\ContentCalendar $entry, int $chatId): array
+    public function sendCalendarApprovalCard(ContentCalendar $entry, int $chatId): array
     {
         $tz = 'UTC';
         if ($this->businessId) {
-            $tz = (string) (optional(\App\Models\Business::find($this->businessId))->settings['timezone'] ?? 'Asia/Karachi');
+            $tz = (string) (optional(Business::find($this->businessId))->settings['timezone'] ?? 'Asia/Karachi');
         }
         $when = $entry->scheduled_at
             ? $entry->scheduled_at->setTimezone($tz)->format('D M j · H:i T')
@@ -1065,11 +1150,18 @@ SYS;
         // Video takes precedence (TikTok/Reels/Shorts have no image), then image
         // (LinkedIn/IG/FB/X), then text-only fallback.
         $resolveMediaUrl = function (?array $meta): ?string {
-            if (empty($meta)) return null;
-            if (! empty($meta['public_url'])) return $meta['public_url'];
-            if (empty($meta['storage_key'])) return null;
+            if (empty($meta)) {
+                return null;
+            }
+            if (! empty($meta['public_url'])) {
+                return $meta['public_url'];
+            }
+            if (empty($meta['storage_key'])) {
+                return null;
+            }
             try {
-                $disk = \Illuminate\Support\Facades\Storage::disk(config('filesystems.default'));
+                $disk = Storage::disk(config('filesystems.default'));
+
                 return method_exists($disk, 'temporaryUrl')
                     ? $disk->temporaryUrl($meta['storage_key'], now()->addHour())
                     : $disk->url($meta['storage_key']);
@@ -1080,37 +1172,39 @@ SYS;
 
         $videoMeta = $entry->metadata['video'] ?? null;
         $imageMeta = $entry->metadata['image'] ?? null;
-        $videoUrl  = $resolveMediaUrl($videoMeta);
-        $imageUrl  = $resolveMediaUrl($imageMeta);
-        $caption = \Illuminate\Support\Str::limit(strip_tags((string) $entry->draft_content), 800);
+        $videoUrl = $resolveMediaUrl($videoMeta);
+        $imageUrl = $resolveMediaUrl($imageMeta);
+        $caption = Str::limit(strip_tags((string) $entry->draft_content), 800);
         if (empty($caption)) {
             $caption = '_(no draft text)_';
         }
 
         $hashtags = '';
         if (! empty($entry->hashtags) && is_array($entry->hashtags)) {
-            $hashtags = "\n\n" . implode(' ', array_map(fn ($h) => '#' . ltrim($h, '#'), $entry->hashtags));
+            $hashtags = "\n\n".implode(' ', array_map(fn ($h) => '#'.ltrim($h, '#'), $entry->hashtags));
         }
 
         // Compliance — surface high/medium issues prominently so the owner
         // sees them BEFORE tapping ✅.
         $complianceLine = '';
-        $compliance     = $entry->metadata['compliance'] ?? null;
+        $compliance = $entry->metadata['compliance'] ?? null;
         if (is_array($compliance) && ($compliance['severity'] ?? 'none') !== 'none') {
-            $sev      = $compliance['severity'];
-            $emoji    = match ($sev) { 'high' => '🔴', 'medium' => '🟡', 'low' => '🔵', default => '' };
-            $count    = count($compliance['issues'] ?? []);
+            $sev = $compliance['severity'];
+            $emoji = match ($sev) {
+                'high' => '🔴', 'medium' => '🟡', 'low' => '🔵', default => ''
+            };
+            $count = count($compliance['issues'] ?? []);
             $previews = collect($compliance['issues'] ?? [])
                 ->take(3)
-                ->map(fn ($i) => '• ' . ($i['why'] ?? ($i['matched'] ?? 'flagged')))
+                ->map(fn ($i) => '• '.($i['why'] ?? ($i['matched'] ?? 'flagged')))
                 ->implode("\n");
-            $complianceLine = "\n\n{$emoji} *Compliance: {$sev}* ({$count} issue" . ($count > 1 ? 's' : '') . ")\n{$previews}";
+            $complianceLine = "\n\n{$emoji} *Compliance: {$sev}* ({$count} issue".($count > 1 ? 's' : '').")\n{$previews}";
         }
 
         $text = "📝 *Draft for approval*\n"
-              . "*Platform:* `{$entry->platform}`  ·  *When:* {$when}\n"
-              . "*Ref:* `" . substr($entry->id, 0, 8) . "`\n\n"
-              . $caption . $hashtags . $complianceLine;
+              ."*Platform:* `{$entry->platform}`  ·  *When:* {$when}\n"
+              .'*Ref:* `'.substr($entry->id, 0, 8)."`\n\n"
+              .$caption.$hashtags.$complianceLine;
 
         $keyboard = [
             'inline_keyboard' => [
@@ -1126,10 +1220,10 @@ SYS;
         // then plain text. Telegram caption limit is 1024 chars on photo/video.
         if ($videoUrl) {
             return $this->apiCall('sendVideo', [
-                'chat_id'      => $chatId,
-                'video'        => $videoUrl,
-                'caption'      => \Illuminate\Support\Str::limit($text, 1000),
-                'parse_mode'   => 'Markdown',
+                'chat_id' => $chatId,
+                'video' => $videoUrl,
+                'caption' => Str::limit($text, 1000),
+                'parse_mode' => 'Markdown',
                 'reply_markup' => $keyboard,
                 'supports_streaming' => true,
             ]);
@@ -1137,10 +1231,10 @@ SYS;
 
         if ($imageUrl) {
             return $this->apiCall('sendPhoto', [
-                'chat_id'      => $chatId,
-                'photo'        => $imageUrl,
-                'caption'      => \Illuminate\Support\Str::limit($text, 1000),
-                'parse_mode'   => 'Markdown',
+                'chat_id' => $chatId,
+                'photo' => $imageUrl,
+                'caption' => Str::limit($text, 1000),
+                'parse_mode' => 'Markdown',
                 'reply_markup' => $keyboard,
             ]);
         }
@@ -1154,23 +1248,25 @@ SYS;
      */
     private function handleCalendarCallback(string $action, string $entryId, int $chatId, int $messageId): void
     {
-        $entry = \App\Models\ContentCalendar::withoutGlobalScopes()
+        $entry = ContentCalendar::withoutGlobalScopes()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
             ->find($entryId);
 
         if (! $entry) {
-            $this->editMessage($chatId, $messageId, "⚠️ This draft no longer exists.");
+            $this->editMessage($chatId, $messageId, '⚠️ This draft no longer exists.');
+
             return;
         }
 
         switch ($action) {
             case 'approve':
                 try {
-                    $entry = app(\App\Services\Content\CalendarApprovalService::class)->approve(
-                        $entry, 'telegram:' . $chatId, 'telegram_button',
+                    $entry = app(CalendarApprovalService::class)->approve(
+                        $entry, 'telegram:'.$chatId, 'telegram_button',
                     );
                 } catch (\DomainException $e) {
                     $this->editMessage($chatId, $messageId, "⚠️ {$e->getMessage()}");
+
                     return;
                 }
                 $when = $entry->scheduled_at?->format('D M j · H:i T') ?? 'no schedule';
@@ -1178,32 +1274,36 @@ SYS;
                     $chatId, $messageId,
                     "✅ *Approved* — `{$entry->platform}` · {$when}\n_Will publish at the scheduled time._",
                 );
+
                 return;
 
             case 'reject':
                 try {
-                    app(\App\Services\Content\CalendarApprovalService::class)->reject(
-                        $entry, 'rejected via Telegram (button)', 'telegram:' . $chatId, 'telegram_button',
+                    app(CalendarApprovalService::class)->reject(
+                        $entry, 'rejected via Telegram (button)', 'telegram:'.$chatId, 'telegram_button',
                     );
                 } catch (\DomainException $e) {
                     $this->editMessage($chatId, $messageId, "⚠️ {$e->getMessage()}");
+
                     return;
                 }
                 $this->editMessage(
                     $chatId, $messageId,
                     "🚫 *Rejected* — `{$entry->platform}`\n_Will not be published._",
                 );
+
                 return;
 
             case 'edit':
                 // Tell the owner how to edit. (Inline edit-in-place is Sprint 3 polish.)
                 $this->editMessage(
                     $chatId, $messageId,
-                    "✏️ *Edit requested for* `{$entry->platform}` · Ref `" . substr($entry->id, 0, 8) . "`\n\n"
-                    . "Reply to me with the new draft text, prefixed with:\n"
-                    . "`edit " . substr($entry->id, 0, 8) . " ` then your new copy.\n\n"
-                    . "_Or open the dashboard's Social tab for richer editing._",
+                    "✏️ *Edit requested for* `{$entry->platform}` · Ref `".substr($entry->id, 0, 8)."`\n\n"
+                    ."Reply to me with the new draft text, prefixed with:\n"
+                    .'`edit '.substr($entry->id, 0, 8)." ` then your new copy.\n\n"
+                    ."_Or open the dashboard's Social tab for richer editing._",
                 );
+
                 return;
 
             default:
@@ -1226,6 +1326,7 @@ SYS;
                 return true;
             }
         }
+
         return false;
     }
 
@@ -1242,7 +1343,7 @@ SYS;
         $this->sendTypingIndicator($chatId);
         $this->sendMessage($chatId,
             "📋 *Preparing job post draft...*\n"
-            . "I'll have a full description ready for your review shortly.");
+            ."I'll have a full description ready for your review shortly.");
 
         // Tenant identity was already established at the webhook boundary
         // (forBusiness()) — carry it, don't let it drop. Was previously
@@ -1257,14 +1358,14 @@ SYS;
     // ── Telegram API methods ──────────────────────────────────────
 
     public function sendMessage(
-        int    $chatId,
+        int $chatId,
         string $text,
-        array  $replyMarkup = [],
-        string $parseMode   = 'Markdown',
+        array $replyMarkup = [],
+        string $parseMode = 'Markdown',
     ): array {
         $payload = [
-            'chat_id'    => $chatId,
-            'text'       => mb_substr($text, 0, 4096),
+            'chat_id' => $chatId,
+            'text' => mb_substr($text, 0, 4096),
             'parse_mode' => $parseMode,
         ];
 
@@ -1289,9 +1390,9 @@ SYS;
     public function editMessage(int $chatId, int $messageId, string $text, array $replyMarkup = []): array
     {
         $payload = [
-            'chat_id'    => $chatId,
+            'chat_id' => $chatId,
             'message_id' => $messageId,
-            'text'       => mb_substr($text, 0, 4096),
+            'text' => mb_substr($text, 0, 4096),
             'parse_mode' => 'Markdown',
         ];
 
@@ -1346,12 +1447,13 @@ SYS;
     public function getFileInfo(string $fileId): ?array
     {
         $result = $this->apiCall('getFile', ['file_id' => $fileId]);
+
         return $result['ok'] ? $result['result'] : null;
     }
 
     public function downloadFile(string $filePath): ?string
     {
-        $url      = "https://api.telegram.org/file/bot{$this->token}/{$filePath}";
+        $url = "https://api.telegram.org/file/bot{$this->token}/{$filePath}";
         $response = Http::timeout(60)->get($url);
 
         if ($response->successful()) {
@@ -1370,15 +1472,15 @@ SYS;
     {
         $this->apiCall('answerCallbackQuery', [
             'callback_query_id' => $callbackQueryId,
-            'text'              => $text,
+            'text' => $text,
         ]);
     }
 
     public function registerWebhook(string $url, string $secretToken): array
     {
         return $this->apiCall('setWebhook', [
-            'url'             => $url,
-            'secret_token'    => $secretToken,
+            'url' => $url,
+            'secret_token' => $secretToken,
             'allowed_updates' => ['message', 'edited_message', 'callback_query'],
             'max_connections' => 100,
             'drop_pending_updates' => true,
@@ -1410,18 +1512,20 @@ SYS;
 
         $fileInfo = $this->apiCall('getFile', ['file_id' => $fileId]);
         $filePath = $fileInfo['result']['file_path'] ?? null;
-        if (!$filePath) {
+        if (! $filePath) {
             $this->sendMessage($chatId, '⚠️ Could not access voice file. Please try again.');
+
             return null;
         }
 
-        $content  = $this->downloadFile($filePath);
-        if (!$content) {
+        $content = $this->downloadFile($filePath);
+        if (! $content) {
             $this->sendMessage($chatId, '⚠️ Could not download voice file. Please try again.');
+
             return null;
         }
 
-        $tempPath = storage_path('app/temp/' . Str::uuid() . '.ogg');
+        $tempPath = storage_path('app/temp/'.Str::uuid().'.ogg');
         @mkdir(dirname($tempPath), 0755, true);
         file_put_contents($tempPath, $content);
 
@@ -1431,18 +1535,21 @@ SYS;
 
             if (empty(trim($transcript))) {
                 $this->sendMessage($chatId, '⚠️ Could not understand the voice note. Please try again or type your request.');
+
                 return null;
             }
 
             Log::info('TelegramBotService: voice transcribed', [
                 'chat_id' => $chatId,
-                'length'  => strlen($transcript),
+                'length' => strlen($transcript),
             ]);
+
             return $transcript;
         } catch (\Throwable $e) {
             @unlink($tempPath);
             Log::error('TelegramBotService: voice transcription failed', ['error' => $e->getMessage()]);
             $this->sendMessage($chatId, '⚠️ Voice transcription failed. Please type your request instead.');
+
             return null;
         }
     }
@@ -1455,22 +1562,29 @@ SYS;
     {
         $fileInfo = $this->apiCall('getFile', ['file_id' => $fileId]);
         $filePath = $fileInfo['result']['file_path'] ?? null;
-        if (!$filePath) return null;
+        if (! $filePath) {
+            return null;
+        }
 
         $content = $this->downloadFile($filePath);
-        if (!$content) return null;
+        if (! $content) {
+            return null;
+        }
 
-        $key = 'uploads/' . Str::uuid() . '.' . $ext;
+        $key = 'uploads/'.Str::uuid().'.'.$ext;
         try {
             $this->mediaDisk()->put($key, $content);
+
             return $key;
         } catch (\Throwable $e) {
             // Last-ditch fallback to the framework default helper.
             try {
                 Storage::put($key, $content);
+
                 return $key;
             } catch (\Throwable $e2) {
                 Log::error('TelegramBotService: media upload failed', ['error' => $e2->getMessage()]);
+
                 return null;
             }
         }
@@ -1481,7 +1595,7 @@ SYS;
      * when that isn't installed, constructing the 'minio' disk throws — so we fall
      * back to the default disk and cache the result instead of throwing per upload.
      */
-    private function mediaDisk(): \Illuminate\Contracts\Filesystem\Filesystem
+    private function mediaDisk(): Filesystem
     {
         if ($this->mediaDiskCache) {
             return $this->mediaDiskCache;
@@ -1489,6 +1603,7 @@ SYS;
         try {
             $d = Storage::disk('minio');
             $d->getAdapter(); // force adapter construction so a missing S3 package fails here
+
             return $this->mediaDiskCache = $d;
         } catch (\Throwable) {
             return $this->mediaDiskCache = Storage::disk(config('filesystems.default', 'local'));
@@ -1499,10 +1614,10 @@ SYS;
      * Dispatch a ProcessCampaignRequest job and send an acknowledgement message.
      */
     private function dispatchCampaignRequest(
-        int     $chatId,
-        string  $instruction,
+        int $chatId,
+        string $instruction,
         ?string $mediaKey,
-        string  $mediaType,
+        string $mediaType,
     ): void {
         $instruction = $this->applyStrategicLayer($instruction, $chatId, ['domain' => 'campaign']);
         if ($instruction === null) {
@@ -1511,10 +1626,12 @@ SYS;
 
         $this->sendTypingIndicator($chatId);
         $this->sendMessage($chatId,
-            '🎯 *Analysing your request...*' . "\n"
-            . "I'll prepare campaign drafts for all platforms shortly.");
+            '🎯 *Analysing your request...*'."\n"
+            ."I'll prepare campaign drafts for all platforms shortly.");
 
-        ProcessCampaignRequest::dispatch($chatId, $instruction, $mediaKey, $mediaType)
+        ProcessCampaignRequest::dispatch(
+            $this->requireBusinessId(), $chatId, $instruction, $mediaKey, $mediaType
+        )
             ->onQueue('agents');
     }
 
@@ -1532,13 +1649,13 @@ SYS;
         }
 
         $decision = StrategicAgent::evaluate($instruction, $context);
-        $mode     = config('agents.strategic_mode', 'shadow');
+        $mode = config('agents.strategic_mode', 'shadow');
 
         return StrategicAgent::apply(
-            decision:    $decision,
+            decision: $decision,
             instruction: $instruction,
-            mode:        $mode,
-            notifyFn:    fn (string $msg) => $this->sendMessage($chatId, $msg),
+            mode: $mode,
+            notifyFn: fn (string $msg) => $this->sendMessage($chatId, $msg),
         );
     }
 
@@ -1564,9 +1681,17 @@ SYS;
      * handlePairingAttempt()), which handleUpdate() lets through before
      * this gate runs.
      */
-    private function isAuthorised(int $chatId): bool
+    private function isAuthorised(int $chatId, int $userId): bool
     {
-        return in_array($chatId, $this->allowedUsers, true);
+        if (! in_array($chatId, $this->allowedUsers, true)) {
+            return false;
+        }
+
+        // In a direct message Telegram assigns chat.id === from.id. In a
+        // group, authorising the room alone would let every member operate
+        // the business. Group commands therefore require both the paired
+        // chat and the individually paired sender.
+        return $chatId === $userId || in_array($userId, $this->allowedGroupUsers, true);
     }
 
     /**
@@ -1575,8 +1700,11 @@ SYS;
      * real support-ticket generator, not a theoretical concern.
      */
     private const PAIRING_CODE_CHARSET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-    private const PAIRING_CODE_LENGTH  = 8;
+
+    private const PAIRING_CODE_LENGTH = 8;
+
     private const PAIRING_CODE_TTL_MIN = 10;
+
     private const PAIRING_MAX_ATTEMPTS = 5;
 
     /**
@@ -1585,7 +1713,7 @@ SYS;
      * one ephemeral value). Called from the dashboard (authenticated); wipes
      * any prior unconsumed code and resets the attempt counter.
      */
-    public static function generatePairingCode(\App\Models\Business $business): array
+    public static function generatePairingCode(Business $business): array
     {
         $code = '';
         for ($i = 0; $i < self::PAIRING_CODE_LENGTH; $i++) {
@@ -1595,8 +1723,8 @@ SYS;
         $expiresAt = now()->addMinutes(self::PAIRING_CODE_TTL_MIN);
 
         $settings = $business->settings ?? [];
-        $settings['telegram_pairing_code']            = $code;
-        $settings['telegram_pairing_code_expires_at']  = $expiresAt->toIso8601String();
+        $settings['telegram_pairing_code'] = $code;
+        $settings['telegram_pairing_code_expires_at'] = $expiresAt->toIso8601String();
         $business->update(['settings' => $settings]);
 
         Cache::forget(self::pairingAttemptsKey($business->id));
@@ -1615,40 +1743,44 @@ SYS;
      * allowlist gate. Every branch below either denies (no state change) or
      * grants exactly the sending chat, never more.
      */
-    private function handlePairingAttempt(int $chatId, string $text): void
+    private function handlePairingAttempt(int $chatId, int $userId, string $text): void
     {
         $parts = preg_split('/\s+/', $text, 2);
-        $code  = isset($parts[1]) ? strtoupper(trim($parts[1])) : '';
+        $code = isset($parts[1]) ? strtoupper(trim($parts[1])) : '';
 
         if (! $this->businessId) {
             $this->sendMessage($chatId, '⛔ This bot is not linked to a business — contact your operator.');
+
             return;
         }
 
-        $business = \App\Models\Business::find($this->businessId);
+        $business = Business::find($this->businessId);
         if (! $business) {
             return;
         }
 
         if ($code === '') {
             $this->sendMessage($chatId, "To link this chat, generate a pairing code from your dashboard (Settings → Telegram Bot), then send:\n/pair YOUR-CODE");
+
             return;
         }
 
         $attemptsKey = self::pairingAttemptsKey($this->businessId);
-        $attempts    = (int) Cache::get($attemptsKey, 0);
+        $attempts = (int) Cache::get($attemptsKey, 0);
 
         if ($attempts >= self::PAIRING_MAX_ATTEMPTS) {
             $this->sendMessage($chatId, '⛔ Too many incorrect attempts. Generate a new pairing code from your dashboard.');
+
             return;
         }
 
-        $settings   = $business->settings ?? [];
-        $storedCode = $settings['telegram_pairing_code']           ?? null;
-        $expiresAt  = $settings['telegram_pairing_code_expires_at'] ?? null;
+        $settings = $business->settings ?? [];
+        $storedCode = $settings['telegram_pairing_code'] ?? null;
+        $expiresAt = $settings['telegram_pairing_code_expires_at'] ?? null;
 
-        if (! $storedCode || ! $expiresAt || now()->greaterThan(\Carbon\Carbon::parse($expiresAt))) {
+        if (! $storedCode || ! $expiresAt || now()->greaterThan(Carbon::parse($expiresAt))) {
             $this->sendMessage($chatId, '⛔ No active pairing code. Generate a new one from your dashboard.');
+
             return;
         }
 
@@ -1656,10 +1788,11 @@ SYS;
             Cache::put($attemptsKey, $attempts + 1, now()->addMinutes(self::PAIRING_CODE_TTL_MIN));
             Log::warning('Telegram pairing attempt with incorrect code', [
                 'business_id' => $this->businessId,
-                'chat_id'     => $chatId,
-                'attempt'     => $attempts + 1,
+                'chat_id' => $chatId,
+                'attempt' => $attempts + 1,
             ]);
             $this->sendMessage($chatId, '⛔ Incorrect pairing code.');
+
             return;
         }
 
@@ -1669,17 +1802,23 @@ SYS;
             $allowed[] = $chatId;
         }
         $settings['telegram_allowed_chat_ids'] = $allowed;
+        $allowedGroupUsers = (array) ($settings['telegram_allowed_user_ids'] ?? []);
+        if (! in_array($userId, $allowedGroupUsers, true)) {
+            $allowedGroupUsers[] = $userId;
+        }
+        $settings['telegram_allowed_user_ids'] = $allowedGroupUsers;
         unset($settings['telegram_pairing_code'], $settings['telegram_pairing_code_expires_at']);
         $business->update(['settings' => $settings]);
         $this->allowedUsers = $allowed;
+        $this->allowedGroupUsers = $allowedGroupUsers;
 
         Cache::forget($attemptsKey);
 
-        \App\Models\SystemEvent::emit(
-            type:       'telegram.chat_paired',
-            message:    "A new Telegram chat was linked to {$business->name} via pairing code.",
-            severity:   'info',
-            source:     'telegram',
+        SystemEvent::emit(
+            type: 'telegram.chat_paired',
+            message: "A new Telegram chat was linked to {$business->name} via pairing code.",
+            severity: 'info',
+            source: 'telegram',
             businessId: $this->businessId,
         );
 
@@ -1695,7 +1834,7 @@ SYS;
 
             if ($response->failed()) {
                 Log::error("Telegram API error [{$method}]", [
-                    'status'   => $response->status(),
+                    'status' => $response->status(),
                     'response' => $response->json(),
                 ]);
             }
@@ -1703,6 +1842,7 @@ SYS;
             return $response->json() ?? ['ok' => false];
         } catch (\Throwable $e) {
             Log::error("Telegram API exception [{$method}]", ['error' => $e->getMessage()]);
+
             return ['ok' => false, 'error' => $e->getMessage()];
         }
     }

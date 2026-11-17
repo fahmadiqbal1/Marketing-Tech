@@ -40,12 +40,13 @@ class ApiCredentialService
                 return true;
             }
         }
+
         return false;
     }
 
     private static function cacheKey(string $envKey, ?string $businessId): string
     {
-        return 'api_cred:' . ($businessId ?? 'platform') . ':' . $envKey;
+        return 'api_cred:'.($businessId ?? 'platform').':'.$envKey;
     }
 
     /**
@@ -57,6 +58,7 @@ class ApiCredentialService
         if (Auth::check() && Auth::user()->business_id) {
             return Auth::user()->business_id;
         }
+
         return null;
     }
 
@@ -67,7 +69,7 @@ class ApiCredentialService
      *   - null: explicitly platform-default.
      *   - uuid string: that specific business.
      */
-    public function store(string $provider, string $envKey, string $plainValue, string|null $businessId = 'auto'): void
+    public function store(string $provider, string $envKey, string $plainValue, ?string $businessId = 'auto'): void
     {
         if ($businessId === 'auto') {
             $businessId = $this->currentBusinessId();
@@ -77,8 +79,8 @@ class ApiCredentialService
             ['business_id' => $businessId, 'provider' => $provider, 'env_key' => $envKey],
             [
                 'encrypted_value' => Crypt::encryptString($plainValue),
-                'is_valid'        => true,
-                'validated_at'    => null,
+                'is_valid' => true,
+                'validated_at' => null,
             ]
         );
 
@@ -90,7 +92,7 @@ class ApiCredentialService
      * Pass $businessId = null to look up only the platform default.
      * Pass $businessId = 'auto' (default) to use the authenticated user's business.
      */
-    public function retrieve(string $envKey, string|null $businessId = 'auto'): ?string
+    public function retrieve(string $envKey, ?string $businessId = 'auto'): ?string
     {
         if ($businessId === 'auto') {
             $businessId = $this->currentBusinessId();
@@ -134,41 +136,16 @@ class ApiCredentialService
                 return Crypt::decryptString($credential->encrypted_value);
             }
         } catch (\Throwable $e) {
-            Log::warning("[ApiCredentialService] decrypt failed for {$envKey} (business={$businessId}): " . $e->getMessage());
+            Log::warning("[ApiCredentialService] decrypt failed for {$envKey} (business={$businessId}): ".$e->getMessage());
         }
 
-        return null;
-    }
-
-    /**
-     * Most-recently-updated VALID stored value for an env key, across all
-     * businesses (business-scoped or platform). Skips the env fallback entirely.
-     *
-     * Background jobs run with no auth, so retrieve('auto') can't see a tenant's
-     * saved key and falls through to the (often stale) env var. This lets such
-     * jobs use a real saved key instead. Returns null if nothing is stored.
-     */
-    public function retrieveAnyStored(string $envKey): ?string
-    {
-        try {
-            $credential = ApiCredential::where('env_key', $envKey)
-                ->where('is_valid', true)
-                ->orderByRaw('business_id IS NULL')      // prefer business-scoped over platform
-                ->orderByDesc('updated_at')
-                ->first();
-            if ($credential) {
-                return Crypt::decryptString($credential->encrypted_value);
-            }
-        } catch (\Throwable $e) {
-            Log::warning("[ApiCredentialService] retrieveAnyStored failed for {$envKey}: " . $e->getMessage());
-        }
         return null;
     }
 
     /**
      * Whether the requested credential exists (considering override + platform + env).
      */
-    public function exists(string $envKey, string|null $businessId = 'auto'): bool
+    public function exists(string $envKey, ?string $businessId = 'auto'): bool
     {
         return ! empty($this->retrieve($envKey, $businessId));
     }
@@ -177,7 +154,7 @@ class ApiCredentialService
      * Where the value comes from: 'business' | 'platform' | 'env' | 'missing'.
      * Useful for the settings UI ("Using platform default — override?").
      */
-    public function source(string $envKey, string|null $businessId = 'auto'): string
+    public function source(string $envKey, ?string $businessId = 'auto'): string
     {
         if ($businessId === 'auto') {
             $businessId = $this->currentBusinessId();
@@ -192,6 +169,7 @@ class ApiCredentialService
         if (env($envKey)) {
             return 'env';
         }
+
         return 'missing';
     }
 
@@ -222,7 +200,7 @@ class ApiCredentialService
      * List stored credentials (values masked).
      * Pass $businessId = null to list platform defaults only.
      */
-    public function list(string|null $businessId = 'auto'): array
+    public function list(?string $businessId = 'auto'): array
     {
         if ($businessId === 'auto') {
             $businessId = $this->currentBusinessId();
