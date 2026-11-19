@@ -12,7 +12,8 @@ abstract class TestCase extends BaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // Every test must fake the HTTP it needs; an unfaked request throws instead of reaching a real service.
+        // Every test must fake the HTTP it needs; an unfaked request throws
+        // instead of reaching a real service.
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         // The array cache store persists within a process — flush per test so
         // cached credentials/locks never leak between tests.
