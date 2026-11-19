@@ -7,6 +7,7 @@ use App\Models\JobPosting;
 use App\Services\Hiring\HiringApprovalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -20,6 +21,17 @@ use Tests\TestCase;
 class TelegramTenantPropagationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Each test reaches the bot (approval/regeneration messages), so
+        // TelegramBotService::apiCall() (app/Services/Telegram/TelegramBotService.php:1689-1706)
+        // posts to api.telegram.org and returns $response->json(). Fake it so
+        // the guard's exception is not retried and swallowed there.
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]], 200)]);
+    }
 
     public function test_approving_a_job_post_draft_creates_a_posting_visible_on_that_tenants_careers_page(): void
     {
