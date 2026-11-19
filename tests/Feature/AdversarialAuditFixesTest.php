@@ -110,6 +110,10 @@ class AdversarialAuditFixesTest extends TestCase
      */
     public function test_context_graph_search_excludes_another_tenants_private_nodes(): void
     {
+        // Dummy key so OpenAIService::apiKey() does not throw before the fake
+        // below is reached when real secrets are blanked (no real call is made).
+        config(['agents.openai.api_key' => 'test-key']);
+
         // context_graph_nodes.embedding is vector(2000) — the fake response
         // must match that dimension or the insert itself throws.
         Http::fake([

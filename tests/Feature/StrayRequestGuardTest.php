@@ -1,0 +1,39 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+use Tests\TestCase;
+
+/**
+ * Proves tests/TestCase.php blocks unfaked HTTP. The probe address is local and
+ * a closed port, so nothing leaves the machine even if the guard is removed.
+ */
+class StrayRequestGuardTest extends TestCase
+{
+    public function test_unfaked_request_throws(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('without a matching fake');
+
+        Http::get('http://127.0.0.1:1/stray-request-guard-probe');
+    }
+
+    public function test_guard_is_active(): void
+    {
+        $this->assertTrue(Http::preventingStrayRequests());
+    }
+
+    public function test_fake_allows_only_matching_requests(): void
+    {
+        Http::fake(['allowed.test/*' => Http::response(['ok' => true])]);
+
+        $this->assertTrue(Http::get('http://allowed.test/x')->json('ok'));
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('without a matching fake');
+
+        Http::get('http://127.0.0.1:1/x');
+    }
+}

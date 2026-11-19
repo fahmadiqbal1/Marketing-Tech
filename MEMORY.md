@@ -117,6 +117,9 @@
 
 ## Session Log
 
+### 2026-11-19 — FAH-65: tests refuse unfaked HTTP
+`tests/TestCase.php` now calls `Http::preventStrayRequests()` (guard proven by `StrayRequestGuardTest`); the context-graph test gets a dummy `agents.openai.api_key` so the suite is green with secrets blanked.
+
 ### 2026-08-21 — Adversarial audit response: roadmap items 1-7 + Gate 0 containment
 An external adversarial audit scored the platform 5.1/10 for autonomous multi-tenant production and named specific live P0s with file:line citations. Every claim was verified against the real code (real Postgres available — lesson 82) before acting; most were real, one was wrong (lesson 88). Worked the audit's own recommended execution order.
 
