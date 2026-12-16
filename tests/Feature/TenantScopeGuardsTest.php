@@ -175,6 +175,35 @@ class TenantScopeGuardsTest extends TestCase
         $this->assertSame(['own', 'platform'], $names);
     }
 
+    public function test_operator_sees_every_mcp_server_it_may_delete(): void
+    {
+        $this->mcp($this->a->id, 'a-own');
+        $this->mcp($this->b->id, 'b-own');
+        $this->mcp(null, 'platform');
+
+        $names = collect($this->actingAs($this->operator())
+            ->getJson('/dashboard/api/mcp-servers')->assertOk()->json())->pluck('name')->sort()->values()->all();
+
+        $this->assertSame(['a-own', 'b-own', 'platform'], $names);
+    }
+
+    public function test_capability_ingestion_keeps_each_tenants_tool_entries_separate(): void
+    {
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response(['tools' => [['name' => 'search', 'description' => 'find things']]]),
+        ]);
+
+        $serverA = $this->mcp($this->a->id, 'shared-name');
+        $serverB = $this->mcp($this->b->id, 'shared-name');
+
+        (new \App\Jobs\IngestMcpServerCapabilities($serverA->id))->handle();
+        (new \App\Jobs\IngestMcpServerCapabilities($serverB->id))->handle();
+
+        $rows = KnowledgeBase::withoutGlobalScopes()->where('title', 'MCP: shared-name: search')->pluck('business_id')->sort()->values()->all();
+
+        $this->assertSame(collect([$this->a->id, $this->b->id])->sort()->values()->all(), $rows);
+    }
+
     public function test_tenant_can_delete_its_own_mcp_server(): void
     {
         $own = $this->mcp($this->a->id, 'own');

@@ -63,13 +63,18 @@ class IngestMcpServerCapabilities implements ShouldQueue
 
                 $capabilities[] = $name;
 
+                // Keyed by owner as well as title: this runs in a queue worker (no tenant scope), so a
+                // title-only lookup would hand a second tenant the first tenant's row for the same
+                // server/tool name, which that tenant's scope then hides from them.
                 KnowledgeBase::firstOrCreate(
-                    ['title' => "MCP: {$server->name}: {$name}"],
                     [
-                        'content'     => $description ?: "MCP tool '{$name}' from server '{$server->name}'.",
-                        'category'    => 'agent-skills',
-                        'tags'        => ['mcp', $server->name, $name],
+                        'title'       => "MCP: {$server->name}: {$name}",
                         'business_id' => $server->business_id,
+                    ],
+                    [
+                        'content'  => $description ?: "MCP tool '{$name}' from server '{$server->name}'.",
+                        'category' => 'agent-skills',
+                        'tags'     => ['mcp', $server->name, $name],
                     ]
                 );
             }

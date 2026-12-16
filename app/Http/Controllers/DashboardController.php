@@ -1028,17 +1028,21 @@ class DashboardController extends Controller
     public function apiMcpServers(): JsonResponse
     {
         // Own servers plus platform-wide ones (business_id NULL, e.g. the OmniVoice server
-        // media:register-mcp installs); never another tenant's.
-        $businessId = \Illuminate\Support\Facades\Auth::user()->business_id;
+        // media:register-mcp installs); never another tenant's. An operator can delete any
+        // server, so an operator sees them all.
+        $user  = \Illuminate\Support\Facades\Auth::user();
+        $query = McpServer::query();
 
-        return response()->json(
-            McpServer::where(function ($q) use ($businessId) {
+        if (! $user->isSuperAdmin()) {
+            $query->where(function ($q) use ($user) {
                 $q->whereNull('business_id');
-                if ($businessId) {
-                    $q->orWhere('business_id', $businessId);
+                if ($user->business_id) {
+                    $q->orWhere('business_id', $user->business_id);
                 }
-            })->orderBy('name')->get()
-        );
+            });
+        }
+
+        return response()->json($query->orderBy('name')->get());
     }
 
     public function apiMcpServerCreate(Request $request): JsonResponse
