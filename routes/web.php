@@ -232,7 +232,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
     Route::get('/pipeline',   [DashboardController::class, 'pipeline']);
     Route::get('/knowledge',      [DashboardController::class, 'knowledge']);
     Route::get('/social',         [DashboardController::class, 'social']);
-    Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence');
+    // Operator-only: the strategic-layer tables hold platform-wide learning with no tenant column.
+    Route::get('/intelligence',   [DashboardController::class, 'intelligence'])->name('dashboard.intelligence')
+        ->middleware(\App\Http\Middleware\IsSuperAdmin::class);
     Route::view('/agent-os',      'agent-os')->name('dashboard.agent-os');
     Route::view('/catchment',     'catchment')->name('dashboard.catchment');
 
@@ -368,8 +370,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/social-accounts/{id}/test', [DashboardController::class, 'apiTestSocialAccount']);
             Route::get('/social/quota-status', [DashboardController::class, 'apiSocialQuotaStatus']);
 
-            // Intelligence layer
-            Route::get('/intelligence/stats', [DashboardController::class, 'apiIntelligenceStats']);
+            // Intelligence layer — operator-only (platform-wide tables, no tenant column)
+            Route::get('/intelligence/stats', [DashboardController::class, 'apiIntelligenceStats'])
+                ->middleware(\App\Http\Middleware\IsSuperAdmin::class);
         });
 
         // ── Owner-only: anything that holds a client's keys or widens what agents
