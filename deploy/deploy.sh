@@ -1,47 +1,174 @@
 #!/bin/bash
-# MIRROR of /home/marketing.avivahealthcare.org/deploy.sh on the production VPS.
-# Deploys the `release` branch (promoted by CI only after tests pass).
-# Invoked by marketing-autodeploy.timer (see files in this directory) or manually.
-# If you change this file, copy it to the server path above.
-set -e
-APP=/home/marketing.avivahealthcare.org/public_html
+# Marketing-Tech deploy v2 (2026-12-17). Installed at /home/marketing.avivahealthcare.org/deploy.sh, mirrored in the repo.
+# Runs as the site user (marke8170) from marketing-autodeploy.timer, or by hand / from the Contabo Panel.
+#
+#   deploy.sh               deploy origin/release (what CI promoted after green tests)
+#   deploy.sh --rollback [--allow-schema-ahead]
+#                           put the PREVIOUS deployed commit back (code only; the database is never restored)
+#   deploy.sh --deploy-now  deploy origin/release immediately, even if that release is on hold
+#   deploy.sh --status      print state as JSON
+#
+# A release that failed or was rolled back is put on HOLD: the 2-minute poll will not retry it. A newer release (or
+# --deploy-now from the panel) lifts the hold. Test hooks (DEPLOY_SIMULATE_FAILURE, DEPLOY_REF) work only while the file
+# deploy-state/allow-simulation exists, which is never present in normal operation.
+#
+# Safety rules:
+#   * one deploy at a time (flock); a second caller exits 75
+#   * the previous commit is recorded before anything changes
+#   * if the new code has pending migrations, a database dump is taken FIRST (root-owned helper); no dump, no deploy
+#   * after switching, /health must be ok and /version.txt must equal the new commit, else:
+#       - no migration ran  -> the previous code is put back automatically and verified
+#       - a migration ran   -> NOTHING is restored automatically (a code rollback could break the newer schema and the
+#                              database is never restored automatically); the dump path is logged for the owner
+#   * a manual rollback refuses when migrations were added since the target commit unless --allow-schema-ahead is given
+set -uo pipefail
+BASE=/home/marketing.avivahealthcare.org
+APP=$BASE/public_html
+STATE=$BASE/deploy-state
 PHP=/usr/local/lsws/lsphp84/bin/php
-cd "$APP"
-echo "[$(date)] === deploy start ==="
+HEALTH=https://marketing.avivahealthcare.org/health
+VERSION_URL=https://marketing.avivahealthcare.org/version.txt
+mkdir -p "$STATE"
+now() { date -u +%FT%TZ; }
+log() { echo "[$(now)] $*"; }
+json_escape() { printf '%s' "$1" | tr '\n"\\' '   ' | cut -c1-300; }
 
-[ -f .env ] && cp .env /tmp/marketing-env-current
-[ -f storage/oauth-private.key ] && cp storage/oauth-private.key /tmp/marketing-oauth-private.key
-[ -f storage/oauth-public.key ] && cp storage/oauth-public.key /tmp/marketing-oauth-public.key
+status_json() {
+  local cur prev
+  cur=$(cd "$APP" && git rev-parse HEAD 2>/dev/null); prev=$(cat "$STATE/previous.sha" 2>/dev/null)
+  printf '{"current":"%s","previous":"%s","state":"%s","last":%s}\n' "$cur" "$prev" "$(cat "$STATE/state" 2>/dev/null || echo idle)" \
+    "$(tail -n 1 "$STATE/history.jsonl" 2>/dev/null || echo null)"
+}
+if [ "${1:-}" = "--status" ]; then status_json; exit 0; fi
 
-git fetch --depth 30 origin release
-git reset --hard origin/release
-git clean -fd -e .env -e storage -e bootstrap/cache -e .ssh -e resources/remotion/build -e resources/remotion/node_modules
+exec 9>"$STATE/lock"
+flock -n 9 || { echo "another deploy is already running"; exit 75; }
 
-[ -f /tmp/marketing-env-current ] && cp /tmp/marketing-env-current .env && chmod 640 .env
-[ -f /tmp/marketing-oauth-private.key ] && cp /tmp/marketing-oauth-private.key storage/oauth-private.key
-[ -f /tmp/marketing-oauth-public.key ] && cp /tmp/marketing-oauth-public.key storage/oauth-public.key
+hist() {   # action from to status detail
+  printf '{"at":"%s","action":"%s","from":"%s","to":"%s","status":"%s","detail":"%s"}\n' "$(now)" "$1" "$2" "$3" "$4" "$(json_escape "$5")" >> "$STATE/history.jsonl"
+  tail -n 200 "$STATE/history.jsonl" > "$STATE/history.tmp" && mv "$STATE/history.tmp" "$STATE/history.jsonl"
+}
+setstate() { echo "$1" > "$STATE/state"; }
 
-mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/public bootstrap/cache
-chmod -R 775 storage bootstrap/cache 2>/dev/null || true
+# The code switch: everything that makes the working tree equal to $1, without touching the database.
+code_switch() {
+  local sha=$1
+  cd "$APP" || return 1
+  [ -f .env ] && cp .env "$STATE/env.keep" && chmod 600 "$STATE/env.keep"
+  [ -f storage/oauth-private.key ] && cp storage/oauth-private.key "$STATE/oauth-private.keep" && chmod 600 "$STATE/oauth-private.keep"
+  [ -f storage/oauth-public.key ] && cp storage/oauth-public.key "$STATE/oauth-public.keep"
+  git fetch --depth 30 origin release --quiet 2>/dev/null || true
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "$sha" 2>/dev/null || { log "commit $sha is not available"; return 1; }
+  git reset --hard "$sha" --quiet || return 1
+  git clean -fd -e .env -e storage -e bootstrap/cache -e .ssh -e resources/remotion/build -e resources/remotion/node_modules >/dev/null
+  [ -f "$STATE/env.keep" ] && cp "$STATE/env.keep" .env && chmod 640 .env
+  [ -f "$STATE/oauth-private.keep" ] && cp "$STATE/oauth-private.keep" storage/oauth-private.key
+  [ -f "$STATE/oauth-public.keep" ] && cp "$STATE/oauth-public.keep" storage/oauth-public.key
+  mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/public bootstrap/cache
+  chmod -R 775 storage bootstrap/cache 2>/dev/null || true
+  $PHP /usr/bin/composer install --no-dev --optimize-autoloader --no-interaction 2>&1 | tail -3
+  [ "${PIPESTATUS[0]}" -eq 0 ] || return 1
+  $PHP artisan config:clear >/dev/null 2>&1; $PHP artisan route:clear >/dev/null 2>&1; $PHP artisan view:clear >/dev/null 2>&1
+  return 0
+}
+finish_switch() {   # caches, workers, version marker, web server
+  local sha=$1
+  cd "$APP" || return 1
+  $PHP artisan config:cache >/dev/null && $PHP artisan route:cache >/dev/null && $PHP artisan view:cache >/dev/null || return 1
+  $PHP artisan horizon:terminate >/dev/null 2>&1 || true
+  $PHP -r 'function_exists("opcache_reset") && opcache_reset();' 2>/dev/null || true
+  printf '%s' "$sha" > public/version.txt
+  touch "$APP/public/index.php"
+  /usr/local/lsws/bin/lswsctrl restart >/dev/null 2>&1 || true
+}
+health_ok() {   # $1 expected sha; retries for about 75 seconds
+  local i body ver
+  if [ "${DEPLOY_SIMULATE_FAILURE:-}" = "health" ] && [ -f "$STATE/allow-simulation" ] && [ "${2:-}" != "no-simulate" ]; then
+    log "SIMULATED health failure (test mode)"; return 1
+  fi
+  for i in $(seq 1 15); do
+    body=$(curl -fsS -m 10 "$HEALTH" 2>/dev/null); ver=$(curl -fsS -m 10 "$VERSION_URL" 2>/dev/null)
+    if printf '%s' "$body" | grep -q '"status":"healthy"' && printf '%s' "$body" | grep -q '"ok":true' && [ "$ver" = "$1" ]; then return 0; fi
+    sleep 5
+  done
+  return 1
+}
+restore_previous() {   # automatic code rollback: only ever called when no migration ran
+  local prev=$1
+  log "restoring previous code $prev"
+  code_switch "$prev" && finish_switch "$prev" && health_ok "$prev" no-simulate
+}
 
-$PHP /usr/bin/composer install --no-dev --optimize-autoloader --no-interaction 2>&1 | tail -5
+# ---------------------------------------------------------------- manual rollback
+if [ "${1:-}" = "--rollback" ]; then
+  allow=0; [ "${2:-}" = "--allow-schema-ahead" ] && allow=1
+  cd "$APP" || exit 9
+  CUR=$(git rev-parse HEAD); TARGET=$(cat "$STATE/previous.sha" 2>/dev/null)
+  [ -n "$TARGET" ] || { echo "no previous release is recorded"; exit 3; }
+  [ "$TARGET" != "$CUR" ] || { echo "already on the previous release"; exit 3; }
+  AHEAD=$(git diff --name-only --diff-filter=A "$TARGET" "$CUR" -- database/migrations 2>/dev/null | wc -l | tr -d ' ')
+  if [ "${AHEAD:-0}" -gt 0 ] && [ "$allow" -ne 1 ]; then
+    echo "REFUSED: $AHEAD migration(s) were added since $TARGET. The database schema is newer than that code. Use --allow-schema-ahead only if you accept that."
+    hist rollback "$CUR" "$TARGET" refused "schema ahead by $AHEAD migration(s)"; exit 4
+  fi
+  setstate rolling-back; log "=== rollback $CUR -> $TARGET ==="
+  if code_switch "$TARGET" && finish_switch "$TARGET" && health_ok "$TARGET" no-simulate; then
+    echo "$CUR" > "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; echo "$CUR" > "$STATE/hold"; setstate idle
+    hist rollback "$CUR" "$TARGET" ok "code only; schema ahead by ${AHEAD:-0}"; log "=== rollback done, health ok ==="; exit 0
+  fi
+  setstate failed; hist rollback "$CUR" "$TARGET" failed "health check did not pass after rollback"; log "=== ROLLBACK FAILED ==="; exit 1
+fi
 
-# Clear caches BEFORE rebuilding (cached files fail to load after code changes)
-$PHP artisan config:clear || true
-$PHP artisan route:clear || true
-$PHP artisan view:clear || true
+# ---------------------------------------------------------------- normal deploy
+cd "$APP" || { log "no app dir"; exit 9; }
+git fetch --depth 30 origin release --quiet || { log "fetch failed (GitHub unreachable?)"; exit 0; }
+REF=origin/release
+if [ -n "${DEPLOY_REF:-}" ] && [ -f "$STATE/allow-simulation" ]; then REF=$DEPLOY_REF; log "TEST MODE: deploying $REF"; git fetch --depth 30 origin "$REF" --quiet 2>/dev/null || true; fi
+PREV=$(git rev-parse HEAD); TARGET=$(git rev-parse "$REF" 2>/dev/null) || exit 0
+[ "$PREV" = "$TARGET" ] && exit 0
+if [ "${1:-}" = "--deploy-now" ]; then rm -f "$STATE/hold"; elif [ -f "$STATE/hold" ] && [ "$(cat "$STATE/hold")" = "$TARGET" ]; then
+  [ -f "$STATE/hold.logged" ] && [ "$(cat "$STATE/hold.logged")" = "$TARGET" ] || { log "release $TARGET is on hold (it failed or was rolled back); waiting for a newer release or a manual Deploy"; echo "$TARGET" > "$STATE/hold.logged"; }
+  exit 0
+fi
+log "=== deploy start $PREV -> $TARGET ==="; setstate deploying
+echo "$PREV" > "$STATE/previous.sha.pending"
+MIGRATED=0; FAIL=""
 
-$PHP artisan migrate --force 2>&1 | tail -5
-$PHP artisan db:seed --class=PlanSeeder --force 2>&1 | tail -3 || true
-$PHP artisan config:cache
-$PHP artisan route:cache
-$PHP artisan view:cache
-$PHP artisan horizon:terminate || true
-$PHP -r 'function_exists("opcache_reset") && opcache_reset();' 2>/dev/null || true
+if ! code_switch "$TARGET"; then FAIL="code switch / composer failed"; fi
+if [ -z "$FAIL" ]; then
+  PENDING=$($PHP artisan migrate:status --pending 2>/dev/null | grep -c 'Pending' || true)
+  if [ "${PENDING:-0}" -gt 0 ]; then
+    log "$PENDING pending migration(s): taking a database dump first"
+    sudo -n /usr/local/sbin/marketing-predeploy-dump "$TARGET" > "$STATE/dump.out" 2>&1; DUMP_RC=$?
+    tail -2 "$STATE/dump.out"
+    if [ "$DUMP_RC" -ne 0 ]; then
+      FAIL="pre-migration dump failed; nothing was migrated"
+    else
+      MIGRATED=1
+      $PHP artisan migrate --force 2>&1 | tail -5
+      [ "${PIPESTATUS[0]}" -eq 0 ] || FAIL="migration failed"
+    fi
+  fi
+fi
+if [ -z "$FAIL" ]; then
+  $PHP artisan db:seed --class=PlanSeeder --force 2>&1 | tail -2 || true
+  finish_switch "$TARGET" || FAIL="cache/finish step failed"
+fi
+if [ -z "$FAIL" ] && ! health_ok "$TARGET"; then FAIL="health check failed after the switch"; fi
 
-# Expose the deployed SHA so CI's verify job can confirm convergence
-git rev-parse HEAD > public/version.txt
+if [ -z "$FAIL" ]; then
+  mv "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; rm -f "$STATE/hold" "$STATE/hold.logged"; setstate idle
+  hist deploy "$PREV" "$TARGET" ok "healthy"; log "=== deploy done, health ok ==="; exit 0
+fi
 
-touch "$APP/public/index.php"
-/usr/local/lsws/bin/lswsctrl restart >/dev/null 2>&1 || true
-echo "[$(date)] === deploy done ==="
+log "DEPLOY FAILED: $FAIL"
+if [ "$MIGRATED" -eq 0 ]; then
+  if restore_previous "$PREV"; then
+    rm -f "$STATE/previous.sha.pending"; echo "$TARGET" > "$STATE/hold"; setstate idle
+    hist deploy "$PREV" "$TARGET" rolled_back "$FAIL; previous code restored and healthy"; log "=== rolled back to $PREV, health ok ==="; exit 1
+  fi
+  echo "$TARGET" > "$STATE/hold"; setstate failed; hist deploy "$PREV" "$TARGET" failed "$FAIL; automatic restore ALSO failed"; log "=== RESTORE FAILED: needs attention ==="; exit 2
+fi
+echo "$TARGET" > "$STATE/hold"; setstate failed
+hist deploy "$PREV" "$TARGET" failed_after_migration "$FAIL; migrations ran, so nothing was restored automatically. Dump kept by marketing-predeploy-dump."
+log "=== FAILED AFTER MIGRATION: no automatic restore (database is never restored automatically) ==="; exit 3

@@ -1,0 +1,15 @@
+# Deploy safety (v2, 2026-12-17)
+
+Pull-based pipeline, unchanged in shape: push to `main` -> Tests -> `release` branch -> the VPS polls `release` every 2 minutes.
+What v2 adds on the server (these files are MIRRORS of what is installed there; copy changes to the server):
+
+| File | Installed at | Purpose |
+|---|---|---|
+| `deploy.sh` | `/home/marketing.avivahealthcare.org/deploy.sh` (user marke8170) | lock, state + history, conditional pre-migration dump, health check, automatic code rollback, `--rollback`, `--status`, `--deploy-now` |
+| `marketing-autodeploy.sh` | `/usr/local/bin/marketing-autodeploy.sh` | timer entry point; just logs and calls `deploy.sh` |
+| `marketing-predeploy-dump` | `/usr/local/sbin/marketing-predeploy-dump` (root) | verified Postgres dump, run via one sudoers rule for the site user |
+
+Rules: one deploy at a time; the previous commit is recorded first; a dump is taken before any migration and no dump means no
+migration; after the switch `/health` and `/version.txt` must match or the previous code is restored automatically. If a
+migration already ran, nothing is restored automatically (the database is never restored automatically) and the dump path is
+logged. A failed or rolled-back release is put on hold so the 2-minute poll does not retry it; a newer release lifts the hold.
