@@ -73,6 +73,13 @@ class McpToolService
             throw new \RuntimeException("MCP server '{$name}' not found or inactive.");
         }
 
+        // stdio runs a command on this host. Only an operator-provisioned
+        // (platform-wide) server may do that — a tenant-owned row is refused
+        // even if one predates the creation-time guard.
+        if ($server->transport === 'stdio' && $server->business_id !== null) {
+            throw new \RuntimeException("MCP server '{$name}' uses stdio, which only an operator may provision.");
+        }
+
         return $server;
     }
 
@@ -88,7 +95,6 @@ class McpToolService
         }
 
         $args = $server->args ?? [];
-        $env  = array_merge($_ENV, $server->env_vars ?? []);
 
         $request = json_encode([
             'jsonrpc' => '2.0',
@@ -101,7 +107,7 @@ class McpToolService
 
         try {
             $result = Process::timeout(30)
-                ->env($env)
+                ->env($server->env_vars ?? [])
                 ->input($request)
                 ->run($fullCommand);
 

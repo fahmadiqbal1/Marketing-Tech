@@ -327,19 +327,9 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/exceptions/dead-letters/{id}/retry',   [\App\Http\Controllers\OperationsController::class, 'apiRetryDeadLetter']);
             Route::post('/exceptions/dead-letters/{id}/resolve', [\App\Http\Controllers\OperationsController::class, 'apiResolveDeadLetter']);
             Route::post('/exceptions/dead-letters/{id}/abandon', [\App\Http\Controllers\OperationsController::class, 'apiAbandonDeadLetter']);
-            Route::post('/settings',                            [SettingsController::class,       'update']);
-            Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
 
-            // Per-business Telegram bot lifecycle (see TelegramController for tenant scoping).
+            // Telegram bot status (its writes are owner-only, in the tenant-admin group below).
             Route::get   ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardStatus']);
-            Route::post  ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardSave']);
-            Route::post  ('/telegram-bot/register-webhook',    [\App\Http\Controllers\TelegramController::class, 'dashboardRegister']);
-            Route::post  ('/telegram-bot/test',                [\App\Http\Controllers\TelegramController::class, 'dashboardTest']);
-            Route::post  ('/telegram-bot/pairing-code',        [\App\Http\Controllers\TelegramController::class, 'dashboardGeneratePairingCode']);
-            Route::delete('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardDisconnect']);
-            Route::post('/platform',                            [DashboardController::class,      'savePlatform']);
-            Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);
-            Route::post('/agents/{name}/prompt',                [DashboardController::class,      'apiUpdatePrompt']);
             Route::post('/knowledge',                           [DashboardController::class,      'apiKnowledgeCreate']);
 
             // Agent OS — semantic terminal (rate-limited separately below — this is for owner-typed commands).
@@ -352,10 +342,6 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post  ('/catchment/{id}/geocode',            [\App\Http\Controllers\PatientCatchmentController::class, 'geocode']);
             Route::delete('/catchment/{id}',                    [\App\Http\Controllers\PatientCatchmentController::class, 'destroy']);
             Route::delete('/knowledge/{id}',                    [DashboardController::class,      'apiKnowledgeDelete']);
-            Route::post('/custom-platforms',                    [DashboardController::class,      'apiCustomPlatformCreate']);
-            Route::delete('/custom-platforms/{id}',             [DashboardController::class,      'apiCustomPlatformDelete']);
-            Route::post('/mcp-servers',                         [DashboardController::class,      'apiMcpServerCreate']);
-            Route::delete('/mcp-servers/{id}',                  [DashboardController::class,      'apiMcpServerDelete']);
             Route::post('/pipeline/steps/{id}/skip',            [PipelineActionController::class, 'skipStep']);
             Route::post('/pipeline/jobs/{id}/retry',            [PipelineActionController::class, 'retryJob']);
             Route::post('/pipeline/jobs/{id}/promote-winner',   [PipelineActionController::class, 'promoteWinner']);
@@ -373,9 +359,6 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post('/content-calendar/{id}/fan-out',       [DashboardController::class, 'apiFanOutCalendarEntry']);
             Route::post('/hashtag-sets',                        [DashboardController::class, 'apiCreateHashtagSet']);
             Route::delete('/hashtag-sets/{id}',                 [DashboardController::class, 'apiDeleteHashtagSet']);
-            Route::post('/social-accounts',                     [DashboardController::class, 'apiUpsertSocialAccount']);
-            Route::patch('/social-accounts/{id}',               [DashboardController::class, 'apiPatchSocialAccount']);
-            Route::delete('/social-accounts/{id}',              [DashboardController::class, 'apiDeleteSocialAccount']);
 
             // Hiring: candidate resume intake + stage updates
             Route::post('/candidates/apply', [DashboardController::class, 'apiCandidateApply']);
@@ -388,24 +371,55 @@ Route::prefix('dashboard')->middleware(['auth', \App\Http\Middleware\EnsureActiv
             Route::post ('/job-postings/generate-description', [\App\Http\Controllers\HiringController::class, 'apiGenerateJobDescription']);
 
             // Social platform OAuth app credentials
-            Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);
-            Route::post('/social-credentials/{platform}/verify', [DashboardController::class, 'apiVerifySocialCredentials']);
             Route::post('/social-accounts/{id}/test', [DashboardController::class, 'apiTestSocialAccount']);
             Route::get('/social/quota-status', [DashboardController::class, 'apiSocialQuotaStatus']);
-
-            // Manual-credential platforms (no OAuth — user supplies handle+password
-            // or instance+token). Live-verified before save; never dummy-green.
-            Route::post('/social/bluesky/connect',  [DashboardController::class, 'apiConnectBluesky']);
-            Route::post('/social/mastodon/connect', [DashboardController::class, 'apiConnectMastodon']);
 
             // Intelligence layer
             Route::get('/intelligence/stats', [DashboardController::class, 'apiIntelligenceStats']);
         });
 
+        // ── Owner-only: anything that holds a client's keys or widens what agents
+        // can reach (see IsTenantAdmin). Staff logins keep the day-to-day work.
+        Route::middleware(['tenant-admin', 'throttle:200,1'])->group(function () {
+            Route::post('/settings',                            [SettingsController::class,       'update']);
+            Route::post('/platform',                           [DashboardController::class,      'savePlatform']);
+            Route::post('/test-connection',                     [DashboardController::class,      'testConnection']);
+            Route::post('/agents/{name}/prompt',                [DashboardController::class,      'apiUpdatePrompt']);
+
+            // Per-business Telegram bot lifecycle (see TelegramController for tenant scoping).
+            Route::post  ('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardSave']);
+            Route::post  ('/telegram-bot/register-webhook',    [\App\Http\Controllers\TelegramController::class, 'dashboardRegister']);
+            Route::post  ('/telegram-bot/test',                [\App\Http\Controllers\TelegramController::class, 'dashboardTest']);
+            Route::post  ('/telegram-bot/pairing-code',        [\App\Http\Controllers\TelegramController::class, 'dashboardGeneratePairingCode']);
+            Route::delete('/telegram-bot',                     [\App\Http\Controllers\TelegramController::class, 'dashboardDisconnect']);
+
+            Route::post('/mcp-servers',                        [DashboardController::class,      'apiMcpServerCreate']);
+            Route::delete('/mcp-servers/{id}',                  [DashboardController::class,      'apiMcpServerDelete']);
+
+            Route::post('/social-accounts',                     [DashboardController::class, 'apiUpsertSocialAccount']);
+            Route::patch('/social-accounts/{id}',               [DashboardController::class, 'apiPatchSocialAccount']);
+            Route::delete('/social-accounts/{id}',              [DashboardController::class, 'apiDeleteSocialAccount']);
+            Route::post('/social-credentials', [DashboardController::class, 'apiStoreSocialCredentials']);
+            Route::post('/social-credentials/{platform}/verify', [DashboardController::class, 'apiVerifySocialCredentials']);
+
+            // Manual-credential platforms (no OAuth — user supplies handle+password
+            // or instance+token). Live-verified before save; never dummy-green.
+            Route::post('/social/bluesky/connect',  [DashboardController::class, 'apiConnectBluesky']);
+            Route::post('/social/mastodon/connect', [DashboardController::class, 'apiConnectMastodon']);
+        });
+
+        // ── Operator-only: platform-wide resources (SMTP/Stripe config, the shared
+        // custom AI platform registry). A client owner must never change what every
+        // other client depends on, e.g. where password-reset mail is sent.
+        Route::middleware([\App\Http\Middleware\IsSuperAdmin::class, 'throttle:200,1'])->group(function () {
+            Route::post('/integrations',                        [SettingsController::class,       'saveIntegrations']);
+            Route::post('/custom-platforms',                    [DashboardController::class,      'apiCustomPlatformCreate']);
+            Route::delete('/custom-platforms/{id}',             [DashboardController::class,      'apiCustomPlatformDelete']);
+        });
+
         // ── Heavy / expensive operations ──────────────────────────────────────────
         Route::middleware('throttle:60,1')->group(function () {
-            Route::post('/knowledge/github', [DashboardController::class, 'apiKnowledgeGitHub']);
-
+            Route::post('/knowledge/github', [DashboardController::class, 'apiKnowledgeGitHub'])->middleware('tenant-admin');
             // Social media — heavy ops
             Route::post('/content-calendar/{id}/publish',       [DashboardController::class, 'apiPublishCalendarEntry']);
         });

@@ -468,23 +468,17 @@
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
                         <option value="sse">SSE</option>
                         <option value="http">HTTP</option>
-                        <option value="stdio">stdio</option>
                     </select>
                 </div>
             </div>
-            <div x-show="newMcp.transport !== 'stdio'">
+            <div>
                 <label class="text-xs text-slate-400 mb-1 block">Server URL <span class="text-red-400">*</span></label>
                 <input type="url" x-model="newMcp.url" placeholder="https://mcp.example.com"
                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
             </div>
-            <div x-show="newMcp.transport === 'stdio'">
-                <label class="text-xs text-slate-400 mb-1 block">Command <span class="text-red-400">*</span></label>
-                <input type="text" x-model="newMcp.command" placeholder="npx @modelcontextprotocol/server-filesystem"
-                       class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition font-mono">
-            </div>
             <div x-show="mcpError" class="text-xs text-red-400" x-text="mcpError"></div>
             <div class="flex gap-3">
-                <button @click="showMcpForm = false; newMcp = {name:'',transport:'sse',command:'',url:''}; mcpError = ''"
+                <button @click="showMcpForm = false; newMcp = {name:'',transport:'sse',url:''}; mcpError = ''"
                         class="px-3 py-2 border border-slate-700 text-slate-400 text-sm rounded-lg hover:border-slate-500 hover:text-white transition">Cancel</button>
                 <button @click="addMcpServer()" :disabled="saving.mcp"
                         class="px-4 py-2 bg-brand-600/80 hover:bg-brand-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
@@ -779,7 +773,7 @@ function settingsApp() {
         mcpServers: [],
         showMcpForm: false,
         mcpError: '',
-        newMcp: { name: '', transport: 'sse', command: '', url: '' },
+        newMcp: { name: '', transport: 'sse', url: '' },
 
         async init() {
             try {
@@ -959,13 +953,12 @@ function settingsApp() {
         async addMcpServer() {
             this.mcpError = '';
             if (!this.newMcp.name) { this.mcpError = 'Name is required.'; return; }
-            if (this.newMcp.transport !== 'stdio' && !this.newMcp.url) { this.mcpError = 'URL is required for SSE/HTTP transport.'; return; }
-            if (this.newMcp.transport === 'stdio' && !this.newMcp.command) { this.mcpError = 'Command is required for stdio transport.'; return; }
+            if (!this.newMcp.url) { this.mcpError = 'Server URL is required.'; return; }
             this.saving.mcp = true;
             try {
                 await apiPost('/dashboard/api/mcp-servers', this.newMcp);
                 this.showMcpForm = false;
-                this.newMcp = { name: '', transport: 'sse', command: '', url: '' };
+                this.newMcp = { name: '', transport: 'sse', url: '' };
                 showToast('MCP server added. Tool discovery queued.', 'success');
                 await this.loadMcpServers();
             } catch(e) {

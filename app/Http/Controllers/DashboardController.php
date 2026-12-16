@@ -1062,16 +1062,15 @@ class DashboardController extends Controller
     {
         $validated = $request->validate([
             'name'      => 'required|string|max:100',
-            'transport' => 'required|in:stdio,sse,http',
-            'command'   => 'nullable|string|max:500',
-            'url'       => 'nullable|url|max:500',
-            'args'      => 'nullable|array',
-            'env_vars'  => 'nullable|array',
+            // No stdio here: that runs a command on our hosts. stdio servers are
+            // operator-provisioned only (media:register-mcp).
+            'transport' => 'required|in:sse,http',
+            'url'       => 'required|url|max:500',
         ]);
 
         // A server created from a tenant's own dashboard is theirs alone —
         // platform-wide (business_id null) servers are operator-provisioned
-        // only (e.g. media:register-mcp), never created through this endpoint.
+        // only, never created through this endpoint.
         $validated['business_id'] = \Illuminate\Support\Facades\Auth::user()->business_id;
 
         $server = McpServer::create($validated);

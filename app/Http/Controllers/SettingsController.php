@@ -21,6 +21,18 @@ class SettingsController extends Controller
         'OMNIVOICE_TOKEN',
     ];
 
+    /**
+     * Deployment-wide settings, written to the shared environment file. They
+     * affect every client, so only a platform operator (superadmin) may change
+     * them. A client owner saving their own API keys posts these fields too, so
+     * they are ignored rather than rejected.
+     */
+    private const DEPLOYMENT_FIELDS = [
+        'APP_URL', 'APP_DEBUG', 'APP_ENV',
+        'QUEUE_CONNECTION', 'CACHE_STORE',
+        'OMNIVOICE_BASE_URL', 'VIDEO_GEN_ENABLED',
+    ];
+
     /** Provider mapping for secrets */
     private const PROVIDER_MAP = [
         'OPENAI_API_KEY'    => 'openai',
@@ -52,7 +64,7 @@ class SettingsController extends Controller
 
     public function __construct(private readonly ApiCredentialService $credentials)
     {
-        $this->envPath = base_path('.env');
+        $this->envPath = app()->environmentFilePath();
     }
 
     public function index()
@@ -92,13 +104,11 @@ class SettingsController extends Controller
     public function update(Request $request): JsonResponse
     {
         $secretFields = self::SECRET_FIELDS;
-        $nonSecretAllowed = [
-            'APP_URL', 'APP_DEBUG', 'APP_ENV',
-            'QUEUE_CONNECTION', 'CACHE_STORE',
-            'OMNIVOICE_BASE_URL', 'VIDEO_GEN_ENABLED',
-        ];
+        $allowed = $request->user()->isSuperAdmin()
+            ? array_merge($secretFields, self::DEPLOYMENT_FIELDS)
+            : $secretFields;
 
-        $data = $request->only(array_merge($secretFields, $nonSecretAllowed));
+        $data = $request->only($allowed);
 
         if (empty($data)) {
             return response()->json(['error' => 'No valid fields provided'], 422);

@@ -31,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'feature'         => \App\Http\Middleware\RequiresFeature::class,
             'careers-domain'  => \App\Http\Middleware\EnsureCareersDomain::class,
+            'tenant-admin'    => \App\Http\Middleware\IsTenantAdmin::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
