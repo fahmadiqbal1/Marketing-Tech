@@ -15,7 +15,7 @@
          x-transition:leave-end="opacity-0 translate-y-2"
          class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 px-5 py-3 rounded-xl bg-amber-500/20 border border-amber-500/40 shadow-2xl text-sm backdrop-blur-sm">
         <span class="text-amber-300 font-medium">You have unsaved changes</span>
-        <button @click="saveSysSettings()"
+        <button x-show="canManage" @click="saveSysSettings()"
                 class="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold rounded-lg transition-colors">
             Save Now
         </button>
@@ -72,7 +72,7 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('openai')" :disabled="saving.openai"
+                    <button x-show="canManage" @click="savePlatform('openai')" :disabled="saving.openai"
                             class="flex-1 py-2 bg-emerald-600/80 hover:bg-emerald-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.openai" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.openai ? 'Saving...' : 'Save Config'"></span>
@@ -134,7 +134,7 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('anthropic')" :disabled="saving.anthropic"
+                    <button x-show="canManage" @click="savePlatform('anthropic')" :disabled="saving.anthropic"
                             class="flex-1 py-2 bg-violet-600/80 hover:bg-violet-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.anthropic" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.anthropic ? 'Saving...' : 'Save Config'"></span>
@@ -196,7 +196,7 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('gemini')" :disabled="saving.gemini"
+                    <button x-show="canManage" @click="savePlatform('gemini')" :disabled="saving.gemini"
                             class="flex-1 py-2 bg-blue-600/80 hover:bg-blue-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.gemini" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.gemini ? 'Saving...' : 'Save Config'"></span>
@@ -676,7 +676,7 @@
                 <div><div class="text-slate-500 text-xs uppercase mb-1">Database</div><div x-text="sysForm.DB_DATABASE || '–'"></div></div>
             </div>
         </div>
-        <button @click="saveSysSettings()" :disabled="saving.system"
+        <button x-show="canManage" @click="saveSysSettings()" :disabled="saving.system"
                 class="px-4 py-2 bg-brand-600/80 hover:bg-brand-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
             <span x-show="saving.system" class="inline-block animate-spin text-sm">↻</span>
             <span x-text="saving.system ? 'Saving...' : 'Save Application Settings'"></span>
