@@ -56,16 +56,31 @@ setstate() { echo "$1" > "$STATE/state"; }
 code_switch() {
   local sha=$1
   cd "$APP" || return 1
-  [ -f .env ] && cp .env "$STATE/env.keep" && chmod 600 "$STATE/env.keep"
-  [ -f storage/oauth-private.key ] && cp storage/oauth-private.key "$STATE/oauth-private.keep" && chmod 600 "$STATE/oauth-private.keep"
-  [ -f storage/oauth-public.key ] && cp storage/oauth-public.key "$STATE/oauth-public.keep"
+  # Preserve the live config before touching the tree. Copies left by an earlier run are discarded first so they can never
+  # be restored as if this run's copy had succeeded, and a failed copy stops the switch before anything changes.
+  rm -f "$STATE/env.keep" "$STATE/oauth-private.keep" "$STATE/oauth-public.keep"
+  if [ -f .env ]; then
+    cp .env "$STATE/env.keep" && chmod 600 "$STATE/env.keep" || { log "could not preserve the environment file"; return 1; }
+  fi
+  if [ -f storage/oauth-private.key ]; then
+    cp storage/oauth-private.key "$STATE/oauth-private.keep" && chmod 600 "$STATE/oauth-private.keep" || { log "could not preserve the OAuth private key"; return 1; }
+  fi
+  if [ -f storage/oauth-public.key ]; then
+    cp storage/oauth-public.key "$STATE/oauth-public.keep" || { log "could not preserve the OAuth public key"; return 1; }
+  fi
   git fetch --depth 30 origin release --quiet 2>/dev/null || true
   git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "$sha" 2>/dev/null || { log "commit $sha is not available"; return 1; }
   git reset --hard "$sha" --quiet || return 1
   git clean -fd -e .env -e storage -e bootstrap/cache -e .ssh -e resources/remotion/build -e resources/remotion/node_modules >/dev/null
-  [ -f "$STATE/env.keep" ] && cp "$STATE/env.keep" .env && chmod 640 .env
-  [ -f "$STATE/oauth-private.keep" ] && cp "$STATE/oauth-private.keep" storage/oauth-private.key
-  [ -f "$STATE/oauth-public.keep" ] && cp "$STATE/oauth-public.keep" storage/oauth-public.key
+  if [ -f "$STATE/env.keep" ]; then
+    cp "$STATE/env.keep" .env && chmod 640 .env || { log "could not restore the environment file"; return 1; }
+  fi
+  if [ -f "$STATE/oauth-private.keep" ]; then
+    cp "$STATE/oauth-private.keep" storage/oauth-private.key || { log "could not restore the OAuth private key"; return 1; }
+  fi
+  if [ -f "$STATE/oauth-public.keep" ]; then
+    cp "$STATE/oauth-public.keep" storage/oauth-public.key || { log "could not restore the OAuth public key"; return 1; }
+  fi
   mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/public bootstrap/cache
   chmod -R 775 storage bootstrap/cache 2>/dev/null || true
   # the recursive chmod above leaves the restored OAuth keys group/world readable (and executable)
@@ -109,8 +124,18 @@ if [ "${1:-}" = "--rollback" ]; then
   allow=0; [ "${2:-}" = "--allow-schema-ahead" ] && allow=1
   cd "$APP" || exit 9
   CUR=$(git rev-parse HEAD); TARGET=$(cat "$STATE/previous.sha" 2>/dev/null)
+  # A rollback that failed part-way (the code may already be at the target) is finished from its recorded source and target.
+  RB_RESUME=0
+  # (state is "rolling-back" when the run was killed mid-way; the flock above rules out one still running)
+  RB_STATE=$(cat "$STATE/state" 2>/dev/null)
+  if { [ "$RB_STATE" = failed ] || [ "$RB_STATE" = rolling-back ]; } && [ -s "$STATE/rollback.pending" ]; then
+    read -r RB_SRC RB_DST < "$STATE/rollback.pending"
+    if [ "$CUR" = "$RB_SRC" ] || [ "$CUR" = "$RB_DST" ]; then
+      CUR=$RB_SRC; TARGET=$RB_DST; RB_RESUME=1; log "resuming the failed rollback $CUR -> $TARGET"
+    fi
+  fi
   [ -n "$TARGET" ] || { echo "no previous release is recorded"; exit 3; }
-  [ "$TARGET" != "$CUR" ] || { echo "already on the previous release"; exit 3; }
+  [ "$RB_RESUME" -eq 1 ] || [ "$TARGET" != "$CUR" ] || { echo "already on the previous release"; exit 3; }
   git cat-file -e "$TARGET^{commit}" 2>/dev/null || git fetch --quiet origin "$TARGET" 2>/dev/null || true
   # a failed comparison must not read as "no migrations were added"
   if DIFF=$(git diff --name-only --diff-filter=A "$TARGET" "$CUR" -- database/migrations 2>/dev/null); then
@@ -126,10 +151,12 @@ if [ "${1:-}" = "--rollback" ]; then
     fi
     hist rollback "$CUR" "$TARGET" refused "schema ahead by $AHEAD migration(s)"; exit 4
   fi
+  # without the record an interrupted rollback could not be resumed, so do not start one
+  echo "$CUR $TARGET" > "$STATE/rollback.pending" || { echo "could not record the rollback; nothing was changed"; exit 5; }
   setstate rolling-back; log "=== rollback $CUR -> $TARGET ==="
   if code_switch "$TARGET" && finish_switch "$TARGET" && health_ok "$TARGET" no-simulate; then
     echo "$CUR" > "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; echo "$CUR" > "$STATE/hold"
-    rm -f "$STATE/previous.sha.pending" "$STATE/migrated.pending"; setstate idle
+    rm -f "$STATE/previous.sha.pending" "$STATE/migrated.pending" "$STATE/rollback.pending"; setstate idle
     hist rollback "$CUR" "$TARGET" ok "code only; schema ahead by $AHEAD"; log "=== rollback done, health ok ==="; exit 0
   fi
   # a failed rollback still holds the release we tried to leave, or the next poll would simply redeploy it
@@ -157,6 +184,7 @@ if [ "${1:-}" = "--deploy-now" ]; then rm -f "$STATE/hold"; elif [ -f "$STATE/ho
   exit 0
 fi
 log "=== deploy start $PREV -> $TARGET ==="; setstate deploying
+rm -f "$STATE/rollback.pending"   # a deploy supersedes any rollback that was left unfinished
 echo "$PREV" > "$STATE/previous.sha.pending"
 MIGRATED=0; FAIL=""
 if [ "$RESUME" -eq 1 ]; then
@@ -181,8 +209,11 @@ if [ -z "$FAIL" ]; then
       tail -2 "$STATE/dump.out"
       if [ "$DUMP_RC" -ne 0 ]; then
         FAIL="pre-migration dump failed; nothing was migrated"
+      elif ! echo 1 > "$STATE/migrated.pending"; then
+        # without the marker a later retry could not tell the schema had moved, and might restore old code over it
+        FAIL="could not record the migration marker; nothing was migrated"
       else
-        MIGRATED=1; echo 1 > "$STATE/migrated.pending"
+        MIGRATED=1
         $PHP artisan migrate --force 2>&1 | tail -5
         [ "${PIPESTATUS[0]}" -eq 0 ] || FAIL="migration failed"
       fi
