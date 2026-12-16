@@ -13,3 +13,9 @@ Rules: one deploy at a time; the previous commit is recorded first; a dump is ta
 migration; after the switch `/health` and `/version.txt` must match or the previous code is restored automatically. If a
 migration already ran, nothing is restored automatically (the database is never restored automatically) and the dump path is
 logged. A failed or rolled-back release is put on hold so the 2-minute poll does not retry it; a newer release lifts the hold.
+
+After a deploy that failed once migrations had run: `previous.sha` is advanced to the release that was running before it, so
+`--rollback` targets that release (it still refuses while migrations were added since, unless `--allow-schema-ahead`), and
+`--deploy-now` finishes the deploy (caches, workers, health) instead of exiting because the code is already switched. An
+unreadable `migrate:status` is treated as a failure, never as "nothing pending". The dump helper removes a partial file on any
+failure and verifies the whole archive, not just its table of contents.

@@ -12,9 +12,14 @@ ENVF=/home/marketing.avivahealthcare.org/public_html/.env
 DB=$(grep -E '^DB_DATABASE=' "$ENVF" | head -1 | cut -d= -f2- | tr -d "\"' \r")
 [[ $DB =~ ^[A-Za-z0-9_]+$ ]] || { echo "cannot determine database name" >&2; exit 3; }
 OUT="$DIR/$(date +%Y%m%d-%H%M%S)-before-${COMMIT:0:12}.dump"
+# any exit before the dump is verified (failed docker exec, empty or unreadable file) removes the partial file
+VERIFIED=0
+trap '[ "$VERIFIED" -eq 1 ] || rm -f -- "$OUT"' EXIT
 docker exec marketing-postgres sh -c 'pg_dump -U "${POSTGRES_USER:-postgres}" -Fc -d "'"$DB"'"' > "$OUT"
-[ -s "$OUT" ] || { rm -f "$OUT"; echo "dump is empty" >&2; exit 4; }
-# read the archive's table of contents back: proves the file is a complete, readable dump
-docker exec -i marketing-postgres pg_restore -l < "$OUT" > /dev/null || { rm -f "$OUT"; echo "dump failed verification" >&2; exit 5; }
+[ -s "$OUT" ] || { echo "dump is empty" >&2; exit 4; }
+# Read the WHOLE archive back, table data included, into a discarded SQL stream (no database connection, nothing is
+# restored). Listing only the table of contents would pass a dump whose data blocks are truncated or corrupt.
+docker exec -i marketing-postgres pg_restore -f - < "$OUT" > /dev/null || { echo "dump failed verification" >&2; exit 5; }
+VERIFIED=1
 ls -1t "$DIR"/*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f --
 echo "dump ok: $(basename "$OUT") $(du -h "$OUT" | cut -f1)"

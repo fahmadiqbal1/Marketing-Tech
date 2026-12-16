@@ -5,7 +5,8 @@
 #   deploy.sh               deploy origin/release (what CI promoted after green tests)
 #   deploy.sh --rollback [--allow-schema-ahead]
 #                           put the PREVIOUS deployed commit back (code only; the database is never restored)
-#   deploy.sh --deploy-now  deploy origin/release immediately, even if that release is on hold
+#   deploy.sh --deploy-now  deploy origin/release immediately, even if that release is on hold; if the last deploy FAILED
+#                           part-way (code already switched) it is finished, not skipped because HEAD already matches
 #   deploy.sh --status      print state as JSON
 #
 # A release that failed or was rolled back is put on HOLD: the 2-minute poll will not retry it. A newer release (or
@@ -19,7 +20,8 @@
 #   * after switching, /health must be ok and /version.txt must equal the new commit, else:
 #       - no migration ran  -> the previous code is put back automatically and verified
 #       - a migration ran   -> NOTHING is restored automatically (a code rollback could break the newer schema and the
-#                              database is never restored automatically); the dump path is logged for the owner
+#                              database is never restored automatically); the dump path is logged for the owner, and the
+#                              predecessor is recorded as previous.sha so --rollback targets it
 #   * a manual rollback refuses when migrations were added since the target commit unless --allow-schema-ahead is given
 set -uo pipefail
 BASE=/home/marketing.avivahealthcare.org
@@ -66,6 +68,9 @@ code_switch() {
   [ -f "$STATE/oauth-public.keep" ] && cp "$STATE/oauth-public.keep" storage/oauth-public.key
   mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/public bootstrap/cache
   chmod -R 775 storage bootstrap/cache 2>/dev/null || true
+  # the recursive chmod above leaves the restored OAuth keys group/world readable (and executable)
+  if [ -f storage/oauth-private.key ]; then chmod 600 storage/oauth-private.key; fi
+  if [ -f storage/oauth-public.key ]; then chmod 644 storage/oauth-public.key; fi
   $PHP /usr/bin/composer install --no-dev --optimize-autoloader --no-interaction 2>&1 | tail -3
   [ "${PIPESTATUS[0]}" -eq 0 ] || return 1
   $PHP artisan config:clear >/dev/null 2>&1; $PHP artisan route:clear >/dev/null 2>&1; $PHP artisan view:clear >/dev/null 2>&1
@@ -106,17 +111,29 @@ if [ "${1:-}" = "--rollback" ]; then
   CUR=$(git rev-parse HEAD); TARGET=$(cat "$STATE/previous.sha" 2>/dev/null)
   [ -n "$TARGET" ] || { echo "no previous release is recorded"; exit 3; }
   [ "$TARGET" != "$CUR" ] || { echo "already on the previous release"; exit 3; }
-  AHEAD=$(git diff --name-only --diff-filter=A "$TARGET" "$CUR" -- database/migrations 2>/dev/null | wc -l | tr -d ' ')
-  if [ "${AHEAD:-0}" -gt 0 ] && [ "$allow" -ne 1 ]; then
-    echo "REFUSED: $AHEAD migration(s) were added since $TARGET. The database schema is newer than that code. Use --allow-schema-ahead only if you accept that."
+  git cat-file -e "$TARGET^{commit}" 2>/dev/null || git fetch --quiet origin "$TARGET" 2>/dev/null || true
+  # a failed comparison must not read as "no migrations were added"
+  if DIFF=$(git diff --name-only --diff-filter=A "$TARGET" "$CUR" -- database/migrations 2>/dev/null); then
+    AHEAD=$(printf '%s' "$DIFF" | grep -c . || true)
+  else
+    AHEAD=unknown
+  fi
+  if [ "$AHEAD" != 0 ] && [ "$allow" -ne 1 ]; then
+    if [ "$AHEAD" = unknown ]; then
+      echo "REFUSED: could not compare migrations between $TARGET and $CUR, so the schema guard cannot be checked. Use --allow-schema-ahead only if you accept that."
+    else
+      echo "REFUSED: $AHEAD migration(s) were added since $TARGET. The database schema is newer than that code. Use --allow-schema-ahead only if you accept that."
+    fi
     hist rollback "$CUR" "$TARGET" refused "schema ahead by $AHEAD migration(s)"; exit 4
   fi
   setstate rolling-back; log "=== rollback $CUR -> $TARGET ==="
   if code_switch "$TARGET" && finish_switch "$TARGET" && health_ok "$TARGET" no-simulate; then
-    echo "$CUR" > "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; echo "$CUR" > "$STATE/hold"; setstate idle
-    hist rollback "$CUR" "$TARGET" ok "code only; schema ahead by ${AHEAD:-0}"; log "=== rollback done, health ok ==="; exit 0
+    echo "$CUR" > "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; echo "$CUR" > "$STATE/hold"
+    rm -f "$STATE/previous.sha.pending" "$STATE/migrated.pending"; setstate idle
+    hist rollback "$CUR" "$TARGET" ok "code only; schema ahead by $AHEAD"; log "=== rollback done, health ok ==="; exit 0
   fi
-  setstate failed; hist rollback "$CUR" "$TARGET" failed "health check did not pass after rollback"; log "=== ROLLBACK FAILED ==="; exit 1
+  # a failed rollback still holds the release we tried to leave, or the next poll would simply redeploy it
+  echo "$CUR" > "$STATE/hold"; setstate failed; hist rollback "$CUR" "$TARGET" failed "health check did not pass after rollback"; log "=== ROLLBACK FAILED ==="; exit 1
 fi
 
 # ---------------------------------------------------------------- normal deploy
@@ -125,7 +142,16 @@ git fetch --depth 30 origin release --quiet || { log "fetch failed (GitHub unrea
 REF=origin/release
 if [ -n "${DEPLOY_REF:-}" ] && [ -f "$STATE/allow-simulation" ]; then REF=$DEPLOY_REF; log "TEST MODE: deploying $REF"; git fetch --depth 30 origin "$REF" --quiet 2>/dev/null || true; fi
 PREV=$(git rev-parse HEAD); TARGET=$(git rev-parse "$REF" 2>/dev/null) || exit 0
-[ "$PREV" = "$TARGET" ] && exit 0
+RESUME=0
+if [ "$PREV" = "$TARGET" ]; then
+  # Already on the target, so normally nothing to do. After a deploy that failed part-way the code switch (and maybe the
+  # migrations) already happened and only the finish/health step did not, so an explicit --deploy-now finishes it.
+  if [ "${1:-}" = "--deploy-now" ] && [ "$(cat "$STATE/state" 2>/dev/null)" = failed ] && [ -s "$STATE/previous.sha.pending" ]; then
+    RESUME=1; PREV=$(cat "$STATE/previous.sha.pending"); log "resuming the failed deploy of $TARGET (predecessor $PREV)"
+  else
+    exit 0
+  fi
+fi
 if [ "${1:-}" = "--deploy-now" ]; then rm -f "$STATE/hold"; elif [ -f "$STATE/hold" ] && [ "$(cat "$STATE/hold")" = "$TARGET" ]; then
   [ -f "$STATE/hold.logged" ] && [ "$(cat "$STATE/hold.logged")" = "$TARGET" ] || { log "release $TARGET is on hold (it failed or was rolled back); waiting for a newer release or a manual Deploy"; echo "$TARGET" > "$STATE/hold.logged"; }
   exit 0
@@ -133,20 +159,33 @@ fi
 log "=== deploy start $PREV -> $TARGET ==="; setstate deploying
 echo "$PREV" > "$STATE/previous.sha.pending"
 MIGRATED=0; FAIL=""
+if [ "$RESUME" -eq 1 ]; then
+  # a migration that ran in the failed attempt means the schema is ahead of any older code, whatever this attempt does
+  if [ "$(cat "$STATE/migrated.pending" 2>/dev/null)" = 1 ]; then MIGRATED=1; fi
+else
+  rm -f "$STATE/migrated.pending"
+fi
 
 if ! code_switch "$TARGET"; then FAIL="code switch / composer failed"; fi
 if [ -z "$FAIL" ]; then
-  PENDING=$($PHP artisan migrate:status --pending 2>/dev/null | grep -c 'Pending' || true)
-  if [ "${PENDING:-0}" -gt 0 ]; then
-    log "$PENDING pending migration(s): taking a database dump first"
-    sudo -n /usr/local/sbin/marketing-predeploy-dump "$TARGET" > "$STATE/dump.out" 2>&1; DUMP_RC=$?
-    tail -2 "$STATE/dump.out"
-    if [ "$DUMP_RC" -ne 0 ]; then
-      FAIL="pre-migration dump failed; nothing was migrated"
-    else
-      MIGRATED=1
-      $PHP artisan migrate --force 2>&1 | tail -5
-      [ "${PIPESTATUS[0]}" -eq 0 ] || FAIL="migration failed"
+  # an unreadable migration status must never count as "nothing pending": that would skip both the dump and the migrations
+  STATUS_OUT=$($PHP artisan migrate:status --pending 2>&1); STATUS_RC=$?
+  if [ "$STATUS_RC" -ne 0 ]; then
+    printf '%s\n' "$STATUS_OUT" | tail -3
+    FAIL="could not read migration status (exit $STATUS_RC); nothing was migrated"
+  else
+    PENDING=$(printf '%s\n' "$STATUS_OUT" | grep -c 'Pending' || true)
+    if [ "${PENDING:-0}" -gt 0 ]; then
+      log "$PENDING pending migration(s): taking a database dump first"
+      sudo -n /usr/local/sbin/marketing-predeploy-dump "$TARGET" > "$STATE/dump.out" 2>&1; DUMP_RC=$?
+      tail -2 "$STATE/dump.out"
+      if [ "$DUMP_RC" -ne 0 ]; then
+        FAIL="pre-migration dump failed; nothing was migrated"
+      else
+        MIGRATED=1; echo 1 > "$STATE/migrated.pending"
+        $PHP artisan migrate --force 2>&1 | tail -5
+        [ "${PIPESTATUS[0]}" -eq 0 ] || FAIL="migration failed"
+      fi
     fi
   fi
 fi
@@ -157,18 +196,21 @@ fi
 if [ -z "$FAIL" ] && ! health_ok "$TARGET"; then FAIL="health check failed after the switch"; fi
 
 if [ -z "$FAIL" ]; then
-  mv "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; rm -f "$STATE/hold" "$STATE/hold.logged"; setstate idle
+  mv "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; rm -f "$STATE/hold" "$STATE/hold.logged" "$STATE/migrated.pending"; setstate idle
   hist deploy "$PREV" "$TARGET" ok "healthy"; log "=== deploy done, health ok ==="; exit 0
 fi
 
 log "DEPLOY FAILED: $FAIL"
 if [ "$MIGRATED" -eq 0 ]; then
   if restore_previous "$PREV"; then
-    rm -f "$STATE/previous.sha.pending"; echo "$TARGET" > "$STATE/hold"; setstate idle
+    rm -f "$STATE/previous.sha.pending" "$STATE/migrated.pending"; echo "$TARGET" > "$STATE/hold"; setstate idle
     hist deploy "$PREV" "$TARGET" rolled_back "$FAIL; previous code restored and healthy"; log "=== rolled back to $PREV, health ok ==="; exit 1
   fi
   echo "$TARGET" > "$STATE/hold"; setstate failed; hist deploy "$PREV" "$TARGET" failed "$FAIL; automatic restore ALSO failed"; log "=== RESTORE FAILED: needs attention ==="; exit 2
 fi
+# The migrated release is what is on disk now, so it is "current" and its predecessor is what --rollback must target
+# (previous.sha otherwise only advances on success and would still name the release before that one).
+cp "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"
 echo "$TARGET" > "$STATE/hold"; setstate failed
 hist deploy "$PREV" "$TARGET" failed_after_migration "$FAIL; migrations ran, so nothing was restored automatically. Dump kept by marketing-predeploy-dump."
 log "=== FAILED AFTER MIGRATION: no automatic restore (database is never restored automatically) ==="; exit 3
