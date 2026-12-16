@@ -15,7 +15,7 @@
          x-transition:leave-end="opacity-0 translate-y-2"
          class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 px-5 py-3 rounded-xl bg-amber-500/20 border border-amber-500/40 shadow-2xl text-sm backdrop-blur-sm">
         <span class="text-amber-300 font-medium">You have unsaved changes</span>
-        <button @click="saveSysSettings()"
+        <button x-show="canManage" @click="saveSysSettings()"
                 class="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold rounded-lg transition-colors">
             Save Now
         </button>
@@ -49,7 +49,7 @@
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">API Key</label>
                     <div class="relative">
-                        <input :type="showKey.openai ? 'text' : 'password'" x-model="forms.openai.api_key"
+                        <input :type="showKey.openai ? 'text' : 'password'" :disabled="!canManage" x-model="forms.openai.api_key"
                                @input="fieldErrors.openai_key = ''"
                                placeholder="sk-..."
                                class="w-full bg-slate-900 border rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none transition"
@@ -64,7 +64,7 @@
                 </div>
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Default Model</label>
-                    <select x-model="forms.openai.model"
+                    <select :disabled="!canManage" x-model="forms.openai.model"
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
                         <option value="gpt-4o">gpt-4o (Recommended)</option>
                         <option value="gpt-4o-mini">gpt-4o-mini (Fast)</option>
@@ -72,12 +72,12 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('openai')" :disabled="saving.openai"
+                    <button x-show="canManage" @click="savePlatform('openai')" :disabled="saving.openai"
                             class="flex-1 py-2 bg-emerald-600/80 hover:bg-emerald-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.openai" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.openai ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('openai')" :disabled="testing.openai"
+                    <button @click="testConnection('openai')" x-show="canManage" :disabled="testing.openai"
                             class="px-3 py-2 border border-emerald-500/40 text-emerald-400 text-sm rounded-lg hover:bg-emerald-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.openai">⚡</span>
@@ -111,7 +111,7 @@
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">API Key</label>
                     <div class="relative">
-                        <input :type="showKey.anthropic ? 'text' : 'password'" x-model="forms.anthropic.api_key"
+                        <input :type="showKey.anthropic ? 'text' : 'password'" :disabled="!canManage" x-model="forms.anthropic.api_key"
                                @input="fieldErrors.anthropic_key = ''"
                                placeholder="sk-ant-..."
                                class="w-full bg-slate-900 border rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none transition"
@@ -126,7 +126,7 @@
                 </div>
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Default Model</label>
-                    <select x-model="forms.anthropic.model"
+                    <select :disabled="!canManage" x-model="forms.anthropic.model"
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-violet-500">
                         <option value="claude-opus-4-5">claude-opus-4-5 (Best)</option>
                         <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (Fast)</option>
@@ -134,12 +134,12 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('anthropic')" :disabled="saving.anthropic"
+                    <button x-show="canManage" @click="savePlatform('anthropic')" :disabled="saving.anthropic"
                             class="flex-1 py-2 bg-violet-600/80 hover:bg-violet-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.anthropic" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.anthropic ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('anthropic')" :disabled="testing.anthropic"
+                    <button @click="testConnection('anthropic')" x-show="canManage" :disabled="testing.anthropic"
                             class="px-3 py-2 border border-violet-500/40 text-violet-400 text-sm rounded-lg hover:bg-violet-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.anthropic">⚡</span>
@@ -173,7 +173,7 @@
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">API Key</label>
                     <div class="relative">
-                        <input :type="showKey.gemini ? 'text' : 'password'" x-model="forms.gemini.api_key"
+                        <input :type="showKey.gemini ? 'text' : 'password'" :disabled="!canManage" x-model="forms.gemini.api_key"
                                @input="fieldErrors.gemini_key = ''"
                                placeholder="AIza..."
                                class="w-full bg-slate-900 border rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none transition"
@@ -188,7 +188,7 @@
                 </div>
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Default Model</label>
-                    <select x-model="forms.gemini.model"
+                    <select :disabled="!canManage" x-model="forms.gemini.model"
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
                         <option value="gemini-2.0-flash">gemini-2.0-flash (Recommended)</option>
                         <option value="gemini-1.5-pro">gemini-1.5-pro (Powerful)</option>
@@ -196,12 +196,12 @@
                     </select>
                 </div>
                 <div class="flex gap-2">
-                    <button @click="savePlatform('gemini')" :disabled="saving.gemini"
+                    <button x-show="canManage" @click="savePlatform('gemini')" :disabled="saving.gemini"
                             class="flex-1 py-2 bg-blue-600/80 hover:bg-blue-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                         <span x-show="saving.gemini" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.gemini ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('gemini')" :disabled="testing.gemini"
+                    <button @click="testConnection('gemini')" x-show="canManage" :disabled="testing.gemini"
                             class="px-3 py-2 border border-blue-500/40 text-blue-400 text-sm rounded-lg hover:bg-blue-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.gemini">⚡</span>
@@ -237,7 +237,7 @@
                 <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">OmniVoice (TTS)</p>
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Base URL</label>
-                    <input type="text" x-model="sysForm.OMNIVOICE_BASE_URL" @input="markChanged()"
+                    <input type="text" x-model="sysForm.OMNIVOICE_BASE_URL" @disabled(! auth()->user()->isSuperAdmin()) @input="markChanged()"
                            placeholder="http://127.0.0.1:3900"
                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition">
                     <p class="text-xs text-slate-500 mt-1">Where the OmniVoice container listens (docker-compose.omnivoice.yml). Voiceovers are skipped gracefully if unreachable.</p>
@@ -245,7 +245,7 @@
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Remote-backend token (optional)</label>
                     <div class="relative">
-                        <input :type="showKey.omnivoice ? 'text' : 'password'" x-model="sysForm.OMNIVOICE_TOKEN" @input="markChanged()"
+                        <input :type="showKey.omnivoice ? 'text' : 'password'" :disabled="!canManage" x-model="sysForm.OMNIVOICE_TOKEN" @input="markChanged()"
                                placeholder="leave blank for local (no auth)"
                                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-teal-500 transition">
                         <button type="button" @click="showKey.omnivoice = !showKey.omnivoice"
@@ -253,7 +253,7 @@
                     </div>
                     <p class="text-xs text-slate-500 mt-1">Only needed for a remote/bearer-auth OmniVoice deployment — the local container needs no key. Saved with System Settings below.</p>
                 </div>
-                <button @click="testConnection('omnivoice')" :disabled="testing.omnivoice"
+                <button @click="testConnection('omnivoice')" x-show="canManage" :disabled="testing.omnivoice"
                         class="px-3 py-2 border border-teal-500/40 text-teal-400 text-sm rounded-lg hover:bg-teal-500/10 transition disabled:opacity-50"
                         title="Test connection">
                     <span x-show="!testing.omnivoice">⚡ Test connection</span>
@@ -268,7 +268,7 @@
                 <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">OpenMontage (video)</p>
                 <div>
                     <label class="text-xs text-slate-400 mb-1 block">Video generation</label>
-                    <select x-model="sysForm.VIDEO_GEN_ENABLED" @change="markChanged()"
+                    <select x-model="sysForm.VIDEO_GEN_ENABLED" @disabled(! auth()->user()->isSuperAdmin()) @change="markChanged()"
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-teal-500">
                         <option value="false">Disabled</option>
                         <option value="true">Enabled</option>
@@ -337,7 +337,7 @@
                     <div class="flex items-center gap-2">
                         <span class="badge text-xs" :class="p.configured ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-700 text-slate-400 border border-slate-600'"
                               x-text="p.configured ? 'Key Set' : 'No Key'"></span>
-                        <button @click="deleteCustomPlatform(p.id)"
+                        <button x-show="canOperate" @click="deleteCustomPlatform(p.id)"
                                 class="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition">
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                         </button>
@@ -347,7 +347,7 @@
         </div>
 
         {{-- Add new custom platform form --}}
-        <div x-show="!showAddCustomPlatform">
+        <div x-show="canOperate && !showAddCustomPlatform">
             <button @click="showAddCustomPlatform = true"
                     class="px-4 py-2 border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 text-sm rounded-lg transition flex items-center gap-2">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
@@ -355,7 +355,7 @@
             </button>
         </div>
 
-        <div x-show="showAddCustomPlatform" class="border border-slate-700/60 rounded-lg p-4 space-y-3">
+        <div x-show="canOperate && showAddCustomPlatform" class="border border-slate-700/60 rounded-lg p-4 space-y-3">
             <p class="text-xs font-semibold text-slate-300 uppercase">New Custom Platform</p>
             <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -436,7 +436,7 @@
                               :class="s.transport === 'stdio' ? 'bg-slate-700 text-slate-400 border border-slate-600' : 'bg-violet-500/20 text-violet-400 border border-violet-500/30'"
                               x-text="s.transport"></span>
                         <span x-show="s.last_synced_at" class="text-xs text-slate-500" x-text="'synced ' + (s.last_synced_at ? new Date(s.last_synced_at).toLocaleDateString() : '')"></span>
-                        <button @click="deleteMcpServer(s.id)"
+                        <button x-show="canManage" @click="deleteMcpServer(s.id)"
                                 class="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition">
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                         </button>
@@ -446,7 +446,7 @@
         </div>
 
         {{-- Add form toggle --}}
-        <div x-show="!showMcpForm">
+        <div x-show="canManage && !showMcpForm">
             <button @click="showMcpForm = true"
                     class="px-4 py-2 border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 text-sm rounded-lg transition flex items-center gap-2">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
@@ -454,7 +454,7 @@
             </button>
         </div>
 
-        <div x-show="showMcpForm" class="border border-slate-700/60 rounded-lg p-4 space-y-3">
+        <div x-show="canManage && showMcpForm" class="border border-slate-700/60 rounded-lg p-4 space-y-3">
             <p class="text-xs font-semibold text-slate-300 uppercase">New MCP Server</p>
             <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -468,23 +468,17 @@
                             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
                         <option value="sse">SSE</option>
                         <option value="http">HTTP</option>
-                        <option value="stdio">stdio</option>
                     </select>
                 </div>
             </div>
-            <div x-show="newMcp.transport !== 'stdio'">
+            <div>
                 <label class="text-xs text-slate-400 mb-1 block">Server URL <span class="text-red-400">*</span></label>
                 <input type="url" x-model="newMcp.url" placeholder="https://mcp.example.com"
                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
             </div>
-            <div x-show="newMcp.transport === 'stdio'">
-                <label class="text-xs text-slate-400 mb-1 block">Command <span class="text-red-400">*</span></label>
-                <input type="text" x-model="newMcp.command" placeholder="npx @modelcontextprotocol/server-filesystem"
-                       class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition font-mono">
-            </div>
             <div x-show="mcpError" class="text-xs text-red-400" x-text="mcpError"></div>
             <div class="flex gap-3">
-                <button @click="showMcpForm = false; newMcp = {name:'',transport:'sse',command:'',url:''}; mcpError = ''"
+                <button @click="showMcpForm = false; newMcp = {name:'',transport:'sse',url:''}; mcpError = ''"
                         class="px-3 py-2 border border-slate-700 text-slate-400 text-sm rounded-lg hover:border-slate-500 hover:text-white transition">Cancel</button>
                 <button @click="addMcpServer()" :disabled="saving.mcp"
                         class="px-4 py-2 bg-brand-600/80 hover:bg-brand-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
@@ -527,7 +521,7 @@
             <div class="lg:col-span-2">
                 <label class="text-xs text-slate-400 mb-1 block">Bot Token</label>
                 <div class="relative">
-                    <input :type="showToken ? 'text' : 'password'" x-model="form.bot_token"
+                    <input :type="showToken ? 'text' : 'password'" x-model="form.bot_token" :disabled="!canManage"
                            placeholder="123456789:AAF..."
                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 pr-9 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
                     <button type="button" @click="showToken = !showToken"
@@ -539,30 +533,30 @@
             </div>
             <div>
                 <label class="text-xs text-slate-400 mb-1 block">Allowed Chat IDs <span class="text-slate-600">(comma-separated)</span></label>
-                <input type="text" x-model="allowedChatIdsRaw"
+                <input type="text" x-model="allowedChatIdsRaw" :disabled="!canManage"
                        placeholder="123456789, 987654321"
                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-brand-500 transition">
                 <p class="text-xs text-slate-500 mt-1">DM <a href="https://t.me/userinfobot" target="_blank" rel="noopener" class="text-violet-400 hover:underline">@userinfobot</a> to find yours.</p>
             </div>
         </div>
         <div class="flex gap-2 flex-wrap mb-4">
-            <button @click="save()" :disabled="busy.save || !form.bot_token"
+            <button x-show="canManage" @click="save()" :disabled="busy.save || !form.bot_token"
                     class="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
                 <span x-show="busy.save" class="inline-block animate-spin text-sm">↻</span>
                 <span x-text="busy.save ? 'Verifying with Telegram…' : (status.has_token ? 'Update token' : 'Save & verify')"></span>
             </button>
-            <button @click="register()" :disabled="busy.register || !status.has_token"
+            <button x-show="canManage" @click="register()" :disabled="busy.register || !status.has_token"
                     class="px-4 py-2 border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
                 <span x-show="busy.register" class="inline-block animate-spin text-sm">↻</span>
                 <span x-text="busy.register ? 'Registering…' : (status.webhook_registered ? 'Re-register webhook' : 'Register webhook')"></span>
             </button>
-            <button @click="test()" :disabled="busy.test || !status.has_token || !status.allowed_chat_ids?.length"
+            <button x-show="canManage" @click="test()" :disabled="busy.test || !status.has_token || !status.allowed_chat_ids?.length"
                     class="px-4 py-2 border border-slate-600 hover:border-slate-500 text-slate-200 text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2"
                     :title="!status.allowed_chat_ids?.length ? 'Save at least one allowed chat ID first' : 'Send a test message'">
                 <span x-show="busy.test" class="inline-block animate-spin text-sm">↻</span>
                 <span x-text="busy.test ? 'Sending…' : 'Send test message'"></span>
             </button>
-            <button @click="disconnect()" :disabled="busy.disconnect || !status.has_token"
+            <button x-show="canManage" @click="disconnect()" :disabled="busy.disconnect || !status.has_token"
                     class="px-3 py-2 border border-red-500/30 text-red-400 hover:bg-red-500/10 text-xs rounded-lg transition disabled:opacity-50">
                 Disconnect
             </button>
@@ -660,17 +654,17 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
             <div>
                 <label class="text-xs text-slate-400 mb-1 block">APP_URL</label>
-                <input x-model="sysForm.APP_URL" @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500"
+                <input x-model="sysForm.APP_URL" @disabled(! auth()->user()->isSuperAdmin()) @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500"
                        :class="fieldErrors.app_url ? 'border-red-500' : 'border-slate-700'">
                 <p x-show="fieldErrors.app_url" class="text-xs text-red-400 mt-1" x-text="fieldErrors.app_url"></p>
             </div>
             <div>
                 <label class="text-xs text-slate-400 mb-1 block">APP_ENV</label>
-                <input x-model="sysForm.APP_ENV" @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
+                <input x-model="sysForm.APP_ENV" @disabled(! auth()->user()->isSuperAdmin()) @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
             </div>
             <div>
                 <label class="text-xs text-slate-400 mb-1 block">QUEUE_CONNECTION</label>
-                <input x-model="sysForm.QUEUE_CONNECTION" @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
+                <input x-model="sysForm.QUEUE_CONNECTION" @disabled(! auth()->user()->isSuperAdmin()) @input="markChanged()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-brand-500">
             </div>
         </div>
         <div class="stat-card bg-slate-900/60 mb-4">
@@ -682,7 +676,7 @@
                 <div><div class="text-slate-500 text-xs uppercase mb-1">Database</div><div x-text="sysForm.DB_DATABASE || '–'"></div></div>
             </div>
         </div>
-        <button @click="saveSysSettings()" :disabled="saving.system"
+        <button x-show="canManage" @click="saveSysSettings()" :disabled="saving.system"
                 class="px-4 py-2 bg-brand-600/80 hover:bg-brand-600 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 flex items-center gap-2">
             <span x-show="saving.system" class="inline-block animate-spin text-sm">↻</span>
             <span x-text="saving.system ? 'Saving...' : 'Save Application Settings'"></span>
@@ -720,6 +714,10 @@ function settingsApp() {
     return {
         config: { openai_configured: false, anthropic_configured: false, gemini_configured: false },
         agents: [],
+        // Owner-only actions (provider tests, key saves) are hidden from staff logins.
+        canManage: @json(auth()->user()->isTenantAdmin()),
+        // Platform-wide registries (custom AI platforms) are operator-only.
+        canOperate: @json(auth()->user()->isSuperAdmin()),
         forms: {
             openai:     { api_key: '', model: 'gpt-4o' },
             anthropic:  { api_key: '', model: 'claude-opus-4-5' },
@@ -754,7 +752,7 @@ function settingsApp() {
         mcpServers: [],
         showMcpForm: false,
         mcpError: '',
-        newMcp: { name: '', transport: 'sse', command: '', url: '' },
+        newMcp: { name: '', transport: 'sse', url: '' },
 
         async init() {
             try {
@@ -797,7 +795,7 @@ function settingsApp() {
             // OmniVoice is local/keyless — test it every load too (cheap health GET).
             try {
                 const lastTested = sessionStorage.getItem('settings_auto_test_at');
-                if (! lastTested) {
+                if (this.canManage && ! lastTested) {
                     const autoTest = [];
                     if (this.config.openai_configured)     autoTest.push('openai');
                     if (this.config.anthropic_configured)  autoTest.push('anthropic');
@@ -828,6 +826,7 @@ function settingsApp() {
         },
 
         markChanged() {
+            if (! this.canManage) return;
             this.hasChanges = true;
         },
 
@@ -911,10 +910,7 @@ function settingsApp() {
             );
             if (!ok) return;
             try {
-                await fetch('/dashboard/api/custom-platforms/' + id, {
-                    method: 'DELETE',
-                    headers: { 'X-CSRF-TOKEN': csrfToken() },
-                });
+                await apiDelete('/dashboard/api/custom-platforms/' + id);
                 showToast('Platform removed.', 'success');
                 await this.loadCustomPlatforms();
             } catch(e) {
@@ -934,13 +930,12 @@ function settingsApp() {
         async addMcpServer() {
             this.mcpError = '';
             if (!this.newMcp.name) { this.mcpError = 'Name is required.'; return; }
-            if (this.newMcp.transport !== 'stdio' && !this.newMcp.url) { this.mcpError = 'URL is required for SSE/HTTP transport.'; return; }
-            if (this.newMcp.transport === 'stdio' && !this.newMcp.command) { this.mcpError = 'Command is required for stdio transport.'; return; }
+            if (!this.newMcp.url) { this.mcpError = 'Server URL is required.'; return; }
             this.saving.mcp = true;
             try {
                 await apiPost('/dashboard/api/mcp-servers', this.newMcp);
                 this.showMcpForm = false;
-                this.newMcp = { name: '', transport: 'sse', command: '', url: '' };
+                this.newMcp = { name: '', transport: 'sse', url: '' };
                 showToast('MCP server added. Tool discovery queued.', 'success');
                 await this.loadMcpServers();
             } catch(e) {
@@ -958,10 +953,7 @@ function settingsApp() {
             );
             if (!ok) return;
             try {
-                await fetch('/dashboard/api/mcp-servers/' + id, {
-                    method: 'DELETE',
-                    headers: { 'X-CSRF-TOKEN': csrfToken() },
-                });
+                await apiDelete('/dashboard/api/mcp-servers/' + id);
                 showToast('MCP server removed.', 'success');
                 await this.loadMcpServers();
             } catch(e) {
@@ -1041,6 +1033,7 @@ function settingsApp() {
 // ── Telegram Bot panel (per-business, fully live) ─────────────────────────
 function telegramBotPanel() {
     return {
+        canManage: @json(auth()->user()->isTenantAdmin()),
         loading: true,
         status: { has_token: false, webhook_registered: false, allowed_chat_ids: [] },
         form: { bot_token: '' },

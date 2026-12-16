@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\IngestAiPlatformCapabilities;
 use App\Models\CustomAiPlatform;
+use App\Models\User;
 use App\Services\ApiCredentialService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -32,9 +33,15 @@ class CustomAiPlatformTest extends TestCase
         Queue::fake();
     }
 
+    /** The custom-platform registry is platform-wide, so only an operator may write to it. */
+    private function operatorPost(string $uri, array $data)
+    {
+        return $this->actingAs(User::factory()->superadmin()->create())->postJson($uri, $data);
+    }
+
     public function test_creating_a_custom_platform_stores_the_real_api_key_encrypted(): void
     {
-        $response = $this->dashboardPost('/dashboard/api/custom-platforms', [
+        $response = $this->operatorPost('/dashboard/api/custom-platforms', [
             'name'          => 'Groq',
             'website_url'   => 'https://groq.com',
             'api_base_url'  => 'https://api.groq.com/openai/v1',
@@ -70,7 +77,7 @@ class CustomAiPlatformTest extends TestCase
         ]);
 
         // A different name that slugifies to the same derived env-key.
-        $response = $this->dashboardPost('/dashboard/api/custom-platforms', [
+        $response = $this->operatorPost('/dashboard/api/custom-platforms', [
             'name'          => 'Together-AI',
             'api_base_url'  => 'https://api.together.xyz/v2',
             'default_model' => 'llama-3-70b',
@@ -83,7 +90,7 @@ class CustomAiPlatformTest extends TestCase
 
     public function test_requires_a_plausible_api_key(): void
     {
-        $response = $this->dashboardPost('/dashboard/api/custom-platforms', [
+        $response = $this->operatorPost('/dashboard/api/custom-platforms', [
             'name'          => 'ShortKeyPlatform',
             'api_base_url'  => 'https://api.example.com/v1',
             'default_model' => 'model-x',

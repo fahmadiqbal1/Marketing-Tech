@@ -43,7 +43,12 @@ class RegisterMediaMcpCommand extends Command
     protected $signature   = 'media:register-mcp';
     protected $description = 'Register OmniVoice-Studio\'s MCP server in mcp_servers (OpenMontage has no MCP server — skipped)';
 
-    public function handle(): int
+    /**
+     * The exact stdio command the platform registers for OmniVoice. Single
+     * source of truth: also how the cleanup migration recognises the one
+     * operator-provisioned stdio row.
+     */
+    public static function shimCommand(): string
     {
         $containerName = 'marketing-omnivoice'; // must match docker-compose.omnivoice.yml container_name
         $port          = (string) parse_url(
@@ -51,11 +56,16 @@ class RegisterMediaMcpCommand extends Command
             PHP_URL_PORT
         ) ?: '3900';
 
-        $command = sprintf(
+        return sprintf(
             'docker exec -i -e OMNIVOICE_PORT=%s -e OMNIVOICE_CLIENT_ID=marketing-tech %s python -m backend.mcp_shim',
             escapeshellarg($port),
             escapeshellarg($containerName)
         );
+    }
+
+    public function handle(): int
+    {
+        $command = self::shimCommand();
 
         $server = McpServer::updateOrCreate(
             ['name' => 'omnivoice', 'business_id' => null],
