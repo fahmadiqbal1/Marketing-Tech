@@ -196,6 +196,14 @@ if [ "${1:-}" = "--deploy-now" ]; then rm -f "$STATE/hold"; elif [ -f "$STATE/ho
   exit 0
 fi
 PRIOR_STATE=$(cat "$STATE/state" 2>/dev/null)
+if [ "$RESUME" -eq 0 ] && [ "$PRIOR_STATE" = deploying ] && ! echo 1 > "$STATE/schema-unknown"; then
+  # An earlier deploy was killed part-way and this is a newer release. Without the record we could not remember that the
+  # schema is unknown, so change nothing: the state stays "deploying" (the condition is detected again on the next run) and
+  # the target is not recorded as current.
+  log "an earlier deploy was interrupted but the unknown-schema record could not be written; nothing was changed"
+  echo "$TARGET" > "$STATE/hold"
+  hist deploy "$PREV" "$TARGET" failed "could not record the unknown-schema condition; nothing was changed"; exit 4
+fi
 log "=== deploy start $PREV -> $TARGET ==="; setstate deploying
 rm -f "$STATE/rollback.pending"   # a deploy supersedes any rollback that was left unfinished
 echo "$PREV" > "$STATE/previous.sha.pending"
@@ -203,14 +211,16 @@ MIGRATED=0; FAIL=""
 if [ "$RESUME" -eq 1 ]; then
   # a migration that ran in the failed attempt means the schema is ahead of any older code, whatever this attempt does
   if [ "$(cat "$STATE/migrated.pending" 2>/dev/null)" = 1 ]; then MIGRATED=1; fi
-elif [ "$PRIOR_STATE" = deploying ]; then
-  # An earlier deploy was killed part-way and a newer release arrived before anyone finished it. Its code is on disk and
-  # its migrations may still be pending, so restoring that code automatically could run it against an unmigrated schema.
-  # Treat the schema as unknown: if this deploy fails it is held for manual action, never restored automatically.
-  MIGRATED=1; echo 1 > "$STATE/migrated.pending"
-  log "an earlier deploy was interrupted (its migrations may be pending): no automatic restore if this deploy fails"
 else
   rm -f "$STATE/migrated.pending"
+fi
+# schema-unknown: an earlier deploy was killed part-way and a newer release arrived before anyone finished it. The code on
+# disk may have migrations that never ran, so restoring any code automatically could run it against the wrong schema. The
+# record outlives failed deploys (unlike migrated.pending) and is cleared only by a successful deploy or by the operator
+# deleting the file after inspecting the database.
+if [ -f "$STATE/schema-unknown" ]; then
+  MIGRATED=1
+  log "the database schema is unknown (an earlier deploy was interrupted): no automatic restore if this deploy fails"
 fi
 
 if ! code_switch "$TARGET"; then FAIL="code switch / composer failed"; fi
@@ -246,7 +256,7 @@ fi
 if [ -z "$FAIL" ] && ! health_ok "$TARGET"; then FAIL="health check failed after the switch"; fi
 
 if [ -z "$FAIL" ]; then
-  mv "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; rm -f "$STATE/hold" "$STATE/hold.logged" "$STATE/migrated.pending"; setstate idle
+  mv "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; rm -f "$STATE/hold" "$STATE/hold.logged" "$STATE/migrated.pending" "$STATE/schema-unknown"; setstate idle
   hist deploy "$PREV" "$TARGET" ok "healthy"; log "=== deploy done, health ok ==="; exit 0
 fi
 

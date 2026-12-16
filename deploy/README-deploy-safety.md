@@ -32,3 +32,6 @@ What an operator will see:
 - Config files are replaced atomically (temp file, then rename), so a killed run never leaves a truncated env file or key.
 - If a deploy is killed part-way and a NEWER release arrives before anyone runs `--deploy-now`, the newer deploy treats the
   schema as unknown: should it fail, it is held for manual action and the interrupted release's code is not put back.
+  This is recorded in `deploy-state/schema-unknown`, which survives further failed releases and is cleared only by a
+  successful deploy, or by deleting the file yourself once you have checked the database. If that record cannot be written
+  the deploy changes nothing and stays in state `deploying`, so the condition is detected again on the next run.
