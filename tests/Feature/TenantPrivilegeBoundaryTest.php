@@ -267,6 +267,24 @@ class TenantPrivilegeBoundaryTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function test_settings_page_only_offers_staff_what_they_can_use(): void
+    {
+        $this->business->update(['settings' => ['onboarding_completed' => true]]);
+
+        $flags = fn (User $u) => $this->actingAs($u)->get('/dashboard/settings')->assertOk()->getContent();
+
+        // canManage appears in settingsApp() and telegramBotPanel(); canOperate once.
+        $staff = $flags($this->staff());
+        $this->assertSame(2, substr_count($staff, 'canManage: false'));
+        $this->assertStringContainsString('canOperate: false', $staff);
+
+        $owner = $flags($this->owner());
+        $this->assertSame(2, substr_count($owner, 'canManage: true'));
+        $this->assertStringContainsString('canOperate: false', $owner);
+
+        $this->assertStringContainsString('canOperate: true', $flags(User::factory()->superadmin()->create()));
+    }
+
     public function test_owner_passes_the_role_gate(): void
     {
         Queue::fake();
