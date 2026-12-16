@@ -152,7 +152,9 @@ if [ "${1:-}" = "--rollback" ]; then
     hist rollback "$CUR" "$TARGET" refused "schema ahead by $AHEAD migration(s)"; exit 4
   fi
   # without the record an interrupted rollback could not be resumed, so do not start one
-  echo "$CUR $TARGET" > "$STATE/rollback.pending" || { echo "could not record the rollback; nothing was changed"; exit 5; }
+  # Hold the release being left BEFORE the code moves: if this run is killed mid-way, the next 2-minute poll must not
+  # redeploy it (a deploy would also discard rollback.pending, so the rollback could no longer be resumed).
+  { echo "$CUR $TARGET" > "$STATE/rollback.pending" && echo "$CUR" > "$STATE/hold"; } || { echo "could not record the rollback; nothing was changed"; exit 5; }
   setstate rolling-back; log "=== rollback $CUR -> $TARGET ==="
   if code_switch "$TARGET" && finish_switch "$TARGET" && health_ok "$TARGET" no-simulate; then
     echo "$CUR" > "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"; echo "$CUR" > "$STATE/hold"
@@ -173,7 +175,9 @@ RESUME=0
 if [ "$PREV" = "$TARGET" ]; then
   # Already on the target, so normally nothing to do. After a deploy that failed part-way the code switch (and maybe the
   # migrations) already happened and only the finish/health step did not, so an explicit --deploy-now finishes it.
-  if [ "${1:-}" = "--deploy-now" ] && [ "$(cat "$STATE/state" 2>/dev/null)" = failed ] && [ -s "$STATE/previous.sha.pending" ]; then
+  # (state is "deploying" when the run was killed mid-way; the flock above rules out one still running)
+  DEPLOY_STATE=$(cat "$STATE/state" 2>/dev/null)
+  if [ "${1:-}" = "--deploy-now" ] && { [ "$DEPLOY_STATE" = failed ] || [ "$DEPLOY_STATE" = deploying ]; } && [ -s "$STATE/previous.sha.pending" ]; then
     RESUME=1; PREV=$(cat "$STATE/previous.sha.pending"); log "resuming the failed deploy of $TARGET (predecessor $PREV)"
   else
     exit 0
