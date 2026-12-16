@@ -114,7 +114,8 @@ Route::middleware('auth')->group(function () {
 
 // ── Social OAuth — canonical short URLs (matches what the dashboard tells users
 // to paste into the platform dev portals). Auth required, NOT EnsureOnboarded.
-Route::middleware('auth')->group(function () {
+// Owner-only: the callbacks store access tokens (see IsTenantAdmin).
+Route::middleware(['auth', 'tenant-admin'])->group(function () {
     Route::get('/oauth/instagram/redirect',  [DashboardController::class, 'socialInstagramRedirect']);
     Route::get('/oauth/instagram/callback',  [DashboardController::class, 'socialInstagramCallback']);
     Route::get('/oauth/twitter/redirect',    [DashboardController::class, 'socialTwitterRedirect']);

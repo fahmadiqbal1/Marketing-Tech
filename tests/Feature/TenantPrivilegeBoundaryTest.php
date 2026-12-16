@@ -181,6 +181,8 @@ class TenantPrivilegeBoundaryTest extends TestCase
             'verify social creds'   => ['POST',   '/dashboard/api/social-credentials/twitter/verify'],
             'upsert social account' => ['POST',   '/dashboard/api/social-accounts'],
             'delete social account' => ['DELETE', '/dashboard/api/social-accounts/00000000-0000-0000-0000-000000000000'],
+            'oauth redirect'        => ['GET',    '/oauth/instagram/redirect'],
+            'oauth callback'        => ['GET',    '/oauth/instagram/callback'],
             'connect bluesky'       => ['POST',   '/dashboard/api/social/bluesky/connect'],
             'connect mastodon'      => ['POST',   '/dashboard/api/social/mastodon/connect'],
             'save telegram bot'     => ['POST',   '/dashboard/api/telegram-bot'],

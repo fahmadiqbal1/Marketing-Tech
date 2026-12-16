@@ -77,7 +77,7 @@
                         <span x-show="saving.openai" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.openai ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('openai')" :disabled="testing.openai"
+                    <button @click="testConnection('openai')" x-show="canManage" :disabled="testing.openai"
                             class="px-3 py-2 border border-emerald-500/40 text-emerald-400 text-sm rounded-lg hover:bg-emerald-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.openai">⚡</span>
@@ -139,7 +139,7 @@
                         <span x-show="saving.anthropic" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.anthropic ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('anthropic')" :disabled="testing.anthropic"
+                    <button @click="testConnection('anthropic')" x-show="canManage" :disabled="testing.anthropic"
                             class="px-3 py-2 border border-violet-500/40 text-violet-400 text-sm rounded-lg hover:bg-violet-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.anthropic">⚡</span>
@@ -201,7 +201,7 @@
                         <span x-show="saving.gemini" class="inline-block animate-spin text-sm">↻</span>
                         <span x-text="saving.gemini ? 'Saving...' : 'Save Config'"></span>
                     </button>
-                    <button @click="testConnection('gemini')" :disabled="testing.gemini"
+                    <button @click="testConnection('gemini')" x-show="canManage" :disabled="testing.gemini"
                             class="px-3 py-2 border border-blue-500/40 text-blue-400 text-sm rounded-lg hover:bg-blue-500/10 transition disabled:opacity-50"
                             title="Test connection">
                         <span x-show="!testing.gemini">⚡</span>
@@ -253,7 +253,7 @@
                     </div>
                     <p class="text-xs text-slate-500 mt-1">Only needed for a remote/bearer-auth OmniVoice deployment — the local container needs no key. Saved with System Settings below.</p>
                 </div>
-                <button @click="testConnection('omnivoice')" :disabled="testing.omnivoice"
+                <button @click="testConnection('omnivoice')" x-show="canManage" :disabled="testing.omnivoice"
                         class="px-3 py-2 border border-teal-500/40 text-teal-400 text-sm rounded-lg hover:bg-teal-500/10 transition disabled:opacity-50"
                         title="Test connection">
                     <span x-show="!testing.omnivoice">⚡ Test connection</span>
@@ -714,6 +714,8 @@ function settingsApp() {
     return {
         config: { openai_configured: false, anthropic_configured: false, gemini_configured: false },
         agents: [],
+        // Owner-only actions (provider tests, key saves) are hidden from staff logins.
+        canManage: @json(in_array(auth()->user()->role, ['admin', 'superadmin'], true)),
         forms: {
             openai:     { api_key: '', model: 'gpt-4o' },
             anthropic:  { api_key: '', model: 'claude-opus-4-5' },
@@ -791,7 +793,7 @@ function settingsApp() {
             // OmniVoice is local/keyless — test it every load too (cheap health GET).
             try {
                 const lastTested = sessionStorage.getItem('settings_auto_test_at');
-                if (! lastTested) {
+                if (this.canManage && ! lastTested) {
                     const autoTest = [];
                     if (this.config.openai_configured)     autoTest.push('openai');
                     if (this.config.anthropic_configured)  autoTest.push('anthropic');
@@ -905,10 +907,7 @@ function settingsApp() {
             );
             if (!ok) return;
             try {
-                await fetch('/dashboard/api/custom-platforms/' + id, {
-                    method: 'DELETE',
-                    headers: { 'X-CSRF-TOKEN': csrfToken() },
-                });
+                await apiDelete('/dashboard/api/custom-platforms/' + id);
                 showToast('Platform removed.', 'success');
                 await this.loadCustomPlatforms();
             } catch(e) {
@@ -951,10 +950,7 @@ function settingsApp() {
             );
             if (!ok) return;
             try {
-                await fetch('/dashboard/api/mcp-servers/' + id, {
-                    method: 'DELETE',
-                    headers: { 'X-CSRF-TOKEN': csrfToken() },
-                });
+                await apiDelete('/dashboard/api/mcp-servers/' + id);
                 showToast('MCP server removed.', 'success');
                 await this.loadMcpServers();
             } catch(e) {
