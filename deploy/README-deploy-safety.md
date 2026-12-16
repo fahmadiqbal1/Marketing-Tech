@@ -25,6 +25,7 @@ be written it does not migrate. The dump helper removes a partial file on any
 failure and verifies the whole archive, not just its table of contents.
 
 What an operator will see:
+
 - If the live config cannot be preserved, the working tree is untouched, but the run has already gone through the failure
   path: the release is put on hold (the poll will not retry it), the state is `failed`, and the log may also say
   `RESTORE FAILED` because the automatic restore needs the same copy. Fix the cause, then use `--deploy-now`.
