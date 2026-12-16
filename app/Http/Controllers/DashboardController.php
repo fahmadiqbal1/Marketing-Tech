@@ -1025,11 +1025,10 @@ class DashboardController extends Controller
     {
         $validated = $request->validate([
             'name'      => 'required|string|max:100',
-            'transport' => 'required|in:stdio,sse,http',
-            'command'   => 'nullable|string|max:500',
-            'url'       => 'nullable|url|max:500',
-            'args'      => 'nullable|array',
-            'env_vars'  => 'nullable|array',
+            // No stdio here: that runs a command on our hosts. stdio servers are
+            // operator-provisioned only (media:register-mcp).
+            'transport' => 'required|in:sse,http',
+            'url'       => 'required|url|max:500',
         ]);
 
         $server = McpServer::create($validated);

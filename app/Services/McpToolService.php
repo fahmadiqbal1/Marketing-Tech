@@ -71,7 +71,6 @@ class McpToolService
         }
 
         $args = $server->args ?? [];
-        $env  = array_merge($_ENV, $server->env_vars ?? []);
 
         $request = json_encode([
             'jsonrpc' => '2.0',
@@ -84,7 +83,7 @@ class McpToolService
 
         try {
             $result = Process::timeout(30)
-                ->env($env)
+                ->env($server->env_vars ?? [])
                 ->input($request)
                 ->run($fullCommand);
 
