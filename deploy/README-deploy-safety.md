@@ -18,7 +18,8 @@ After a deploy that failed once migrations had run: `previous.sha` is advanced t
 `--rollback` targets that release (it still refuses while migrations were added since, unless `--allow-schema-ahead`), and
 `--deploy-now` finishes the deploy (caches, workers, health) instead of exiting because the code is already switched. An
 unreadable `migrate:status` is treated as a failure, never as "nothing pending". A manual `--rollback` that failed part-way is
-finished by running `--rollback` again (its source and target are recorded in `rollback.pending`). The deploy stops before
+finished by running `--rollback` again (its source and target are recorded in `rollback.pending`, and the release being left is put on hold before any code moves, so the poll cannot
+redeploy it). A deploy killed mid-way is finished by `--deploy-now`. The deploy stops before
 changing anything if the live config (the environment file, OAuth keys) cannot be preserved, and if the migration marker cannot
 be written it does not migrate. The dump helper removes a partial file on any
 failure and verifies the whole archive, not just its table of contents.
