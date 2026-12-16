@@ -23,3 +23,11 @@ redeploy it). A deploy killed mid-way is finished by `--deploy-now`. The deploy 
 changing anything if the live config (the environment file, OAuth keys) cannot be preserved, and if the migration marker cannot
 be written it does not migrate. The dump helper removes a partial file on any
 failure and verifies the whole archive, not just its table of contents.
+
+What an operator will see:
+- If the live config cannot be preserved, the working tree is untouched, but the run has already gone through the failure
+  path: the release is put on hold (the poll will not retry it), the state is `failed`, and the log may also say
+  `RESTORE FAILED` because the automatic restore needs the same copy. Fix the cause, then use `--deploy-now`.
+- Config files are replaced atomically (temp file, then rename), so a killed run never leaves a truncated env file or key.
+- If a deploy is killed part-way and a NEWER release arrives before anyone runs `--deploy-now`, the newer deploy treats the
+  schema as unknown: should it fail, it is held for manual action and the interrupted release's code is not put back.

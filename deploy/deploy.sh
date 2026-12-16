@@ -52,6 +52,14 @@ hist() {   # action from to status detail
 }
 setstate() { echo "$1" > "$STATE/state"; }
 
+# put_file SRC DST MODE: copy through a temp file beside DST, set the mode, then rename over DST. A kill mid-copy leaves DST
+# (or the backup it came from) intact instead of truncated, so a resumed run never backs up a half-written file.
+put_file() {
+  local tmp="$2.deploy-tmp.$$"
+  if cp "$1" "$tmp" && chmod "$3" "$tmp" && mv -f "$tmp" "$2"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
+
 # The code switch: everything that makes the working tree equal to $1, without touching the database.
 code_switch() {
   local sha=$1
@@ -60,26 +68,26 @@ code_switch() {
   # be restored as if this run's copy had succeeded, and a failed copy stops the switch before anything changes.
   rm -f "$STATE/env.keep" "$STATE/oauth-private.keep" "$STATE/oauth-public.keep"
   if [ -f .env ]; then
-    cp .env "$STATE/env.keep" && chmod 600 "$STATE/env.keep" || { log "could not preserve the environment file"; return 1; }
+    put_file .env "$STATE/env.keep" 600 || { log "could not preserve the environment file"; return 1; }
   fi
   if [ -f storage/oauth-private.key ]; then
-    cp storage/oauth-private.key "$STATE/oauth-private.keep" && chmod 600 "$STATE/oauth-private.keep" || { log "could not preserve the OAuth private key"; return 1; }
+    put_file storage/oauth-private.key "$STATE/oauth-private.keep" 600 || { log "could not preserve the OAuth private key"; return 1; }
   fi
   if [ -f storage/oauth-public.key ]; then
-    cp storage/oauth-public.key "$STATE/oauth-public.keep" || { log "could not preserve the OAuth public key"; return 1; }
+    put_file storage/oauth-public.key "$STATE/oauth-public.keep" 644 || { log "could not preserve the OAuth public key"; return 1; }
   fi
   git fetch --depth 30 origin release --quiet 2>/dev/null || true
   git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "$sha" 2>/dev/null || { log "commit $sha is not available"; return 1; }
   git reset --hard "$sha" --quiet || return 1
   git clean -fd -e .env -e storage -e bootstrap/cache -e .ssh -e resources/remotion/build -e resources/remotion/node_modules >/dev/null
   if [ -f "$STATE/env.keep" ]; then
-    cp "$STATE/env.keep" .env && chmod 640 .env || { log "could not restore the environment file"; return 1; }
+    put_file "$STATE/env.keep" .env 640 || { log "could not restore the environment file"; return 1; }
   fi
   if [ -f "$STATE/oauth-private.keep" ]; then
-    cp "$STATE/oauth-private.keep" storage/oauth-private.key || { log "could not restore the OAuth private key"; return 1; }
+    put_file "$STATE/oauth-private.keep" storage/oauth-private.key 600 || { log "could not restore the OAuth private key"; return 1; }
   fi
   if [ -f "$STATE/oauth-public.keep" ]; then
-    cp "$STATE/oauth-public.keep" storage/oauth-public.key || { log "could not restore the OAuth public key"; return 1; }
+    put_file "$STATE/oauth-public.keep" storage/oauth-public.key 644 || { log "could not restore the OAuth public key"; return 1; }
   fi
   mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/public bootstrap/cache
   chmod -R 775 storage bootstrap/cache 2>/dev/null || true
@@ -187,6 +195,7 @@ if [ "${1:-}" = "--deploy-now" ]; then rm -f "$STATE/hold"; elif [ -f "$STATE/ho
   [ -f "$STATE/hold.logged" ] && [ "$(cat "$STATE/hold.logged")" = "$TARGET" ] || { log "release $TARGET is on hold (it failed or was rolled back); waiting for a newer release or a manual Deploy"; echo "$TARGET" > "$STATE/hold.logged"; }
   exit 0
 fi
+PRIOR_STATE=$(cat "$STATE/state" 2>/dev/null)
 log "=== deploy start $PREV -> $TARGET ==="; setstate deploying
 rm -f "$STATE/rollback.pending"   # a deploy supersedes any rollback that was left unfinished
 echo "$PREV" > "$STATE/previous.sha.pending"
@@ -194,6 +203,12 @@ MIGRATED=0; FAIL=""
 if [ "$RESUME" -eq 1 ]; then
   # a migration that ran in the failed attempt means the schema is ahead of any older code, whatever this attempt does
   if [ "$(cat "$STATE/migrated.pending" 2>/dev/null)" = 1 ]; then MIGRATED=1; fi
+elif [ "$PRIOR_STATE" = deploying ]; then
+  # An earlier deploy was killed part-way and a newer release arrived before anyone finished it. Its code is on disk and
+  # its migrations may still be pending, so restoring that code automatically could run it against an unmigrated schema.
+  # Treat the schema as unknown: if this deploy fails it is held for manual action, never restored automatically.
+  MIGRATED=1; echo 1 > "$STATE/migrated.pending"
+  log "an earlier deploy was interrupted (its migrations may be pending): no automatic restore if this deploy fails"
 else
   rm -f "$STATE/migrated.pending"
 fi
@@ -247,5 +262,5 @@ fi
 # (previous.sha otherwise only advances on success and would still name the release before that one).
 cp "$STATE/previous.sha.pending" "$STATE/previous.sha"; echo "$TARGET" > "$STATE/current.sha"
 echo "$TARGET" > "$STATE/hold"; setstate failed
-hist deploy "$PREV" "$TARGET" failed_after_migration "$FAIL; migrations ran, so nothing was restored automatically. Dump kept by marketing-predeploy-dump."
+hist deploy "$PREV" "$TARGET" failed_after_migration "$FAIL; migrations ran or may still be pending, so nothing was restored automatically. Dump kept by marketing-predeploy-dump."
 log "=== FAILED AFTER MIGRATION: no automatic restore (database is never restored automatically) ==="; exit 3
