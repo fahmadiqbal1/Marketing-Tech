@@ -31,4 +31,10 @@ class User extends Authenticatable implements MustVerifyEmail
     {
         return $this->role === 'superadmin';
     }
+
+    /** A client's owner/admin login, or a platform operator (not day-to-day staff). */
+    public function isTenantAdmin(): bool
+    {
+        return in_array($this->role, ['admin', 'superadmin'], true);
+    }
 }
