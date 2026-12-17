@@ -9,6 +9,7 @@ use App\Services\Telegram\TelegramBotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -51,10 +52,32 @@ class TelegramController extends Controller
             return response()->json(['ok' => true]);
         }
 
+        // Telegram redelivers an update whenever we are slow to answer, and this handler runs
+        // synchronously (it can wait on an LLM), so without a claim the same command would be
+        // dispatched twice. update_ids are only unique per bot, so the key carries the bot's
+        // identity (a fingerprint of its token): replacing the bot must not make the new one's
+        // low update_ids look like duplicates. The claim is short-lived while the update is in
+        // flight, so a worker killed mid-handling does not lose it (the redelivery after the
+        // claim lapses is processed); it is extended to 24h only once handling has finished.
+        // If the cache itself is down we process the update rather than drop it.
+        $botFingerprint = substr(sha1((string) $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id)), 0, 12);
+        $claimKey = "telegram:update:{$business->id}:{$botFingerprint}:{$update['update_id']}";
+        try {
+            $firstDelivery = Cache::add($claimKey, 1, now()->addMinutes(5));
+        } catch (\Throwable) {
+            $firstDelivery = true;
+        }
+        if (! $firstDelivery) {
+            Log::info('Telegram duplicate update ignored', ['business' => $business->slug, 'update_id' => $update['update_id']]);
+            return response()->json(['ok' => true]);
+        }
+
         try {
             $tenantBot = $this->bot->forBusiness($business, $this->credentials);
             $tenantBot->handleUpdate($update);
+            $this->settleClaim($claimKey, true);
         } catch (\Throwable $e) {
+            $this->settleClaim($claimKey, false);
             Log::error('Telegram webhook dispatch error', [
                 'business'  => $business->slug,
                 'update_id' => $update['update_id'],
@@ -63,6 +86,16 @@ class TelegramController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    /** Keep the claim for a day once handled; drop it on failure so a later redelivery can retry. */
+    private function settleClaim(string $key, bool $handled): void
+    {
+        try {
+            $handled ? Cache::put($key, 1, now()->addDay()) : Cache::forget($key);
+        } catch (\Throwable) {
+            // Bookkeeping only: the update itself has already been handled or logged.
+        }
     }
 
     // ── Dashboard endpoints (authed, scoped to user's business) ─────────────

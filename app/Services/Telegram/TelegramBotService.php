@@ -153,7 +153,7 @@ class TelegramBotService
         // photo/video/text is profile data, NOT a campaign. Equipment photos,
         // setup videos, etc. get ingested + comprehended here. Must run BEFORE
         // the campaign photo/video handlers below or they'd hijack the media.
-        if ($this->commandHandler->tryIngestQuestionAnswer($message, $chatId)) {
+        if ($this->commandHandler->tryIngestQuestionAnswer($message, $chatId, $this->businessId)) {
             return;
         }
 
@@ -193,7 +193,7 @@ class TelegramBotService
 
         // Route commands vs free-form messages
         if (str_starts_with($text, '/')) {
-            $this->commandHandler->handle($text, $message, $chatId, $userId);
+            $this->commandHandler->handle($text, $message, $chatId, $userId, $this->businessId);
         } else {
             // Free-form text → check if it looks like a campaign request, else fall through to agent
             $this->handleFreeText($text, $message, $chatId, $userId);
@@ -237,9 +237,18 @@ class TelegramBotService
         return true;
     }
 
-    /** Resolve which business a chat belongs to via allowed_chat_ids. */
+    /**
+     * Which business a chat belongs to. A bot bound to a business (every webhook is, and has
+     * already authenticated that business's own secret) answers for THAT business. Scanning all
+     * businesses for the chat id is only the fallback for an unbound bot: an agency operator is
+     * usually listed under every client, and "first match" would act on the wrong client.
+     */
     private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
     {
+        if ($this->businessId) {
+            return \App\Models\Business::find($this->businessId);
+        }
+
         return \App\Models\Business::all()->first(function ($b) use ($chatId) {
             $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
             return in_array($chatId, array_map('intval', $allowed), true);
@@ -1472,9 +1481,21 @@ SYS;
 
     // ── Private helpers ───────────────────────────────────────────
 
+    /**
+     * Fail closed: an empty allowlist admits nobody. This bot can approve and publish content, so
+     * a bot saved without any allowed ids must not obey whoever finds its username. Ids are added
+     * under Settings → Telegram bot.
+     */
     private function isAuthorised(int $userId): bool
     {
-        return empty($this->allowedUsers) || in_array($userId, $this->allowedUsers, true);
+        if (empty($this->allowedUsers)) {
+            Log::warning('Telegram bot has no allowed user ids configured; refusing everyone', [
+                'business_id' => $this->businessId,
+            ]);
+            return false;
+        }
+
+        return in_array($userId, $this->allowedUsers, true);
     }
 
     public function apiCall(string $method, array $payload): array

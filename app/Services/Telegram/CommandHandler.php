@@ -18,7 +18,7 @@ class CommandHandler
         return app(TelegramBotService::class);
     }
 
-    public function handle(string $text, array $message, int $chatId, int $userId): void
+    public function handle(string $text, array $message, int $chatId, int $userId, ?string $businessId = null): void
     {
         // Extract command and args — strip @BotName suffix
         $parts   = explode(' ', trim($text), 2);
@@ -39,7 +39,7 @@ class CommandHandler
             '/agent'     => $this->handleAgent($args, $chatId, $userId),
             '/cancel'    => $this->handleCancel($args, $chatId),
             '/logs'      => $this->handleLogs($chatId),
-            '/profile'   => $this->handleProfile($chatId),
+            '/profile'   => $this->handleProfile($chatId, $businessId),
             default      => $this->bot()->sendMessage($chatId, "❓ Unknown command. Use /help to see available commands."),
         };
     }
@@ -381,9 +381,9 @@ MSG
     }
 
     // ── Business Awareness — /profile command ───────────────────────────
-    private function handleProfile(int $chatId): void
+    private function handleProfile(int $chatId, ?string $businessId = null): void
     {
-        $business = $this->resolveBusinessForChat($chatId);
+        $business = $this->resolveBusinessForChat($chatId, $businessId);
         if (! $business) {
             $this->bot()->sendMessage($chatId, '⚠️ No business associated with this chat.');
             return;
@@ -446,11 +446,17 @@ MSG
     }
 
     /**
-     * Resolve which Business a Telegram chat_id belongs to by scanning
-     * businesses.settings.telegram_allowed_chat_ids.
+     * Resolve which Business a Telegram chat belongs to. When the caller knows the business (the
+     * bot that received the message is bound to one) that business wins; scanning
+     * businesses.settings.telegram_allowed_chat_ids is only the fallback, and with one operator id
+     * listed under several clients it would pick whichever comes first.
      */
-    private function resolveBusinessForChat(int $chatId): ?\App\Models\Business
+    private function resolveBusinessForChat(int $chatId, ?string $businessId = null): ?\App\Models\Business
     {
+        if ($businessId) {
+            return \App\Models\Business::find($businessId);
+        }
+
         return \App\Models\Business::all()->first(function ($b) use ($chatId) {
             $allowed = (array) ($b->settings['telegram_allowed_chat_ids'] ?? []);
             return in_array($chatId, array_map('intval', $allowed), true);
@@ -465,9 +471,9 @@ MSG
      *
      * Returns true if the message was consumed as an answer.
      */
-    public function tryIngestQuestionAnswer(array $message, int $chatId): bool
+    public function tryIngestQuestionAnswer(array $message, int $chatId, ?string $businessId = null): bool
     {
-        $business = $this->resolveBusinessForChat($chatId);
+        $business = $this->resolveBusinessForChat($chatId, $businessId);
         if (! $business) return false;
 
         $replyTo  = $message['reply_to_message']['message_id'] ?? null;
