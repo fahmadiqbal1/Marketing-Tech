@@ -158,7 +158,9 @@ class DispatchScheduledPostsTest extends TestCase
     {
         $other = Business::factory()->create();
 
-        $a = $this->due(['title' => 'A', 'scheduled_at' => now()->subMinutes(10)]);
+        // A is overdue by more than 30 min, so it has priority 0 and always sorts first: B (the
+        // same client + platform) must come after it, whatever order the query returns rows in.
+        $a = $this->due(['title' => 'A', 'scheduled_at' => now()->subMinutes(40)]);
         $b = $this->due(['title' => 'B', 'scheduled_at' => now()->subMinutes(5)]);                        // same client, same platform
         $c = $this->due(['title' => 'C', 'platform' => 'linkedin', 'scheduled_at' => now()->subMinutes(4)]); // same client, other platform
         $d = $this->due(['title' => 'D', 'business_id' => $other->id, 'scheduled_at' => now()->subMinutes(3)]); // other client, same platform
