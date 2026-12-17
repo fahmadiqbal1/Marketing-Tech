@@ -166,6 +166,43 @@ class TelegramWebhookTest extends TestCase
         $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
     }
 
+    public function test_a_redelivery_while_the_first_attempt_is_still_running_is_asked_to_retry(): void
+    {
+        // A 200 here would tell Telegram the update is delivered; if the first worker then died,
+        // the command would be lost. A 503 keeps Telegram retrying until it is actually handled.
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->never();
+        });
+
+        $fingerprint = substr(sha1((string) app(ApiCredentialService::class)->retrieve('TELEGRAM_BOT_TOKEN', $this->business->id)), 0, 12);
+        $held = \Illuminate\Support\Facades\Cache::lock("telegram:update:{$this->business->id}:{$fingerprint}:123456789:lock", 60);
+        $this->assertTrue($held->get());
+
+        $this->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => $this->secret])
+            ->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertStatus(503);
+
+        $held->release();
+    }
+
+    public function test_the_attempt_that_lost_its_lease_cannot_free_a_newer_attempts_lock(): void
+    {
+        $cache = \Illuminate\Support\Facades\Cache::getFacadeRoot();
+        $old = $cache->lock('telegram:update:test:lock', 60);
+        $this->assertTrue($old->get());
+
+        // The lease lapses and a redelivery takes the lock over.
+        $cache->lock('telegram:update:test:lock')->forceRelease();
+        $new = $cache->lock('telegram:update:test:lock', 60);
+        $this->assertTrue($new->get());
+
+        $old->release();   // stale attempt finishing late
+
+        $this->assertFalse($cache->lock('telegram:update:test:lock', 60)->get(), "the newer attempt's lock must survive");
+        $new->release();
+    }
+
     public function test_webhook_returns_ok_true_for_payload_missing_update_id(): void
     {
         $this->mock(TelegramBotService::class, function ($mock) {
