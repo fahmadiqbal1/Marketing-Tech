@@ -1840,17 +1840,15 @@ class DashboardController extends Controller
 
     public function apiApproveCalendarEntry(string $id): JsonResponse
     {
-        $entry = ContentCalendar::findOrFail($id);
-        $entry->update(['moderation_status' => 'approved', 'status' => 'scheduled']);
+        $entry  = ContentCalendar::findOrFail($id);
+        $result = app(\App\Services\Content\CalendarModerationService::class)
+            ->approve($entry, 'dashboard', auth()->user()?->email);
 
-        app(\App\Governance\DecisionJournal::class)->recordApproval(
-            entry:         $entry,
-            decision:      'Approved for scheduling.',
-            operatorEmail: auth()->user()?->email ?? 'operator',
-            via:           'dashboard',
-        );
+        if ($result['outcome'] === \App\Services\Content\CalendarModerationService::REFUSED) {
+            return response()->json(['approved' => false, 'error' => $result['reason']], 422);
+        }
 
-        return response()->json(['approved' => true, 'entry' => $entry->fresh()]);
+        return response()->json(['approved' => true, 'entry' => $result['entry']->fresh()]);
     }
 
     /**
@@ -1880,31 +1878,57 @@ class DashboardController extends Controller
 
     public function apiRejectCalendarEntry(Request $request, string $id): JsonResponse
     {
-        $entry = ContentCalendar::findOrFail($id);
-        $entry->update([
-            'moderation_status' => 'rejected',
-            'moderation_notes'  => $request->get('reason'),
-            'status'            => 'draft',
-        ]);
+        $validated = $request->validate(['reason' => 'nullable|string|max:1000']);
 
-        // A rejection is a decision too, and the more informative one: it is the
-        // clearest signal the platform gets that output quality slipped.
-        app(\App\Governance\DecisionJournal::class)->recordApproval(
-            entry:         $entry,
-            decision:      'Rejected: ' . ($request->get('reason') ?: 'no reason given'),
-            operatorEmail: auth()->user()?->email ?? 'operator',
-            via:           'dashboard',
-        );
+        $entry  = ContentCalendar::findOrFail($id);
+        $result = app(\App\Services\Content\CalendarModerationService::class)
+            ->reject($entry, 'dashboard', auth()->user()?->email, $validated['reason'] ?? null);
 
-        return response()->json(['rejected' => true, 'entry' => $entry->fresh()]);
+        if ($result['outcome'] === \App\Services\Content\CalendarModerationService::REFUSED) {
+            return response()->json(['rejected' => false, 'error' => $result['reason']], 422);
+        }
+
+        return response()->json(['rejected' => true, 'entry' => $result['entry']->fresh()]);
     }
 
     public function apiPublishCalendarEntry(string $id): JsonResponse
     {
         $entry = ContentCalendar::findOrFail($id);
 
+        // Same lock the scheduler and the moderation service use: while this post is on its
+        // way out a reject cannot succeed, and two publishers cannot send the same entry.
+        $guard = \App\Services\Content\CalendarModerationService::publishLock($entry->id);
+        if (! $guard->get()) {
+            return response()->json(['error' => 'This entry is already being published'], 409);
+        }
+
+        try {
+            return $this->publishCalendarEntryLocked($entry, $id);
+        } finally {
+            $guard->release();
+        }
+    }
+
+    private function publishCalendarEntryLocked(ContentCalendar $entry, string $id): JsonResponse
+    {
+        // Loaded before the lock was taken: a delete may have landed in between. refresh()
+        // still returns a soft-deleted row (and throws if it was force-deleted).
+        try {
+            $entry->refresh();
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json(['error' => 'This entry no longer exists'], 404);
+        }
+
+        if ($entry->trashed()) {
+            return response()->json(['error' => 'This entry was deleted and cannot be published'], 404);
+        }
+
         if ($entry->status === 'published') {
             return response()->json(['error' => 'Already published'], 422);
+        }
+
+        if ($entry->moderation_status === 'rejected') {
+            return response()->json(['error' => 'This entry was rejected and cannot be published'], 422);
         }
 
         $posted = false;

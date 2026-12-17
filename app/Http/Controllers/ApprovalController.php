@@ -10,9 +10,9 @@ use App\Models\Campaign;
 use App\Models\ContentCalendar;
 use App\Models\Scopes\BusinessScope;
 use App\Models\SystemEvent;
+use App\Services\Content\CalendarModerationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * One approval queue for everything waiting on a person.
@@ -30,7 +30,10 @@ class ApprovalController extends Controller
     /** Items older than this are stale — acting on them is usually wrong. */
     private const EXPIRY_HOURS = 72;
 
-    public function __construct(private readonly AutonomyPolicy $policy) {}
+    public function __construct(
+        private readonly AutonomyPolicy $policy,
+        private readonly CalendarModerationService $moderation,
+    ) {}
 
     public function index()
     {
@@ -207,29 +210,13 @@ class ApprovalController extends Controller
                 continue;
             }
 
-            DB::transaction(function () use ($entry) {
-                $meta = $entry->metadata ?? [];
-                $meta['approved_by'] = [
-                    'user' => auth()->user()?->email,
-                    'at'   => now()->toIso8601String(),
-                    'via'  => 'approval_centre_bulk',
-                ];
+            // The shared service re-reads the row under a lock and journals the decision.
+            $result = $this->moderation->approve($entry, 'approval_centre_bulk', auth()->user()?->email, ['pending']);
 
-                $entry->update([
-                    'moderation_status' => 'approved',
-                    'status'            => 'scheduled',
-                    'metadata'          => $meta,
-                ]);
-            });
-
-            // Journal the decision — goal, evidence, options, who decided.
-            // The result is attached later once the ledger knows what happened.
-            app(\App\Governance\DecisionJournal::class)->recordApproval(
-                entry:         $entry,
-                decision:      'Approved for scheduling.',
-                operatorEmail: auth()->user()?->email ?? 'operator',
-                via:           'approval_centre_bulk',
-            );
+            if ($result['outcome'] === CalendarModerationService::REFUSED) {
+                $refused[] = ['id' => $entry->id, 'title' => $entry->title, 'reason' => $result['reason']];
+                continue;
+            }
 
             $approved[] = $entry->id;
         }
