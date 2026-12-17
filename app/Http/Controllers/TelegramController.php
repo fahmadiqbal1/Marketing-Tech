@@ -9,12 +9,16 @@ use App\Services\Telegram\TelegramBotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class TelegramController extends Controller
 {
+    /** Longer than the worst-case synchronous handling time (voice: Telegram retries + download + transcription ≈ 9 min). */
+    private const CLAIM_LEASE_SECONDS = 900;
+
     public function __construct(
         private readonly TelegramBotService   $bot,
         private readonly WebhookAuthService   $auth,
@@ -51,18 +55,82 @@ class TelegramController extends Controller
             return response()->json(['ok' => true]);
         }
 
+        // Telegram redelivers an update whenever we are slow to answer, and this handler runs
+        // synchronously (it can wait on an LLM), so without a claim the same command would be
+        // dispatched twice. update_ids are only unique per bot, so the key carries the bot's
+        // identity (a fingerprint of its token): replacing the bot must not make the new one's
+        // low update_ids look like duplicates.
+        //
+        // Two separate facts, because "being handled" and "was handled" need different answers:
+        //  - `done` (24h): handling finished, so a redelivery is acknowledged with 200.
+        //  - an owner-checked lock (lease longer than the worst-case handling time, a voice note
+        //    can wait ~9 min on Telegram + transcription): handling is in flight. A redelivery
+        //    gets a retryable 503, NOT a 200, so if the first worker dies Telegram keeps
+        //    retrying and the update is picked up once the lease lapses. Releasing the lock only
+        //    frees it if this attempt still owns it, so a stale attempt cannot free a newer one's.
+        // If the cache itself is down we process the update rather than drop it.
+        $botFingerprint = substr(sha1((string) $this->credentials->retrieve('TELEGRAM_BOT_TOKEN', $business->id)), 0, 12);
+        $claimKey = "telegram:update:{$business->id}:{$botFingerprint}:{$update['update_id']}";
+        $lock = null;
         try {
+            if (Cache::has("{$claimKey}:done")) {
+                Log::info('Telegram duplicate update ignored', ['business' => $business->slug, 'update_id' => $update['update_id']]);
+                return response()->json(['ok' => true]);
+            }
+
+            $lock = Cache::lock("{$claimKey}:lock", self::CLAIM_LEASE_SECONDS);
+            if (! $lock->get()) {
+                Log::info('Telegram update still being handled; asking for redelivery', ['business' => $business->slug, 'update_id' => $update['update_id']]);
+                return response()->json(['ok' => false, 'retry' => true], 503);
+            }
+        } catch (\Throwable) {
+            $lock = null;
+        }
+
+        try {
+            // Re-check under the lock: the first attempt may have finished (marker written, lock
+            // released) between our fast-path check above and acquiring the lock.
+            if ($lock && $this->alreadyHandled($claimKey)) {
+                return response()->json(['ok' => true]);
+            }
+
             $tenantBot = $this->bot->forBusiness($business, $this->credentials);
             $tenantBot->handleUpdate($update);
+            $this->markHandled($claimKey);
         } catch (\Throwable $e) {
+            // Not marked done, so if Telegram redelivers this update it is retried.
             Log::error('Telegram webhook dispatch error', [
                 'business'  => $business->slug,
                 'update_id' => $update['update_id'],
                 'error'     => $e->getMessage(),
             ]);
+        } finally {
+            try {
+                $lock?->release();
+            } catch (\Throwable) {
+                // The lease expires on its own.
+            }
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    private function alreadyHandled(string $claimKey): bool
+    {
+        try {
+            return Cache::has("{$claimKey}:done");
+        } catch (\Throwable) {
+            return false; // cache trouble: process rather than drop
+        }
+    }
+
+    private function markHandled(string $claimKey): void
+    {
+        try {
+            Cache::put("{$claimKey}:done", 1, now()->addDay());
+        } catch (\Throwable) {
+            // Bookkeeping only: the update itself has been handled.
+        }
     }
 
     // ── Dashboard endpoints (authed, scoped to user's business) ─────────────

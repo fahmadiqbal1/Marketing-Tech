@@ -84,6 +84,145 @@ class TelegramWebhookTest extends TestCase
             ->assertJson(['ok' => true]);
     }
 
+    public function test_a_redelivered_update_is_handled_only_once(): void
+    {
+        // Telegram redelivers an update when the webhook is slow to answer (the handler runs
+        // synchronously and can call an LLM), which would double-dispatch the same command.
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->once();
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertOk()->assertJson(['ok' => true]);
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertOk()->assertJson(['ok' => true]);
+    }
+
+    public function test_distinct_updates_are_each_handled(): void
+    {
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->twice();
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload(['update_id' => 1001]))->assertOk();
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload(['update_id' => 1002]))->assertOk();
+    }
+
+    public function test_the_same_update_id_on_another_business_is_not_suppressed(): void
+    {
+        $other = Business::factory()->create(['is_active' => true]);
+        app(ApiCredentialService::class)->store('telegram', 'TELEGRAM_WEBHOOK_SECRET', $this->secret, $other->id);
+
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->twice();
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
+        $this->withHeaders($headers)->postJson('/api/webhook/telegram/' . $other->slug, $this->telegramPayload())->assertOk();
+    }
+
+    public function test_a_replaced_bot_does_not_inherit_the_old_bots_update_ids(): void
+    {
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->twice();
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+        $creds   = app(ApiCredentialService::class);
+
+        $creds->store('telegram', 'TELEGRAM_BOT_TOKEN', '111111:first-bot', $this->business->id);
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
+
+        // A different bot restarts its own update_id sequence; update 123456789 is new for it.
+        $creds->store('telegram', 'TELEGRAM_BOT_TOKEN', '222222:second-bot', $this->business->id);
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
+    }
+
+    public function test_a_failed_update_can_be_retried_on_redelivery(): void
+    {
+        $calls = 0;
+        $this->mock(TelegramBotService::class, function ($mock) use (&$calls) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->twice()->andReturnUsing(function () use (&$calls) {
+                if (++$calls === 1) {
+                    throw new \RuntimeException('worker died');
+                }
+            });
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => $this->secret];
+
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
+        $this->withHeaders($headers)->postJson($this->webhookUri, $this->telegramPayload())->assertOk();
+    }
+
+    public function test_a_redelivery_while_the_first_attempt_is_still_running_is_asked_to_retry(): void
+    {
+        // A 200 here would tell Telegram the update is delivered; if the first worker then died,
+        // the command would be lost. A 503 keeps Telegram retrying until it is actually handled.
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->never();
+        });
+
+        $fingerprint = substr(sha1((string) app(ApiCredentialService::class)->retrieve('TELEGRAM_BOT_TOKEN', $this->business->id)), 0, 12);
+        $held = \Illuminate\Support\Facades\Cache::lock("telegram:update:{$this->business->id}:{$fingerprint}:123456789:lock", 60);
+        $this->assertTrue($held->get());
+
+        $this->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => $this->secret])
+            ->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertStatus(503);
+
+        $held->release();
+    }
+
+    public function test_an_update_that_finished_between_the_check_and_the_lock_is_not_dispatched_again(): void
+    {
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->never();
+        });
+
+        // Attempt A finishes right after this request's fast-path check misses: the moment that
+        // check reports "not done", write the marker (what A does before releasing its lock).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Cache\Events\CacheMissed::class, function ($event) {
+            if (str_ends_with($event->key, ':done')) {
+                \Illuminate\Support\Facades\Cache::put($event->key, 1, 60);
+            }
+        });
+
+        $this->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => $this->secret])
+            ->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertOk();
+    }
+
+    public function test_the_attempt_that_lost_its_lease_cannot_free_a_newer_attempts_lock(): void
+    {
+        $cache = \Illuminate\Support\Facades\Cache::getFacadeRoot();
+        $old = $cache->lock('telegram:update:test:lock', 60);
+        $this->assertTrue($old->get());
+
+        // The lease lapses and a redelivery takes the lock over.
+        $cache->lock('telegram:update:test:lock')->forceRelease();
+        $new = $cache->lock('telegram:update:test:lock', 60);
+        $this->assertTrue($new->get());
+
+        $old->release();   // stale attempt finishing late
+
+        $this->assertFalse($cache->lock('telegram:update:test:lock', 60)->get(), "the newer attempt's lock must survive");
+        $new->release();
+    }
+
     public function test_webhook_returns_ok_true_for_payload_missing_update_id(): void
     {
         $this->mock(TelegramBotService::class, function ($mock) {
