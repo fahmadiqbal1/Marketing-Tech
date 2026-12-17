@@ -186,6 +186,26 @@ class TelegramWebhookTest extends TestCase
         $held->release();
     }
 
+    public function test_an_update_that_finished_between_the_check_and_the_lock_is_not_dispatched_again(): void
+    {
+        $this->mock(TelegramBotService::class, function ($mock) {
+            $mock->shouldReceive('forBusiness')->andReturnSelf();
+            $mock->shouldReceive('handleUpdate')->never();
+        });
+
+        // Attempt A finishes right after this request's fast-path check misses: the moment that
+        // check reports "not done", write the marker (what A does before releasing its lock).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Cache\Events\CacheMissed::class, function ($event) {
+            if (str_ends_with($event->key, ':done')) {
+                \Illuminate\Support\Facades\Cache::put($event->key, 1, 60);
+            }
+        });
+
+        $this->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => $this->secret])
+            ->postJson($this->webhookUri, $this->telegramPayload())
+            ->assertOk();
+    }
+
     public function test_the_attempt_that_lost_its_lease_cannot_free_a_newer_attempts_lock(): void
     {
         $cache = \Illuminate\Support\Facades\Cache::getFacadeRoot();

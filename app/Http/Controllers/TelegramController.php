@@ -88,6 +88,12 @@ class TelegramController extends Controller
         }
 
         try {
+            // Re-check under the lock: the first attempt may have finished (marker written, lock
+            // released) between our fast-path check above and acquiring the lock.
+            if ($lock && $this->alreadyHandled($claimKey)) {
+                return response()->json(['ok' => true]);
+            }
+
             $tenantBot = $this->bot->forBusiness($business, $this->credentials);
             $tenantBot->handleUpdate($update);
             $this->markHandled($claimKey);
@@ -107,6 +113,15 @@ class TelegramController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    private function alreadyHandled(string $claimKey): bool
+    {
+        try {
+            return Cache::has("{$claimKey}:done");
+        } catch (\Throwable) {
+            return false; // cache trouble: process rather than drop
+        }
     }
 
     private function markHandled(string $claimKey): void
