@@ -89,4 +89,9 @@ return [
     // Mastodon is federated per-instance — credentials live on each SocialAccount.
     // Both are intentionally omitted here.
 
+    // Geocoding for the patient-catchment map. Nominatim is the only provider implemented.
+    'geocoder' => [
+        'provider' => env('GEOCODER_PROVIDER', 'nominatim'),
+    ],
+
 ];

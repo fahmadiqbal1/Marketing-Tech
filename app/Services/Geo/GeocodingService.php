@@ -44,7 +44,7 @@ class GeocodingService
             return $cached + ['cached' => true];
         }
 
-        $provider = strtolower((string) (config('services.geocoder.provider') ?? env('GEOCODER_PROVIDER', 'nominatim')));
+        $provider = strtolower((string) config('services.geocoder.provider', 'nominatim'));
         $result   = match ($provider) {
             'nominatim' => $this->geocodeNominatim($query, $city, $country),
             default     => $this->geocodeNominatim($query, $city, $country),

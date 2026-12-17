@@ -35,7 +35,7 @@ class GeminiService
         float  $temperature  = 0.7,
     ): array {
         $apiKey = $this->credentials->retrieve('GEMINI_API_KEY')
-            ?? config('agents.gemini.api_key', env('GEMINI_API_KEY'));
+            ?? config('agents.gemini.api_key');
 
         if (empty($apiKey)) {
             throw new \RuntimeException('Gemini API key is not configured.');
