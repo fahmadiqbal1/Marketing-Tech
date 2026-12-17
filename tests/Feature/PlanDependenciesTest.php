@@ -49,6 +49,11 @@ class PlanDependenciesTest extends TestCase
         $this->assertSame([null, 0], $deps);
     }
 
+    public function test_a_numeric_looking_name_is_still_a_name(): void
+    {
+        $this->assertSame([null, 0], PlanGraph::fromNamedTasks([$this->task('1'), $this->task('2', '1')]));
+    }
+
     public function test_a_dependency_by_position_resolves_too(): void
     {
         $this->assertSame([null, 0], PlanGraph::fromNamedTasks([$this->task('a'), $this->task('b', 0)]));
@@ -97,6 +102,20 @@ class PlanDependenciesTest extends TestCase
             ['agent_type' => 'content', 'instruction' => 'a'],
             ['agent_type' => 'content', 'instruction' => 'b', 'depends_on_step' => '0'],
         ]));
+    }
+
+    public function test_an_integral_float_step_reference_is_accepted_but_a_fractional_one_is_not(): void
+    {
+        // `integer` validation admits 1.0 (JSON "1.0"); 1.5 must still be refused.
+        $steps = fn ($ref) => [
+            ['agent_type' => 'content', 'instruction' => 'a'],
+            ['agent_type' => 'content', 'instruction' => 'b', 'depends_on_step' => $ref],
+        ];
+
+        $this->assertSame([null, 0], PlanGraph::fromSteps($steps(0.0)));
+
+        $this->expectException(InvalidArgumentException::class);
+        PlanGraph::fromSteps($steps(0.5));
     }
 
     public function test_steps_that_are_not_a_plain_list_are_refused_rather_than_misattributed(): void

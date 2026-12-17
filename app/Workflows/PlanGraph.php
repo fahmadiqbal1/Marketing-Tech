@@ -58,10 +58,11 @@ final class PlanGraph
 
             if ($ref === null || $ref === '') {
                 $dependsOn[$i] = null;
-            } elseif (is_int($ref) && isset($tasks[$ref])) {
-                $dependsOn[$i] = $ref;
             } elseif (is_string($ref) && isset($positionByName[$ref])) {
+                // A name always wins over a position, even a numeric-looking one.
                 $dependsOn[$i] = $positionByName[$ref];
+            } elseif (is_int($pos = self::asPosition($ref)) && isset($tasks[$pos])) {
+                $dependsOn[$i] = $pos;
             } else {
                 $shown = is_scalar($ref) ? (string) $ref : gettype($ref);
                 throw new InvalidArgumentException("task \"{$task['name']}\" depends on \"{$shown}\", which is not a task in this plan");
@@ -92,10 +93,7 @@ final class PlanGraph
         foreach ($steps as $i => $step) {
             $ref = $step['depends_on_step'] ?? null;
 
-            // The API validates this as an `integer`, which also admits "1".
-            if (is_string($ref) && ctype_digit($ref)) {
-                $ref = (int) $ref;
-            }
+            $ref = self::asPosition($ref);
 
             if ($ref === null) {
                 $dependsOn[$i] = null;
@@ -110,6 +108,23 @@ final class PlanGraph
         self::assertAcyclic($dependsOn, fn (int $i) => "step {$i}");
 
         return $dependsOn;
+    }
+
+    /**
+     * A step/position reference as the integer it means, or the value unchanged when it is not one.
+     * The API validates `depends_on_step` as `integer`, which also admits "1" and 1.0.
+     */
+    private static function asPosition(mixed $ref): mixed
+    {
+        if (is_string($ref) && ctype_digit($ref)) {
+            return (int) $ref;
+        }
+
+        if (is_float($ref) && is_finite($ref) && floor($ref) === $ref && $ref >= 0 && $ref < PHP_INT_MAX) {
+            return (int) $ref;
+        }
+
+        return $ref;
     }
 
     /** @param array<int,?int> $dependsOn */
