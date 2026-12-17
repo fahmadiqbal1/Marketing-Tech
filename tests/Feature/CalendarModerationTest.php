@@ -223,6 +223,23 @@ class CalendarModerationTest extends TestCase
         $this->assertSame(\App\Services\Social\SocialPublisher::OUTCOME_NOT_PUBLISHABLE, $outcome['outcome']);
     }
 
+    public function test_dashboard_publish_refuses_an_entry_deleted_after_it_was_loaded(): void
+    {
+        $entry = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+
+        // The controller loads the entry, then a delete lands before it takes the lock.
+        $controller = app(\App\Http\Controllers\DashboardController::class);
+        $loaded     = ContentCalendar::find($entry->id);
+        $entry->delete();
+
+        $m = new \ReflectionMethod($controller, 'publishCalendarEntryLocked');
+        $m->setAccessible(true);
+        $response = $m->invoke($controller, $loaded, $entry->id);
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertNotSame('published', ContentCalendar::withTrashed()->find($entry->id)->status);
+    }
+
     public function test_the_moderation_lock_is_released_after_a_decision(): void
     {
         $entry = $this->entry();

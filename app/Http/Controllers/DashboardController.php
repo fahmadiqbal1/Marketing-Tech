@@ -1911,7 +1911,17 @@ class DashboardController extends Controller
 
     private function publishCalendarEntryLocked(ContentCalendar $entry, string $id): JsonResponse
     {
-        $entry->refresh();
+        // Loaded before the lock was taken: a delete may have landed in between. refresh()
+        // still returns a soft-deleted row (and throws if it was force-deleted).
+        try {
+            $entry->refresh();
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json(['error' => 'This entry no longer exists'], 404);
+        }
+
+        if ($entry->trashed()) {
+            return response()->json(['error' => 'This entry was deleted and cannot be published'], 404);
+        }
 
         if ($entry->status === 'published') {
             return response()->json(['error' => 'Already published'], 422);
