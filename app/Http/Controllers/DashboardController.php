@@ -733,12 +733,21 @@ class DashboardController extends Controller
 
     public function apiKnowledgeDelete(string $id): JsonResponse
     {
-        // Delete the entry and all its chunks
-        $deleted = KnowledgeBase::where('id', $id)
-            ->orWhere('parent_id', $id)
-            ->delete();
+        // The model's scope also exposes shared rows (business_id NULL: the platform's skills and
+        // doctrines), so a tenant must be pinned to its own rows explicitly. Only an operator may
+        // delete shared knowledge. A tenant user without a business can delete nothing.
+        $user  = \Illuminate\Support\Facades\Auth::user();
+        $query = KnowledgeBase::where(fn ($q) => $q->where('id', $id)->orWhere('parent_id', $id));
 
-        return response()->json(['deleted' => $deleted > 0]);
+        if (! $user->isSuperAdmin()) {
+            if (! $user->business_id) {
+                return response()->json(['deleted' => false]);
+            }
+            $query->where('business_id', $user->business_id);
+        }
+
+        // Delete the entry and all its chunks
+        return response()->json(['deleted' => $query->delete() > 0]);
     }
 
     // ── API: Agent Prompt Override ────────────────────────────────────
@@ -1018,7 +1027,22 @@ class DashboardController extends Controller
 
     public function apiMcpServers(): JsonResponse
     {
-        return response()->json(McpServer::orderBy('name')->get());
+        // Own servers plus platform-wide ones (business_id NULL, e.g. the OmniVoice server
+        // media:register-mcp installs); never another tenant's. An operator can delete any
+        // server, so an operator sees them all.
+        $user  = \Illuminate\Support\Facades\Auth::user();
+        $query = McpServer::query();
+
+        if (! $user->isSuperAdmin()) {
+            $query->where(function ($q) use ($user) {
+                $q->whereNull('business_id');
+                if ($user->business_id) {
+                    $q->orWhere('business_id', $user->business_id);
+                }
+            });
+        }
+
+        return response()->json($query->orderBy('name')->get());
     }
 
     public function apiMcpServerCreate(Request $request): JsonResponse
@@ -1031,6 +1055,13 @@ class DashboardController extends Controller
             'url'       => 'required|url|max:500',
         ]);
 
+        // A server created from a tenant's dashboard is theirs alone. Platform-wide servers
+        // (business_id NULL) are operator-provisioned only, so a login with no business may not
+        // create one unless it is an operator.
+        $user = \Illuminate\Support\Facades\Auth::user();
+        abort_if(! $user->business_id && ! $user->isSuperAdmin(), 403, 'No business is attached to this account.');
+        $validated['business_id'] = $user->business_id;
+
         $server = McpServer::create($validated);
         IngestMcpServerCapabilities::dispatch($server->id);
 
@@ -1039,7 +1070,17 @@ class DashboardController extends Controller
 
     public function apiMcpServerDelete(string $id): JsonResponse
     {
-        McpServer::findOrFail($id)->delete();
+        // A tenant may delete only its own servers: never a platform-wide one, never another
+        // tenant's. An operator may delete any.
+        $user  = \Illuminate\Support\Facades\Auth::user();
+        $query = McpServer::where('id', $id);
+
+        if (! $user->isSuperAdmin()) {
+            abort_unless($user->business_id, 404);
+            $query->where('business_id', $user->business_id);
+        }
+
+        $query->firstOrFail()->delete();
 
         return response()->json(['deleted' => true]);
     }
