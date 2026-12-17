@@ -89,9 +89,23 @@ class WorkflowStateMachine
 
         $plan = $this->generatePlan($workflow);
 
-        // Create WorkflowTask records from plan
+        // Dependencies are NAMES in the plan; task ids do not exist yet. Resolve them against the
+        // plan itself. A plan whose dependencies do not resolve is refused as a whole: running part
+        // of it (or running a step ahead of what it needed) is worse than the single-task fallback.
+        try {
+            $dependsOn = PlanGraph::fromNamedTasks($plan['tasks']);
+        } catch (\InvalidArgumentException $e) {
+            $workflow->log('warning', 'state.plan_rejected', 'Planner output rejected, using the single-task fallback: ' . $e->getMessage());
+            Log::warning('Workflow plan rejected', ['workflow' => $workflow->id, 'reason' => $e->getMessage()]);
+
+            $plan      = $this->fallbackPlan($workflow);
+            $dependsOn = [0 => null];
+        }
+
+        // Create WorkflowTask records from plan, then wire dependencies to the real ids.
+        $taskIds = [];
         foreach ($plan['tasks'] as $i => $taskDef) {
-            WorkflowTask::create([
+            $taskIds[$i] = WorkflowTask::create([
                 'business_id'  => $workflow->business_id,
                 'workflow_id'  => $workflow->id,
                 'name'         => $taskDef['name'],
@@ -102,8 +116,13 @@ class WorkflowStateMachine
                 'input'        => $taskDef['input'] ?? [],
                 'metadata'     => $taskDef['metadata'] ?? [],
                 'timeout_seconds' => $taskDef['timeout'] ?? 300,
-                'depends_on_task_id' => $taskDef['depends_on'] ?? null,
-            ]);
+            ])->id;
+        }
+
+        foreach ($dependsOn as $i => $dependency) {
+            if ($dependency !== null) {
+                WorkflowTask::where('id', $taskIds[$i])->update(['depends_on_task_id' => $taskIds[$dependency]]);
+            }
         }
 
         $workflow->update(['plan' => $plan]);
@@ -232,6 +251,15 @@ class WorkflowStateMachine
         if ($failed->count() > 0) {
             $names = $failed->pluck('name')->implode(', ');
             throw new \RuntimeException("Tasks failed: {$names}");
+        }
+
+        // Anything that is not completed is work this workflow did not do. A `skipped` task (its
+        // dependency never completed) used to pass straight through here, so a workflow that had
+        // dropped part of its plan still reported success.
+        $incomplete = $tasks->where('status', '!=', 'completed');
+        if ($incomplete->isNotEmpty()) {
+            $detail = $incomplete->map(fn ($t) => "{$t->name} ({$t->status})")->implode(', ');
+            throw new \RuntimeException("Tasks did not complete: {$detail}");
         }
 
         // Collect all outputs into workflow output
@@ -400,28 +428,36 @@ Return ONLY valid JSON:
   "requires_approval": false
 }
 
-Keep it simple — 1-5 tasks maximum. Each task must directly contribute to fulfilling the instruction.
+Rules:
+- Every task "name" must be unique.
+- "depends_on" is null, or the exact "name" of ANOTHER task in this plan that must finish first. Never reference anything else.
+- Keep it simple — 1-5 tasks maximum. Each task must directly contribute to fulfilling the instruction.
 PROMPT;
 
         $raw  = $this->aiRouter->complete($prompt, 'gpt-4o', 1024, 0.2);
         $plan = json_decode($raw, true);
 
-        if (! $plan || empty($plan['tasks'])) {
-            // Fallback single-task plan
-            $plan = [
-                'tasks' => [[
-                    'name'       => 'execute_instruction',
-                    'type'       => 'agent_run',
-                    'agent_type' => $type,
-                    'input'      => ['instruction' => $instruction],
-                    'timeout'    => 300,
-                ]],
-                'estimated_duration_minutes' => 3,
-                'requires_approval' => false,
-            ];
+        if (! is_array($plan) || empty($plan['tasks']) || ! is_array($plan['tasks'])) {
+            return $this->fallbackPlan($workflow);
         }
 
         return $plan;
+    }
+
+    /** One task that carries out the whole instruction. */
+    private function fallbackPlan(Workflow $workflow): array
+    {
+        return [
+            'tasks' => [[
+                'name'       => 'execute_instruction',
+                'type'       => 'agent_run',
+                'agent_type' => $workflow->type,
+                'input'      => ['instruction' => $workflow->input_payload['instruction'] ?? $workflow->name],
+                'timeout'    => 300,
+            ]],
+            'estimated_duration_minutes' => 3,
+            'requires_approval' => false,
+        ];
     }
 
     private function requiresPostExecutionApproval(Workflow $workflow): bool

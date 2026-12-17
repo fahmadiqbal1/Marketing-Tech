@@ -9,6 +9,7 @@ use App\Models\Workflow;
 use App\Models\WorkflowTask;
 use App\Services\AI\OpenAIService;
 use App\Services\Telegram\TelegramBotService;
+use App\Workflows\PlanGraph;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -115,6 +116,11 @@ class AgentOrchestrator
         ?string $businessId = null,
         ?string $actorUserId = null,
     ): Workflow {
+        // Refuse a DAG whose dependencies do not resolve BEFORE creating anything: an unknown
+        // `depends_on_step` used to be ignored, so that step ran at once, ahead of the work it
+        // was meant to wait for.
+        $dependsOn = PlanGraph::fromSteps($steps);
+
         $workflow = Workflow::create([
             'id'            => (string) Str::uuid(),
             'business_id'   => $businessId,
@@ -149,12 +155,10 @@ class AgentOrchestrator
 
         // Second pass: wire dependencies. Nothing is dispatched here — the state
         // machine schedules every unblocked task on its first tick.
-        foreach ($steps as $index => $step) {
-            $dependsOnStep = $step['depends_on_step'] ?? null;
-
-            if ($dependsOnStep !== null && isset($taskIdsByStep[$dependsOnStep])) {
+        foreach ($dependsOn as $index => $dependency) {
+            if ($dependency !== null) {
                 WorkflowTask::where('id', $taskIdsByStep[$index])
-                    ->update(['depends_on_task_id' => $taskIdsByStep[$dependsOnStep]]);
+                    ->update(['depends_on_task_id' => $taskIdsByStep[$dependency]]);
             }
         }
 
