@@ -66,9 +66,14 @@ class DispatchScheduledPosts implements ShouldQueue
 
         // Track which platforms are exhausted this run to avoid redundant checks
         $exhaustedPlatforms = [];
+        // Rate limits are per connected account (the local limiter key is platform + account, and
+        // an account belongs to one client), so one busy client's limit must not hold back
+        // another client's posts. Keyed client + platform. A daily QUOTA is platform-wide and
+        // stays in $exhaustedPlatforms.
+        $rateLimited = [];
 
         foreach ($entries as $entry) {
-            if (isset($exhaustedPlatforms[$entry->platform])) {
+            if (isset($exhaustedPlatforms[$entry->platform]) || isset($rateLimited[$entry->business_id . ':' . $entry->platform])) {
                 continue;
             }
 
@@ -87,7 +92,7 @@ class DispatchScheduledPosts implements ShouldQueue
 
                     SocialPublisher::OUTCOME_DUPLICATE => $this->onDuplicate($entry, $outcome),
 
-                    SocialPublisher::OUTCOME_RATE_LIMIT => $this->onRateLimited($entry, $outcome, $exhaustedPlatforms),
+                    SocialPublisher::OUTCOME_RATE_LIMIT => $this->onRateLimited($entry, $outcome, $rateLimited),
 
                     SocialPublisher::OUTCOME_QUOTA => $this->onQuotaExceeded($entry, $exhaustedPlatforms),
 
@@ -154,12 +159,12 @@ class DispatchScheduledPosts implements ShouldQueue
      * one of the entry's three retries (three limited minutes used to push it past
      * `retry_count < 3`, so it was never selected again and never marked failed — silently
      * stuck). Instead the entry is deferred for the delay the limiter gave, and the rest of
-     * that platform's entries wait this tick (they would hit the same limit).
+     * THAT CLIENT's entries on that platform wait this tick (same account, same limit).
      */
-    private function onRateLimited(ContentCalendar $entry, array $outcome, array &$exhaustedPlatforms): void
+    private function onRateLimited(ContentCalendar $entry, array $outcome, array &$rateLimited): void
     {
         $delay = (int) (($outcome['retry_after'] ?? 0) ?: SocialPlatformService::backoffSeconds(1));
-        $exhaustedPlatforms[$entry->platform] = true;
+        $rateLimited[$entry->business_id . ':' . $entry->platform] = true;
 
         // Merge into the CURRENT metadata under a row lock: the copy this tick loaded can be stale
         // (an approval or policy stamp may have written metadata since), and a whole-column
@@ -191,8 +196,18 @@ class DispatchScheduledPosts implements ShouldQueue
     private function isDeferred(ContentCalendar $entry): bool
     {
         $until = $entry->metadata['publish_not_before'] ?? null;
+        if (! is_string($until) || $until === '') {
+            return false;
+        }
 
-        return $until && \Illuminate\Support\Carbon::parse($until)->isFuture();
+        // `metadata` is free-form and writable from the API, so this can be garbage. An
+        // unreadable value must affect only its own entry (treated as "not deferred"), never
+        // abort the tick for everything queued behind it.
+        try {
+            return \Illuminate\Support\Carbon::parse($until)->isFuture();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function onQuotaExceeded(ContentCalendar $entry, array &$exhaustedPlatforms): void

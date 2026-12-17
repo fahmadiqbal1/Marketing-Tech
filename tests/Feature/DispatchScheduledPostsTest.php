@@ -154,21 +154,45 @@ class DispatchScheduledPostsTest extends TestCase
         $this->assertSame(0, $entry->fresh()->retry_count);
     }
 
-    public function test_a_rate_limit_holds_back_the_rest_of_that_platform_for_the_tick(): void
+    public function test_a_rate_limit_holds_back_only_that_clients_entries_on_that_platform(): void
     {
-        $a = $this->due(['title' => 'A', 'scheduled_at' => now()->subMinutes(10)]);
-        $b = $this->due(['title' => 'B', 'scheduled_at' => now()->subMinutes(5)]);
-        $c = $this->due(['title' => 'C', 'platform' => 'linkedin', 'scheduled_at' => now()->subMinutes(3)]);
+        $other = Business::factory()->create();
 
+        $a = $this->due(['title' => 'A', 'scheduled_at' => now()->subMinutes(10)]);
+        $b = $this->due(['title' => 'B', 'scheduled_at' => now()->subMinutes(5)]);                        // same client, same platform
+        $c = $this->due(['title' => 'C', 'platform' => 'linkedin', 'scheduled_at' => now()->subMinutes(4)]); // same client, other platform
+        $d = $this->due(['title' => 'D', 'business_id' => $other->id, 'scheduled_at' => now()->subMinutes(3)]); // other client, same platform
+
+        $seen = [];
         $publisher = \Mockery::mock(SocialPublisher::class);
-        $publisher->shouldReceive('publishEntry')->twice()->andReturnUsing(function (ContentCalendar $e) {
-            return $e->platform === 'instagram'
+        $publisher->shouldReceive('publishEntry')->times(3)->andReturnUsing(function (ContentCalendar $e) use (&$seen) {
+            $seen[] = $e->title;
+
+            return $e->title === 'A'
                 ? ['outcome' => SocialPublisher::OUTCOME_RATE_LIMIT, 'reason' => 'RATE_LIMITED:60', 'retry_after' => 60]
                 : ['outcome' => SocialPublisher::OUTCOME_SIMULATED, 'result' => []];
         });
 
-        $this->tick($publisher);   // A (instagram, limited) and C (linkedin); B skipped
+        $this->tick($publisher);
 
-        $this->assertArrayNotHasKey('publish_not_before', $b->fresh()->metadata ?? []);
+        $this->assertEqualsCanonicalizing(['A', 'C', 'D'], $seen, 'B (same client + platform) waits; other platform and other client do not');
+    }
+
+    public function test_a_malformed_deferral_value_does_not_stop_the_rest_of_the_tick(): void
+    {
+        $this->due(['title' => 'Broken', 'scheduled_at' => now()->subMinutes(10), 'metadata' => ['publish_not_before' => 'not-a-date']]);
+        $this->due(['title' => 'Fine', 'scheduled_at' => now()->subMinutes(5)]);
+
+        $seen = [];
+        $publisher = \Mockery::mock(SocialPublisher::class);
+        $publisher->shouldReceive('publishEntry')->twice()->andReturnUsing(function (ContentCalendar $e) use (&$seen) {
+            $seen[] = $e->title;
+
+            return ['outcome' => SocialPublisher::OUTCOME_SIMULATED, 'result' => []];
+        });
+
+        $this->tick($publisher);
+
+        $this->assertEqualsCanonicalizing(['Broken', 'Fine'], $seen);
     }
 }
