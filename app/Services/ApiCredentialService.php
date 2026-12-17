@@ -119,6 +119,19 @@ class ApiCredentialService
         }
 
         // Final fallback: environment variable
+        return $this->fromEnvironment($envKey);
+    }
+
+    /**
+     * The one place a credential is read from the environment. The key name is dynamic (any
+     * integration, any operator-registered custom platform), so it cannot live in config/.
+     * Consequence worth knowing: once `config:cache` is on, the dotenv file is no longer loaded,
+     * so this only sees variables set in the REAL process environment (systemd/docker). In
+     * production the dashboard-saved DB credential is the source of truth; this is the dev/CI
+     * fallback.
+     */
+    private function fromEnvironment(string $envKey): ?string
+    {
         return env($envKey) ?: null;
     }
 
@@ -189,7 +202,7 @@ class ApiCredentialService
         if ($this->lookupInDb($envKey, null) !== null) {
             return 'platform';
         }
-        if (env($envKey)) {
+        if ($this->fromEnvironment($envKey) !== null) {
             return 'env';
         }
         return 'missing';

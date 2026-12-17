@@ -72,11 +72,11 @@ class MediaGenerationService
 
     private function resolveKey(string $envKey, ?string $platformDefault): ?string
     {
-        // Tenant override → platform default → env. Same precedence as AnthropicService.
+        // Tenant override → platform default (config). ApiCredentialService already falls back to
+        // the process environment, so no raw env() here (it is null once config is cached).
         $businessId = $this->businessIdOverride !== null ? $this->businessIdOverride : 'auto';
-        $key = $this->credentials->retrieve($envKey, $businessId)
-            ?? $platformDefault
-            ?? env($envKey);
+        $key = $this->credentials->retrieve($envKey, $businessId)   // DB, then process environment
+            ?? $platformDefault;
         if (empty($key) || str_contains($key, 'CHANGE_ME')) {
             return null;
         }
