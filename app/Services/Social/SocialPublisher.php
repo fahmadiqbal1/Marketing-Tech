@@ -7,6 +7,7 @@ use App\Models\ExecutionReceipt;
 use App\Models\Scopes\BusinessScope;
 use App\Models\SocialAccount;
 use App\Models\SystemEvent;
+use App\Services\Content\CalendarModerationService;
 use App\Workflows\ExecutionEnvelope;
 use Illuminate\Support\Facades\Log;
 
@@ -40,6 +41,7 @@ class SocialPublisher
     public const OUTCOME_DISABLED    = 'auto_post_disabled';
     public const OUTCOME_POLICY_BLOCKED = 'policy_blocked';
     public const OUTCOME_FAILED      = 'failed';
+    public const OUTCOME_NOT_PUBLISHABLE = 'not_publishable';
 
     public function __construct(
         private readonly SocialPlatformService $social,
@@ -52,6 +54,44 @@ class SocialPublisher
      * @return array{outcome: string, reason?: string, retry_after?: int, result?: array, receipt_id?: string}
      */
     public function publishEntry(ContentCalendar $entry): array
+    {
+        // Held while the post is on its way out: a reject/approve that arrives now is refused
+        // (it may already be live), and a second publisher cannot start the same entry.
+        $guard = CalendarModerationService::publishLock($entry->id);
+        if (! $guard->get()) {
+            return ['outcome' => self::OUTCOME_DUPLICATE, 'reason' => 'another publish attempt for this entry is in progress'];
+        }
+
+        try {
+            // The entry was selected earlier; a rejection or edit may have landed since.
+            try {
+                $entry->refresh();
+            } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                return ['outcome' => self::OUTCOME_NOT_PUBLISHABLE, 'reason' => 'entry no longer exists'];
+            }
+
+            if ($entry->trashed()) {
+                return ['outcome' => self::OUTCOME_NOT_PUBLISHABLE, 'reason' => 'entry was deleted'];
+            }
+
+            if ($entry->status === 'published') {
+                return ['outcome' => self::OUTCOME_DUPLICATE, 'reason' => 'entry is already published'];
+            }
+
+            if ($entry->status !== 'scheduled' || ! in_array($entry->moderation_status, ['approved', 'auto_approved'], true)) {
+                return [
+                    'outcome' => self::OUTCOME_NOT_PUBLISHABLE,
+                    'reason'  => "entry is {$entry->status} / {$entry->moderation_status} now, not scheduled and approved",
+                ];
+            }
+
+            return $this->publishUnderLock($entry);
+        } finally {
+            $guard->release();
+        }
+    }
+
+    private function publishUnderLock(ContentCalendar $entry): array
     {
         if (empty($entry->business_id)) {
             return $this->refuse(

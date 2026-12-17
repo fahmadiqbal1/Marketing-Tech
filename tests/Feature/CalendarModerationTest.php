@@ -177,6 +177,86 @@ class CalendarModerationTest extends TestCase
         $this->assertSame('pending', $entry->fresh()->moderation_status);
     }
 
+    // ── publish in flight ────────────────────────────────────────────────
+
+    public function test_a_post_that_is_being_sent_cannot_be_rejected_or_approved(): void
+    {
+        $entry = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+        $svc   = app(CalendarModerationService::class);
+
+        $held = CalendarModerationService::publishLock($entry->id);
+        $this->assertTrue($held->get());
+
+        $reject = $svc->reject($entry, 'dashboard', 'a@b.c', 'too late');
+        $this->assertSame(CalendarModerationService::REFUSED, $reject['outcome']);
+        $this->assertStringContainsString('being published', $reject['reason']);
+        $this->assertSame('approved', $entry->fresh()->moderation_status);
+
+        $this->actingAs($this->user)->postJson("/dashboard/api/content-calendar/{$entry->id}/reject")->assertStatus(422);
+
+        $held->release();
+        $this->assertSame(CalendarModerationService::REJECTED, $svc->reject($entry, 'dashboard', 'a@b.c')['outcome']);
+    }
+
+    public function test_the_publisher_does_not_send_an_entry_rejected_after_it_was_selected(): void
+    {
+        $entry    = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+        $selected = ContentCalendar::find($entry->id);     // what the scheduler loaded
+
+        app(CalendarModerationService::class)->reject($entry, 'dashboard', 'a@b.c');
+
+        $outcome = app(\App\Services\Social\SocialPublisher::class)->publishEntry($selected);
+
+        $this->assertSame(\App\Services\Social\SocialPublisher::OUTCOME_NOT_PUBLISHABLE, $outcome['outcome']);
+        $this->assertSame('draft', $entry->fresh()->status);
+    }
+
+    public function test_the_publisher_does_not_send_an_entry_deleted_after_it_was_selected(): void
+    {
+        $entry    = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+        $selected = ContentCalendar::find($entry->id);
+
+        $entry->delete();
+
+        $outcome = app(\App\Services\Social\SocialPublisher::class)->publishEntry($selected);
+
+        $this->assertSame(\App\Services\Social\SocialPublisher::OUTCOME_NOT_PUBLISHABLE, $outcome['outcome']);
+    }
+
+    public function test_the_moderation_lock_is_released_after_a_decision(): void
+    {
+        $entry = $this->entry();
+        app(CalendarModerationService::class)->approve($entry, 'dashboard', 'a@b.c');
+
+        $probe = CalendarModerationService::publishLock($entry->id);
+        $this->assertTrue($probe->get(), 'a finished decision must not leave the publish lock held');
+        $probe->release();
+    }
+
+    public function test_a_second_publisher_cannot_start_an_entry_already_in_flight(): void
+    {
+        $entry = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+        $held  = CalendarModerationService::publishLock($entry->id);
+        $this->assertTrue($held->get());
+
+        $outcome = app(\App\Services\Social\SocialPublisher::class)->publishEntry($entry);
+
+        $this->assertSame(\App\Services\Social\SocialPublisher::OUTCOME_DUPLICATE, $outcome['outcome']);
+        $held->release();
+    }
+
+    public function test_dashboard_publish_refuses_a_rejected_entry_and_one_in_flight(): void
+    {
+        $rejected = $this->entry(['status' => 'draft', 'moderation_status' => 'rejected']);
+        $this->actingAs($this->user)->postJson("/dashboard/api/content-calendar/{$rejected->id}/publish")->assertStatus(422);
+
+        $inFlight = $this->entry(['status' => 'scheduled', 'moderation_status' => 'approved']);
+        $held = CalendarModerationService::publishLock($inFlight->id);
+        $this->assertTrue($held->get());
+        $this->actingAs($this->user)->postJson("/dashboard/api/content-calendar/{$inFlight->id}/publish")->assertStatus(409);
+        $held->release();
+    }
+
     // ── Telegram button ──────────────────────────────────────────────────
 
     /** Press a card button as an allowed user and return the text the card was edited to. */

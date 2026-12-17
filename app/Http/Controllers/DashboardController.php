@@ -1895,8 +1895,30 @@ class DashboardController extends Controller
     {
         $entry = ContentCalendar::findOrFail($id);
 
+        // Same lock the scheduler and the moderation service use: while this post is on its
+        // way out a reject cannot succeed, and two publishers cannot send the same entry.
+        $guard = \App\Services\Content\CalendarModerationService::publishLock($entry->id);
+        if (! $guard->get()) {
+            return response()->json(['error' => 'This entry is already being published'], 409);
+        }
+
+        try {
+            return $this->publishCalendarEntryLocked($entry, $id);
+        } finally {
+            $guard->release();
+        }
+    }
+
+    private function publishCalendarEntryLocked(ContentCalendar $entry, string $id): JsonResponse
+    {
+        $entry->refresh();
+
         if ($entry->status === 'published') {
             return response()->json(['error' => 'Already published'], 422);
+        }
+
+        if ($entry->moderation_status === 'rejected') {
+            return response()->json(['error' => 'This entry was rejected and cannot be published'], 422);
         }
 
         $posted = false;

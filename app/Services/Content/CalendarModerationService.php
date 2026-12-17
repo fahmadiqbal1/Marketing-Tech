@@ -4,6 +4,8 @@ namespace App\Services\Content;
 
 use App\Governance\DecisionJournal;
 use App\Models\ContentCalendar;
+use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,8 +36,21 @@ class CalendarModerationService
     /** Statuses in which nothing has been sent to a platform yet. */
     private const DECIDABLE = ['draft', 'pending_approval', 'scheduled'];
 
+    /** Longer than any publish call can run (platform timeouts + retries). */
+    private const PUBLISH_LOCK_SECONDS = 600;
+
     public function __construct(private readonly DecisionJournal $journal)
     {
+    }
+
+    /**
+     * Held by every publisher for as long as it is sending an entry. A decision made
+     * while a post is on its way out cannot be honoured (it may already be live), so
+     * approve/reject refuse instead, and publishers re-check the entry under this lock.
+     */
+    public static function publishLock(string $entryId): Lock
+    {
+        return Cache::lock("calendar:publish:{$entryId}", self::PUBLISH_LOCK_SECONDS);
     }
 
     /**
@@ -48,7 +63,7 @@ class CalendarModerationService
      */
     public function approve(ContentCalendar $entry, string $via, ?string $actor = null, ?array $allowedFrom = null): array
     {
-        $result = DB::transaction(function () use ($entry, $via, $actor, $allowedFrom) {
+        $result = $this->whileNotPublishing($entry, function () use ($entry, $via, $actor, $allowedFrom) {
             $current = $this->lock($entry);
             if (! $current) {
                 return $this->result(self::REFUSED, 'This draft no longer exists.', null);
@@ -99,7 +114,7 @@ class CalendarModerationService
      */
     public function reject(ContentCalendar $entry, string $via, ?string $actor = null, ?string $reason = null): array
     {
-        $result = DB::transaction(function () use ($entry, $reason) {
+        $result = $this->whileNotPublishing($entry, function () use ($entry, $reason) {
             $current = $this->lock($entry);
             if (! $current) {
                 return $this->result(self::REFUSED, 'This draft no longer exists.', null);
@@ -133,6 +148,27 @@ class CalendarModerationService
         }
 
         return $result;
+    }
+
+    /**
+     * Run a decision while holding the publish lock, so no publisher can start between the
+     * checks and the commit (and none is mid-send). The lock is released only after the
+     * transaction has committed.
+     *
+     * @param  callable(): array{outcome: string, reason: ?string, entry: ?ContentCalendar} $decide
+     */
+    private function whileNotPublishing(ContentCalendar $entry, callable $decide): array
+    {
+        $guard = self::publishLock($entry->id);
+        if (! $guard->get()) {
+            return $this->result(self::REFUSED, 'It is being published right now, so it can no longer be changed.', $entry);
+        }
+
+        try {
+            return DB::transaction($decide);
+        } finally {
+            $guard->release();
+        }
     }
 
     /** Re-read the row under a lock, within the same tenant, never a soft-deleted one. */
