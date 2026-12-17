@@ -284,7 +284,7 @@ class TelegramBotService
         // Calendar entry approvals: cal:action:uuid
         if (str_starts_with($data, 'cal:')) {
             [, $action, $entryId] = array_pad(explode(':', $data, 3), 3, '');
-            $this->handleCalendarCallback($action, $entryId, $chatId, $messageId);
+            $this->handleCalendarCallback($action, $entryId, $chatId, $messageId, $userId);
             return;
         }
 
@@ -1108,7 +1108,7 @@ SYS;
      * Handle inline-button taps on a calendar approval card.
      * Edits the card in place to show the result — no duplicate messages.
      */
-    private function handleCalendarCallback(string $action, string $entryId, int $chatId, int $messageId): void
+    private function handleCalendarCallback(string $action, string $entryId, int $chatId, int $messageId, int $userId): void
     {
         $entry = \App\Models\ContentCalendar::withoutGlobalScopes()
             ->when($this->businessId, fn ($q) => $q->where('business_id', $this->businessId))
@@ -1119,20 +1119,36 @@ SYS;
             return;
         }
 
+        $moderation = app(\App\Services\Content\CalendarModerationService::class);
+        $via        = 'telegram';
+
         switch ($action) {
             case 'approve':
-                $entry->moderation_status = 'approved';
-                $entry->save();
-                $when = $entry->scheduled_at?->format('D M j · H:i T') ?? 'no schedule';
-                $this->editMessage(
-                    $chatId, $messageId,
-                    "✅ *Approved* — `{$entry->platform}` · {$when}\n_Will publish at the scheduled time._",
-                );
+                $result = $moderation->approve($entry, $via, "telegram:{$userId}", ['pending', 'approved', 'auto_approved']);
+
+                if ($result['outcome'] === \App\Services\Content\CalendarModerationService::REFUSED) {
+                    $this->editMessage($chatId, $messageId, "⚠️ *Not approved* — {$result['reason']}");
+                    return;
+                }
+
+                $entry = $result['entry'];
+                $when  = $entry->scheduled_at?->format('D M j · H:i T');
+                $lead  = $result['outcome'] === \App\Services\Content\CalendarModerationService::ALREADY_APPROVED
+                    ? '✅ *Already approved*' : '✅ *Approved*';
+                $tail  = $when
+                    ? "_Will publish at the scheduled time._"
+                    : "_Approved, but it has no scheduled time yet, so it will not publish until you set one on the dashboard._";
+                $this->editMessage($chatId, $messageId, "{$lead} — `{$entry->platform}` · " . ($when ?? 'no schedule') . "\n{$tail}");
                 return;
 
             case 'reject':
-                $entry->moderation_status = 'rejected';
-                $entry->save();
+                $result = $moderation->reject($entry, $via, "telegram:{$userId}");
+
+                if ($result['outcome'] === \App\Services\Content\CalendarModerationService::REFUSED) {
+                    $this->editMessage($chatId, $messageId, "⚠️ *Not rejected* — {$result['reason']}");
+                    return;
+                }
+
                 $this->editMessage(
                     $chatId, $messageId,
                     "🚫 *Rejected* — `{$entry->platform}`\n_Will not be published._",
