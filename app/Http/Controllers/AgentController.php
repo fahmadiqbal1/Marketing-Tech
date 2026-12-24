@@ -6,6 +6,7 @@ use App\Agents\AgentOrchestrator;
 use App\Jobs\RunAgentJob;
 use App\Models\AgentJob;
 use App\Models\AgentStep;
+use App\Models\Campaign;
 use App\Models\Workflow;
 use App\Services\ApiCredentialService;
 use Illuminate\Http\JsonResponse;
@@ -17,17 +18,24 @@ use Illuminate\View\View;
 /**
  * AgentController – thin HTTP layer for the Master Agent System.
  *
- * All task operations now use the modern AgentJob / RunAgentJob pipeline.
+ * All task operations use the AgentJob / RunAgentJob pipeline.
  *
- * Routes (routes/agent.php):
+ * Every route (routes/agent.php) is session-authenticated and tenant-guarded
+ * (auth + EnsureActiveBusiness, which refuses a login with no client). Jobs and
+ * workflows are tenant-scoped by BusinessScope; a platform operator (superadmin)
+ * deliberately sees across tenants for support.
+ *
  *   GET  /agent              → index()
- *   POST /agent/run          → run()        (throttled + CheckAgentToken)
+ *   POST /agent/run          → run()
  *   GET  /agent/status/{id}  → status()     (UUID)
  *   POST /agent/pause/{id}   → pause()      (UUID)
  *   POST /agent/resume/{id}  → resume()     (UUID)
  *   GET  /agent/tasks        → taskList()
- *   POST /agent/update-api   → updateApi()
  *   GET  /agent/config       → getConfig()
+ *   POST /agent/workflows    → createWorkflow()
+ *   GET  /agent/workflows/{id} → workflowStatus()
+ *
+ * API keys are NOT saved here: that is the owner-only POST /dashboard/api/settings.
  */
 class AgentController extends Controller
 {
@@ -61,9 +69,18 @@ class AgentController extends Controller
         $provider = $validated['provider'] ?? config('agent_system.default_provider', 'openai');
 
         // ── Idempotency check ─────────────────────────────────────────
-        if (! empty($validated['idempotency_key'])) {
-            $cacheKey = 'agent:idem:' . $validated['idempotency_key'];
-            $existing = Cache::get($cacheKey);
+        // Namespaced by tenant: a bare client-chosen key would let one client be
+        // handed (or collide with) another client's task id.
+        $businessId = $request->user()->business_id;
+        if (! empty($validated['campaign_id'])) {
+            Campaign::query()->where('business_id', $businessId)->findOrFail($validated['campaign_id']);
+        }
+        $idemKey    = empty($validated['idempotency_key'])
+            ? null
+            : 'agent:idem:' . ($businessId ?? 'platform') . ':' . $validated['idempotency_key'];
+
+        if ($idemKey !== null) {
+            $existing = Cache::get($idemKey);
             if ($existing) {
                 return response()->json([
                     'task_id' => $existing,
@@ -102,6 +119,8 @@ class AgentController extends Controller
 
         // ── Create job ────────────────────────────────────────────────
         $job = AgentJob::create([
+            'business_id'       => $businessId,
+            'actor_user_id'     => $request->user()->id,
             'agent_type'        => $agentType,
             'agent_class'       => $agentClass,
             'ai_provider'       => $provider,
@@ -116,8 +135,8 @@ class AgentController extends Controller
         RunAgentJob::dispatch($job->id)->onQueue($queue);
 
         // Store idempotency key → job mapping (1 hour)
-        if (! empty($validated['idempotency_key'])) {
-            Cache::put('agent:idem:' . $validated['idempotency_key'], $job->id, 3600);
+        if ($idemKey !== null) {
+            Cache::put($idemKey, $job->id, 3600);
         }
 
         return response()->json([
@@ -301,40 +320,8 @@ class AgentController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // API key management
+    // Provider configuration (read-only — keys are saved via /dashboard/api/settings)
     // ─────────────────────────────────────────────────────────────────────
-
-    public function updateApi(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'api_key'  => 'required|string|min:10',
-            'provider' => 'nullable|string|in:openai,gemini,anthropic',
-            'model'    => 'nullable|string|max:100',
-        ]);
-
-        $provider = $validated['provider'] ?? 'openai';
-        $envKey   = match ($provider) {
-            'gemini'    => 'GEMINI_API_KEY',
-            'anthropic' => 'ANTHROPIC_API_KEY',
-            default     => 'OPENAI_API_KEY',
-        };
-
-        $this->credentials->store($provider, $envKey, $validated['api_key']);
-
-        if (! empty($validated['model'])) {
-            $modelEnvKey = match ($provider) {
-                'gemini'    => 'GEMINI_DEFAULT_MODEL',
-                'anthropic' => 'ANTHROPIC_DEFAULT_MODEL',
-                default     => 'OPENAI_DEFAULT_MODEL',
-            };
-            $this->credentials->store($provider, $modelEnvKey, $validated['model']);
-        }
-
-        return response()->json([
-            'message'  => 'API key stored securely.',
-            'provider' => $provider,
-        ]);
-    }
 
     public function getConfig(): JsonResponse
     {

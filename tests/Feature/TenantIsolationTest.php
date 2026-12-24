@@ -114,7 +114,7 @@ class TenantIsolationTest extends TestCase
         ]);
 
         $this->actingAs($this->userA)
-            ->getJson("/api/workflows/{$foreign->id}")
+            ->getJson("/agent/workflows/{$foreign->id}")
             ->assertNotFound();
     }
 

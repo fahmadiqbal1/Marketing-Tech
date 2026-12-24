@@ -336,6 +336,14 @@ function agentApp() {
                 this.taskStatus = 'running';
                 this.startPolling();
             } catch (e) {
+                // apiPost throws on the controller's 422, so the "key missing" case
+                // arrives here, not in the res.error branch above.
+                if (e.message === 'API key not configured.') {
+                    this.apiNeedsUpdate = true;
+                    this.apiProvider = this.provider;
+                    this.taskStatus = '';
+                    return;
+                }
                 this.errorMessage = 'Network error: ' + e.message;
                 this.taskStatus = '';
             }
@@ -452,11 +460,10 @@ function agentApp() {
         async updateApiKey() {
             if (!this.newApiKey.trim()) return;
 
+            // Saved by the owner-only settings endpoint (tenant-scoped; staff get a 403).
+            const field = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' }[this.apiProvider] || 'OPENAI_API_KEY';
             try {
-                await apiPost('/agent/update-api', {
-                    api_key: this.newApiKey,
-                    provider: this.apiProvider,
-                });
+                await apiPost('/dashboard/api/settings', { [field]: this.newApiKey });
                 this.apiNeedsUpdate = false;
                 this.newApiKey = '';
                 this.errorMessage = '';

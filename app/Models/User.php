@@ -32,9 +32,16 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->role === 'superadmin';
     }
 
-    /** A client's owner/admin login, or a platform operator (not day-to-day staff). */
+    /**
+     * A client's owner/admin login, or a platform operator (not day-to-day staff).
+     *
+     * An `admin` with no business is NOT an owner of anything: BusinessScope adds
+     * no filter for them and ApiCredentialService would resolve their writes to
+     * the platform scope, so they must not pass the owner-only gate.
+     */
     public function isTenantAdmin(): bool
     {
-        return in_array($this->role, ['admin', 'superadmin'], true);
+        return $this->isSuperAdmin()
+            || ($this->role === 'admin' && $this->business_id !== null);
     }
 }
