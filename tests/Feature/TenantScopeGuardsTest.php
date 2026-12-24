@@ -108,7 +108,7 @@ class TenantScopeGuardsTest extends TestCase
 
         $this->actingAs($orphan)
             ->deleteJson("/dashboard/api/knowledge/{$shared->id}")
-            ->assertOk()->assertJson(['deleted' => false]);
+            ->assertForbidden();
 
         $this->assertNotSoftDeleted('knowledge_base', ['id' => $shared->id]);
     }

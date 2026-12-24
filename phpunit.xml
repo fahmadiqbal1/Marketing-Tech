@@ -55,6 +55,17 @@
         <env name="MAIL_MAILER"          value="array"/>
         <env name="BROADCAST_DRIVER"     value="log"/>
         <env name="FILESYSTEM_DISK"      value="local"/>
+        <!-- Override inherited process and server values for these providers. Laravel reads
+             both dotenv/server adapters; PHPUnit env force alone leaves $_SERVER unchanged.
+             Tests needing a key store a synthetic credential in the database. -->
+        <env name="ANTHROPIC_API_KEY"    value="" force="true"/>
+        <env name="OPENAI_API_KEY"       value="" force="true"/>
+        <env name="GEMINI_API_KEY"       value="" force="true"/>
+        <env name="XAI_API_KEY"          value="" force="true"/>
+        <server name="ANTHROPIC_API_KEY" value=""/>
+        <server name="OPENAI_API_KEY" value=""/>
+        <server name="GEMINI_API_KEY" value=""/>
+        <server name="XAI_API_KEY" value=""/>
         <!-- Dashboard Basic Auth credentials for tests -->
         <env name="DASHBOARD_USERNAME"   value="testuser"/>
         <env name="DASHBOARD_PASSWORD"   value="testpass"/>

@@ -9,7 +9,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Blocks access for tenants whose business has been suspended (is_active = false)
- * by a platform operator. Superadmins are exempt (so support can still log in).
+ * by a platform operator, and for any non-operator login that has NO tenant.
+ * Superadmins are exempt (so support can still log in).
+ *
+ * The tenant requirement is what makes the BusinessScope safe: it adds no filter
+ * for a user without a business_id, so such a login would otherwise read every
+ * client's rows. It fails closed here, once, for every route behind this middleware.
  */
 class EnsureActiveBusiness
 {
@@ -18,8 +23,15 @@ class EnsureActiveBusiness
         $user = $request->user();
 
         if ($user && ! $user->isSuperAdmin()) {
+            if ($user->business_id === null) {
+                abort(403, 'This login is not attached to a client account. Contact your operator.');
+            }
+
             $business = $user->business;
-            if ($business && ! $business->is_active) {
+            if (! $business) {
+                abort(403, 'This login is not attached to a client account. Contact your operator.');
+            }
+            if (! $business->is_active) {
                 if ($request->expectsJson()) {
                     return response()->json(['message' => 'This account is suspended. Please contact support.'], 403);
                 }

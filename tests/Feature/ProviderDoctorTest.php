@@ -59,8 +59,21 @@ class ProviderDoctorTest extends TestCase
 
         $this->getJson('/dashboard/api/keys-doctor')->assertStatus(401);
 
-        $user = \App\Models\User::factory()->create();
+        $orphan = \App\Models\User::factory()->create();
+        $this->actingAs($orphan)->getJson('/dashboard/api/keys-doctor')->assertForbidden();
+        Http::assertNothingSent();
+
+        $user = \App\Models\User::factory()->create([
+            'business_id' => \App\Models\Business::factory()->create()->id,
+        ]);
         $this->actingAs($user)
+            ->getJson('/dashboard/api/keys-doctor')
+            ->assertOk()
+            ->assertJsonStructure(['providers', 'required_ok']);
+
+        // Platform operators intentionally retain support access without a tenant.
+        $operator = \App\Models\User::factory()->superadmin()->create();
+        $this->actingAs($operator)
             ->getJson('/dashboard/api/keys-doctor')
             ->assertOk()
             ->assertJsonStructure(['providers', 'required_ok']);

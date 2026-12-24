@@ -46,16 +46,6 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Access Token (optional)
-    |--------------------------------------------------------------------------
-    | If set, all mutating agent endpoints require the header:
-    |   X-Agent-Token: <value>
-    | Leave empty for open access (development / trusted internal networks).
-    */
-    'access_token' => env('AGENT_ACCESS_TOKEN', ''),
-
-    /*
-    |--------------------------------------------------------------------------
     | Memory Retention
     |--------------------------------------------------------------------------
     | agent_memories rows older than this many days are pruned automatically.

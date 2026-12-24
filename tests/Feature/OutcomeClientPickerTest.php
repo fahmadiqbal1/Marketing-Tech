@@ -67,13 +67,12 @@ class OutcomeClientPickerTest extends TestCase
 
     public function test_a_real_tenant_user_with_no_business_still_gets_a_hard_error(): void
     {
-        // Distinct from the superadmin case: a normal user with no business at
-        // all indicates BusinessScope let something through it should not have.
+        // A non-operator without a client is denied before any controller query.
         $orphan = User::factory()->create(['business_id' => null, 'role' => 'user']);
 
         $this->actingAs($orphan)
             ->getJson('/dashboard/api/outcomes')
-            ->assertStatus(422);
+            ->assertForbidden();
     }
 
     // ── Choosing a client ────────────────────────────────────────────

@@ -59,6 +59,7 @@
                 <svg class="w-5 h-5 text-yellow-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
                 <p class="text-sm font-semibold text-yellow-400">API Key Required</p>
             </div>
+            @if(auth()->user()->isTenantAdmin())
             <p class="text-xs text-slate-400 mb-3" x-text="'The ' + apiProvider + ' API key is not configured. Enter it below to proceed.'"></p>
             <div class="flex gap-3">
                 <input type="password" x-model="newApiKey"
@@ -69,6 +70,9 @@
                     Save Key
                 </button>
             </div>
+            @else
+                <p class="text-xs text-slate-400">Ask your account owner to configure the provider key in Settings.</p>
+            @endif
         </div>
     </template>
 
@@ -336,6 +340,14 @@ function agentApp() {
                 this.taskStatus = 'running';
                 this.startPolling();
             } catch (e) {
+                // apiPost throws on the controller's 422, so the "key missing" case
+                // arrives here, not in the res.error branch above.
+                if (e.message === 'API key not configured.') {
+                    this.apiNeedsUpdate = true;
+                    this.apiProvider = this.provider;
+                    this.taskStatus = '';
+                    return;
+                }
                 this.errorMessage = 'Network error: ' + e.message;
                 this.taskStatus = '';
             }
@@ -452,11 +464,13 @@ function agentApp() {
         async updateApiKey() {
             if (!this.newApiKey.trim()) return;
 
+            // Saved by the owner-only settings endpoint (tenant-scoped; staff get a 403).
+            const field = { anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' }[this.apiProvider] || 'OPENAI_API_KEY';
             try {
-                await apiPost('/agent/update-api', {
-                    api_key: this.newApiKey,
-                    provider: this.apiProvider,
-                });
+                const saved = await apiPost('/dashboard/api/settings', { [field]: this.newApiKey });
+                if (!saved.saved || saved.warnings?.length) {
+                    throw new Error(saved.warnings?.join(' · ') || 'Credential save was not confirmed.');
+                }
                 this.apiNeedsUpdate = false;
                 this.newApiKey = '';
                 this.errorMessage = '';
