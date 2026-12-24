@@ -1,5 +1,7 @@
 # Development playbook
 
+This file governs engineering work only. Product-side marketing and recruitment task playbooks are catalogued in the [Operator’s Tour](../operators_tour.md); they route through the existing product orchestrator and state machine.
+
 One orchestrator reads the existing Linear issue, verifies its dependencies, and chooses the smallest playbook below. The engineer (human or AI) executes that playbook and returns evidence, not claims. No default swarm, plugin chain, duplicate agents or separate tracking system. Product-side marketing agents, jobs, workflows and queues are unrelated and remain unchanged.
 
 ## Routing
