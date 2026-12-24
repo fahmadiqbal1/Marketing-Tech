@@ -1,6 +1,7 @@
 # CLAUDE.md — Marketing-Tech Platform
 
 Read at every session start. Domain-specific rules live in subdirectory files (see Self-Correction Protocol).
+For new ticket work, the orchestrator selects the procedure in [docs/DEVELOPMENT_PLAYBOOK.md](docs/DEVELOPMENT_PLAYBOOK.md). Continue existing verification and hooks; do not start a swarm for routine work.
 
 ---
 

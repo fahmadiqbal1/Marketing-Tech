@@ -30,6 +30,7 @@ composer.phar
 
 # Claude Code / MCP runtime state
 /.claude-flow/
+/.swarm/
 /.continue/
 
 # Accidental shell-script artefacts (never commit these)
