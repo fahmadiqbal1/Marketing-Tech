@@ -55,14 +55,17 @@
         <env name="MAIL_MAILER"          value="array"/>
         <env name="BROADCAST_DRIVER"     value="log"/>
         <env name="FILESYSTEM_DISK"      value="local"/>
-        <!-- Provider keys are pinned EMPTY so a developer's real keys from the local dotenv file can
-             never be picked up by the environment fallback in ApiCredentialService (they leaked
-             into assertions and into any un-faked outbound request). Tests that need a key store
-             one in the database explicitly. -->
-        <env name="ANTHROPIC_API_KEY"    value=""/>
-        <env name="OPENAI_API_KEY"       value=""/>
-        <env name="GEMINI_API_KEY"       value=""/>
-        <env name="XAI_API_KEY"          value=""/>
+        <!-- Override inherited process and server values for these providers. Laravel reads
+             both dotenv/server adapters; PHPUnit env force alone leaves $_SERVER unchanged.
+             Tests needing a key store a synthetic credential in the database. -->
+        <env name="ANTHROPIC_API_KEY"    value="" force="true"/>
+        <env name="OPENAI_API_KEY"       value="" force="true"/>
+        <env name="GEMINI_API_KEY"       value="" force="true"/>
+        <env name="XAI_API_KEY"          value="" force="true"/>
+        <server name="ANTHROPIC_API_KEY" value=""/>
+        <server name="OPENAI_API_KEY" value=""/>
+        <server name="GEMINI_API_KEY" value=""/>
+        <server name="XAI_API_KEY" value=""/>
         <!-- Dashboard Basic Auth credentials for tests -->
         <env name="DASHBOARD_USERNAME"   value="testuser"/>
         <env name="DASHBOARD_PASSWORD"   value="testpass"/>

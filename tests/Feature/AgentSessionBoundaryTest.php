@@ -213,13 +213,24 @@ class AgentSessionBoundaryTest extends TestCase
         }
     }
 
+    public function test_test_environment_overrides_inherited_provider_keys(): void
+    {
+        foreach (['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY'] as $name) {
+            $this->assertSame('', getenv($name));
+            $this->assertSame('', env($name));
+        }
+    }
+
     public function test_staff_cannot_change_provider_credentials_but_owner_can(): void
     {
         $staff = User::factory()->create(['business_id' => $this->clientA->id, 'role' => 'user']);
+        $this->clientA->update(['settings' => ['onboarding_completed' => true]]);
+        $this->actingAs($staff)->get('/agent')->assertOk()->assertDontSee('Save Key')->assertSee('Ask your account owner');
         $this->actingAs($staff)->postJson('/agent/update-api', ['api_key' => 'sk-test-staff-only', 'provider' => 'openai'])->assertNotFound();
         $this->actingAs($staff)->postJson('/dashboard/api/settings', ['OPENAI_API_KEY' => 'sk-test-staff-only'])->assertForbidden();
         $this->assertSame(0, ApiCredential::count());
-        $this->actingAs($this->userA)->postJson('/dashboard/api/settings', ['OPENAI_API_KEY' => 'sk-test-owner-only'])->assertOk();
+        $this->actingAs($this->userA)->get('/agent')->assertOk()->assertSee('Save Key');
+        $this->postJson('/dashboard/api/settings', ['OPENAI_API_KEY' => 'sk-test-owner-only'])->assertOk()->assertJson(['saved' => true, 'warnings' => []]);
         $this->assertDatabaseHas('api_credentials', ['business_id' => $this->clientA->id, 'env_key' => 'OPENAI_API_KEY']);
         $this->assertDatabaseMissing('api_credentials', ['business_id' => null, 'env_key' => 'OPENAI_API_KEY']);
     }
