@@ -1,3 +1,7 @@
+# Development workflow
+
+Use the single-orchestrator [development playbook](docs/DEVELOPMENT_PLAYBOOK.md) to choose the task-specific procedure and save verifiable evidence to the existing Linear ticket. The mandatory risk, review, GitNexus and CI checks below continue to apply.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
